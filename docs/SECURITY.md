@@ -33,12 +33,15 @@ ignore malicious instructions.
 - No stage that runs an LLM has deploy credentials. Ever.
 
 ### Agent runtime
-- Agents run as user `factory` inside Docker containers with a read-only root FS where
-  possible, no Docker socket mounted, and an egress allowlist.
-- Claude Code headless runs use `--bare` (no auto-loaded hooks, skills, `.mcp.json`,
-  CLAUDE.md from the repo) and pass context explicitly with `--append-system-prompt-file`.
-- Tool allowlists per stage (`--allowedTools`), `--permission-mode dontAsk`,
-  `--max-budget-usd` per run.
+- Agents run as `agent`, without `sudo`, inside an Incus sandbox per product. The sandbox has
+  its own Docker, so the VPS's Docker socket is out of reach; snapshots restore it (ADR-011).
+- Outgoing traffic is limited to an allowlist: a filtering proxy on the VPS plus an Incus ACL
+  that rejects anything that doesn't go through it (ADR-011).
+- Stage runs use Pi headless (`pi -p --mode json`) and load no extensions, skills, context
+  files or MCP servers beyond what the stage passes explicitly, which is what `--bare` did
+  (ADR-010).
+- Tool sets per stage use Pi's tool names. Budgets are rounds, timeouts and runs per day,
+  enforced by the stage executor, because subscriptions have no per-run spend cap (ADR-010).
 
 ### Prompt construction
 - Fetched text is wrapped in a data block with a random boundary:

@@ -7,7 +7,8 @@
 | GitHub (private repos) | GitHub | System of record: issues = tickets, labels = state, PRs = deliverables, Projects = board |
 | Factory runner | VPS, self-hosted GitHub Actions runner (label `factory`) | Executes stage workflows triggered by label and comment events |
 | Stage executor (`factory` CLI, to build) | VPS, invoked by workflows | Loads prompt + config, calls the agent CLI, validates output against a schema, writes comment, moves label, emits event |
-| Agent CLIs | VPS, inside Docker sandboxes | Claude Code (`claude --bare -p`), Codex, optionally Pi; Locus for develop/review/iterate |
+| Agent harness | VPS, inside the product's Incus sandbox (ADR-011) | Pi headless (`pi -p --mode json`) with the `claude-code` and `openai-codex` providers on Daniel's subscriptions (ADR-010); Locus for develop/review/iterate (O-5) |
+| Network allowlist | VPS (tinyproxy + Incus ACL) | Sandboxes reach only allowlisted hosts (ADR-011) |
 | Risk classifier | VPS, called from CI and the merge stage | Deterministic tier from the diff (`factory risk`, src/Factory.Core/Risk) |
 | Notifier | ntfy (or Telegram) | Push escalations to the phone with a link to the issue |
 | Observability stack | VPS, Docker Compose | OpenTelemetry Collector → Grafana (Tempo traces, Prometheus/Mimir metrics, Loki logs); Langfuse for LLM calls |
@@ -70,7 +71,7 @@ Cap: `budgets.yml: proposals_per_day`.
 * Non-empty `open_questions` that the critic cannot resolve → `needs-human`.
 
 ### 3.4 Development
-* Locus (or the agent CLI directly) works in a Docker sandbox on a git worktree.
+* Locus (or Pi directly) works on a git worktree inside the product's Incus sandbox (ADR-011).
 * Order: tests from acceptance criteria first, then implementation.
 * Local verification inside the sandbox: `make check` (lint, types, tests, build) and a
   docker compose smoke test when the product has one.
