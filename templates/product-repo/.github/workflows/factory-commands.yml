@@ -1,0 +1,36 @@
+# SKELETON — completed in Phase 2.
+# Human decisions as issue comments: /approve, /reject <reason>, /answer <text>, /pick <n>
+name: factory-commands
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  command:
+    # vars.FACTORY_HUMANS is a JSON array of GitHub logins allowed to decide.
+    if: >-
+      startsWith(github.event.comment.body, '/') &&
+      contains(fromJSON(vars.FACTORY_HUMANS || '[]'), github.event.comment.user.login)
+    runs-on: [self-hosted, factory]
+    timeout-minutes: 10
+    concurrency:
+      group: issue-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    env:
+      ISSUE: ${{ github.event.issue.number }}
+      COMMENT_ID: ${{ github.event.comment.id }}
+      REPO: ${{ github.repository }}
+      FACTORY_BIN: ${{ vars.FACTORY_BIN || '~/factory/bin/factory' }}
+    steps:
+      - name: Apply command
+        # The CLI re-fetches the comment by id and re-checks the author; the comment body is
+        # never interpolated into this script.
+        run: |
+          set -euo pipefail
+          bin="${FACTORY_BIN/#\~/$HOME}"
+          "$bin" command --repo "$REPO" --issue "$ISSUE" --comment-id "$COMMENT_ID"

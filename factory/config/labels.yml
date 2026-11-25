@@ -1,0 +1,33 @@
+# Labels the factory uses. Created by scripts/create-labels.sh.
+# Exactly one status:* label per issue at any time.
+labels:
+  # status
+  - {name: "status:proposed",       color: "d4c5f9", description: "Suggested by an agent or production intake, awaiting triage"}
+  - {name: "status:planned",        color: "c5def5", description: "Accepted into backlog"}
+  - {name: "status:refining",       color: "bfd4f2", description: "Refiner is writing the spec"}
+  - {name: "status:critique",       color: "bfdadc", description: "Critic is reviewing the spec"}
+  - {name: "status:ready",          color: "0e8a16", description: "Spec approved, ready for development"}
+  - {name: "status:in-dev",         color: "fbca04", description: "Agent is implementing"}
+  - {name: "status:in-review",      color: "f9d0c4", description: "Cross-model review in progress"}
+  - {name: "status:ready-to-merge", color: "5319e7", description: "All checks green, review approved"}
+  - {name: "status:merged",         color: "6f42c1", description: "Merged, awaiting deployment"}
+  - {name: "status:deployed",       color: "1d76db", description: "Running in production"}
+  - {name: "status:needs-human",    color: "b60205", description: "Escalation open: one question waiting for a human"}
+  - {name: "status:rejected",       color: "cccccc", description: "Rejected or duplicate"}
+  # risk
+  - {name: "risk:low",    color: "c2e0c6", description: "Auto-merge and auto-deploy allowed"}
+  - {name: "risk:medium", color: "fef2c0", description: "Auto-merge, canary deploy with rollback"}
+  - {name: "risk:high",   color: "e99695", description: "Human approval required"}
+  # source
+  - {name: "source:plan",       color: "ededed", description: "Created from the product plan"}
+  - {name: "source:agent",      color: "ededed", description: "Proposed by an agent"}
+  - {name: "source:production", color: "ededed", description: "Created from a production error"}
+  - {name: "source:human",      color: "ededed", description: "Created by a human"}
+  # type
+  - {name: "type:feature", color: "a2eeef", description: "New behavior"}
+  - {name: "type:bug",     color: "d73a4a", description: "Something is broken"}
+  - {name: "type:chore",   color: "e4e669", description: "Maintenance"}
+  - {name: "type:spike",   color: "d876e3", description: "Time-boxed investigation, no production code"}
+  # flags
+  - {name: "flag:injection-suspected", color: "000000", description: "Untrusted content tried to instruct an agent"}
+  - {name: "flag:budget-exceeded",     color: "000000", description: "Stopped by a token/cost/round budget"}

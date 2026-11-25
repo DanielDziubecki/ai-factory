@@ -1,0 +1,7 @@
+# Replace @OWNER with your GitHub login. Required review from code owners must be enabled
+# in branch protection for these paths to need you.
+/.github/                @OWNER
+/AGENTS.md               @OWNER
+/Directory.Build.props   @OWNER
+/.editorconfig           @OWNER
+**/Migrations/           @OWNER

@@ -1,0 +1,60 @@
+# Required check: "factory-risk / risk". Deterministic risk tier for every PR (ADR-003).
+# Runs on the VPS runner because it needs the `factory` CLI. It only reads the git diff;
+# it never builds or executes code from the PR.
+name: factory-risk
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: risk-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  risk:
+    runs-on: [self-hosted, factory]
+    timeout-minutes: 5
+    env:
+      BASE_REF: ${{ github.base_ref }}
+      PR: ${{ github.event.pull_request.number }}
+      FACTORY_BIN: ${{ vars.FACTORY_BIN || '~/factory/bin/factory' }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classify
+        id: classify
+        run: |
+          set -euo pipefail
+          base="origin/${BASE_REF}"
+          work="$RUNNER_TEMP/risk"; mkdir -p "$work"
+          git diff --numstat "$base...HEAD" > "$work/numstat"
+          git diff --diff-filter=D --name-only "$base...HEAD" > "$work/deleted"
+          git diff "$base...HEAD" -- '*.csproj' '**/Directory.Packages.props' 'Directory.Packages.props' > "$work/deps.diff"
+          bin="${FACTORY_BIN/#\~/$HOME}"
+          "$bin" risk --numstat "$work/numstat" --deleted "$work/deleted" --deps-diff "$work/deps.diff" | tee "$work/risk.json"
+          tier=$(jq -r .tier "$work/risk.json")
+          echo "tier=$tier" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Risk: \`$tier\`"
+            jq -r '.reasons[] | "- " + .' "$work/risk.json"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Label PR
+        env:
+          TIER: ${{ steps.classify.outputs.tier }}
+        run: |
+          set -euo pipefail
+          for t in low medium high; do
+            [[ "$t" == "$TIER" ]] && continue
+            gh pr edit "$PR" --remove-label "risk:$t" >/dev/null 2>&1 || true
+          done
+          gh pr edit "$PR" --add-label "risk:$TIER"

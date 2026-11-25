@@ -1,0 +1,138 @@
+# Architecture
+
+## 1. Components
+
+| Component | Runs where | Responsibility |
+| --- | --- | --- |
+| GitHub (private repos) | GitHub | System of record: issues = tickets, labels = state, PRs = deliverables, Projects = board |
+| Factory runner | VPS, self-hosted GitHub Actions runner (label `factory`) | Executes stage workflows triggered by label and comment events |
+| Stage executor (`factory` CLI, to build) | VPS, invoked by workflows | Loads prompt + config, calls the agent CLI, validates output against a schema, writes comment, moves label, emits event |
+| Agent CLIs | VPS, inside Docker sandboxes | Claude Code (`claude --bare -p`), Codex, optionally Pi; Locus for develop/review/iterate |
+| Risk classifier | VPS, called from CI and the merge stage | Deterministic tier from the diff (`factory risk`, src/Factory.Core/Risk) |
+| Notifier | ntfy (or Telegram) | Push escalations to the phone with a link to the issue |
+| Observability stack | VPS, Docker Compose | OpenTelemetry Collector → Grafana (Tempo traces, Prometheus/Mimir metrics, Loki logs); Langfuse for LLM calls |
+| Error tracking | VPS (GlitchTip) or Sentry SaaS | Production errors with fingerprints → production intake |
+| herdr | VPS | Human view into live agent terminals when something is stuck |
+
+## 2. Ticket state machine
+
+State lives in exactly one `status:*` label per issue. Transitions are defined in
+`factory/config/transitions.yml`; any transition not listed there is rejected.
+
+```
+                  ┌──────────────────────────── needs-human ◄──────────────────────┐
+                  ▼                                                                │
+proposed ─► planned ─► refining ─► critique ─► ready ─► in-dev ─► in-review ─► ready-to-merge ─► merged ─► deployed
+   │                      ▲           │                    ▲          │                │
+   │                      └───────────┘ (changes, ≤3)      └──────────┘ (changes, ≤3)  └─► (high risk) needs-human
+   └─► rejected
+```
+
+* `proposed`: suggested by an agent or production intake, waiting for triage.
+* `planned`: accepted into the backlog, not started.
+* `refining` / `critique`: spec loop, bounded by `budgets.yml: spec_rounds`.
+* `ready`: spec approved, dependencies met.
+* `in-dev` / `in-review`: implementation loop, bounded by `review_rounds`.
+* `ready-to-merge`: all required checks green, review approved.
+* `merged` / `deployed`: closed out by deploy pipeline and health checks.
+* `needs-human`: an escalation is open; the issue holds one question with a default.
+
+Other label families: `risk:low|medium|high`, `source:plan|agent|production|human`,
+`type:feature|bug|chore|spike`.
+
+## 3. Stage details
+
+### 3.1 Planning (product plan → tickets)
+Input: `docs/PRODUCT_PLAN.md` in the product repo.
+1. Planner (model A) produces milestones, epics and tickets with dependencies
+   (`schemas/plan.schema.json`).
+2. Plan critic (model B) reviews coverage, sizing, ordering and scope creep
+   (`schemas/critique.schema.json`).
+3. Up to 2 rounds, then the plan is posted as one issue `Plan: <milestone>` with
+   `status:needs-human`. **Human approves once per milestone** with `/approve`.
+4. On approval the stage executor creates the issues (`status:planned`, `source:plan`),
+   a milestone, and adds them to the Project board.
+
+### 3.2 Discovered work (agent proposals)
+Any agent may output `proposals[]`. Each becomes an issue with `status:proposed`,
+`source:agent`. The triage agent (critic model) checks duplicates (search open issues)
+and scope against the product plan.
+* In scope, risk low/medium, daily cap not exceeded → `planned`.
+* Out of scope or expands the product → `needs-human`.
+* Duplicate → closed with a link.
+Cap: `budgets.yml: proposals_per_day`.
+
+### 3.3 Refinement and critique
+* Refiner (model A, read-only repo access) writes the spec into the issue:
+  acceptance criteria (Given/When/Then), test plan, affected modules, open questions,
+  proposed risk tier (`schemas/refined-spec.schema.json`).
+* Spec critic (model B) returns `approve | changes | escalate` with reasons.
+* Non-empty `open_questions` that the critic cannot resolve → `needs-human`.
+
+### 3.4 Development
+* Locus (or the agent CLI directly) works in a Docker sandbox on a git worktree.
+* Order: tests from acceptance criteria first, then implementation.
+* Local verification inside the sandbox: `make check` (lint, types, tests, build) and a
+  docker compose smoke test when the product has one.
+* Opens a PR linked to the issue; the PR body follows the template.
+
+### 3.5 Review
+* Reviewer is always a different model than the author (`models.yml`).
+* Output `schemas/review.schema.json`: `approve | changes`, findings with file/line and
+  severity, and an optional `risk_raise`.
+* Locus iterate (or developer agent) addresses findings, bounded by `review_rounds`.
+
+### 3.6 Merge and deploy gate
+Required GitHub checks: `ci / check`, `ci / secrets`, `factory / risk`.
+`factory / risk` runs `factory risk` on the PR diff and sets the `risk:*` label to
+`max(rule_tier, llm_tier)`.
+
+| Tier | Merge | Deploy |
+| --- | --- | --- |
+| low | auto-merge | auto deploy to staging, then production after smoke tests |
+| medium | auto-merge | staging, then production canary with automatic rollback on error-rate/latency thresholds |
+| high | **human `/approve`** | as medium, after approval |
+
+### 3.7 Production intake
+* Error tracker webhook / poller → fingerprint dedup → issue with `source:production`,
+  `type:bug`, stack trace, trace ID link, first/last seen, count.
+* Rate limit: `budgets.yml: production_issues_per_hour`.
+* Circuit breaker: the same fingerprint reopened after `reopen_limit` fixes → `needs-human`.
+* Production text is untrusted: it is quoted in a fenced block and the triage prompt
+  says so explicitly (see SECURITY.md).
+
+## 4. Escalations
+
+An escalation is a comment rendered from `schemas/escalation.schema.json`:
+one question, 2–4 options, a recommended default, and what happens if no answer
+arrives within `escalation_default_after_hours` (only for non-critical questions; high
+risk merges never default to yes).
+
+Human answers by commenting on the issue (from the GitHub mobile app):
+* `/approve`, `/reject <reason>`, `/answer <text>`, `/pick <n>`.
+Only comments from users listed in the repo variable `FACTORY_HUMANS` are accepted.
+
+## 5. Visibility
+
+| Question | Where |
+| --- | --- |
+| What is happening right now? | GitHub Projects board grouped by `status:*` |
+| Is the factory healthy and what does it cost? | Grafana dashboard "Factory" |
+| What exactly did the model do in this step? | Langfuse trace linked from the issue comment |
+| Why is an agent stuck? | herdr session on the VPS (`herdr --remote`) |
+| What needs me? | ntfy push + Projects view filtered to `status:needs-human` |
+
+## 6. Data flow of one stage run
+
+```
+GitHub event (label/comment)
+  → workflow on self-hosted runner (checks actor, concurrency per issue)
+    → factory stage <name> --issue N
+        1. load config + prompt + schema
+        2. fetch issue/PR via gh (read-only token)
+        3. wrap all fetched text as untrusted data
+        4. run agent CLI in sandbox with stage-specific allowed tools and budget
+        5. validate structured output against schema (invalid → retry once → needs-human)
+        6. post comment, set labels (write token scoped to issues/PRs only)
+        7. append event (events.jsonl + OTel span) with cost, tokens, duration, outcome
+```

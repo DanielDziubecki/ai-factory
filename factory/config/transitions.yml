@@ -1,0 +1,41 @@
+# Allowed status transitions. Anything not listed is rejected by the stage executor.
+# `by`: who may perform it — a stage name, `human`, or `system` (deterministic code, no LLM).
+# `on`: the outcome value that triggers it (from the stage's structured output).
+
+transitions:
+  # triage of proposals
+  - {from: proposed,  to: planned,     by: triage,   on: accept}
+  - {from: proposed,  to: rejected,    by: triage,   on: duplicate}
+  - {from: proposed,  to: needs-human, by: triage,   on: escalate}
+
+  # spec loop
+  - {from: planned,   to: refining,    by: system,   on: picked}       # scheduler picks next ticket (deps met, WIP limit)
+  - {from: refining,  to: critique,    by: refine,   on: done}
+  - {from: refining,  to: needs-human, by: refine,   on: escalate}
+  - {from: critique,  to: ready,       by: critique, on: approve}
+  - {from: critique,  to: refining,    by: critique, on: changes}      # bounded by budgets.spec_rounds
+  - {from: critique,  to: needs-human, by: critique, on: escalate}
+
+  # implementation loop
+  - {from: ready,     to: in-dev,      by: system,   on: picked}
+  - {from: in-dev,    to: in-review,   by: develop,  on: pr_opened}
+  - {from: in-dev,    to: needs-human, by: develop,  on: escalate}
+  - {from: in-review, to: in-dev,      by: review,   on: changes}      # bounded by budgets.review_rounds
+  - {from: in-review, to: ready-to-merge, by: system, on: checks_green_and_approved}
+  - {from: in-review, to: needs-human, by: review,   on: escalate}
+
+  # merge and deploy (no LLM decides these)
+  - {from: ready-to-merge, to: merged,      by: system, on: auto_merge}      # only risk:low|medium
+  - {from: ready-to-merge, to: needs-human, by: system, on: high_risk}
+  - {from: merged,         to: deployed,    by: system, on: deploy_healthy}
+  - {from: merged,         to: needs-human, by: system, on: rollback_failed}
+
+  # human decisions (comment commands from FACTORY_HUMANS)
+  - {from: needs-human, to: planned,  by: human, on: approve}   # e.g. proposal or plan approved
+  - {from: needs-human, to: refining, by: human, on: answer}    # answer resolves a spec question
+  - {from: needs-human, to: in-dev,   by: human, on: answer}    # answer resolves a dev question
+  - {from: needs-human, to: merged,   by: human, on: approve}   # high-risk merge approved
+  - {from: needs-human, to: rejected, by: human, on: reject}
+
+# The executor remembers where an escalation came from (in the event log) and only allows
+# the needs-human exit that returns to that stage, or `rejected`.

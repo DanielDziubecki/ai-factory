@@ -1,0 +1,66 @@
+# Deterministic risk rules used by `factory risk` (src/Factory.Core/Risk).
+# Final tier = max(all matching rules, llm tier if given). Order: low < medium < high.
+# Globs are anchored to the repo root and matched case-insensitively.
+# `*` matches within one path segment, `**/` matches zero or more directories,
+# `**` matches anything, `{a,b}` is alternation.
+
+default_tier: medium        # code changes that match no rule
+
+path_rules:
+  # --- the factory's own brakes: always high ---
+  - {glob: ".github/**",                      tier: high, reason: "CI/CD and workflow definitions"}
+  - {glob: "factory/**",                      tier: high, reason: "factory configuration and prompts"}
+  - {glob: "CODEOWNERS",                      tier: high, reason: "review ownership"}
+  - {glob: ".editorconfig",                   tier: high, reason: "code style and analyzer severities (a brake)"}
+  - {glob: "**/Directory.Build.props",        tier: high, reason: "build settings, warnings-as-errors (a brake)"}
+  - {glob: "**/Directory.Build.targets",      tier: high, reason: "build settings (a brake)"}
+  - {glob: "global.json",                     tier: medium, reason: "SDK version"}
+  - {glob: ".gitleaks.toml",                  tier: high, reason: "secret scanning configuration (a brake)"}
+  - {glob: ".mcp.json",                       tier: high, reason: "agent tool configuration"}
+  - {glob: ".claude/**",                      tier: high, reason: "agent configuration and hooks"}
+  - {glob: "AGENTS.md",                       tier: high, reason: "agent instructions"}
+  - {glob: "CLAUDE.md",                       tier: high, reason: "agent instructions"}
+
+  # --- sensitive product areas ---
+  - {glob: "**/auth/**",                      tier: high, reason: "authentication/authorization"}
+  - {glob: "**/authentication/**",            tier: high, reason: "authentication"}
+  - {glob: "**/authorization/**",             tier: high, reason: "authorization"}
+  - {glob: "**/security/**",                  tier: high, reason: "security code"}
+  - {glob: "**/payments/**",                  tier: high, reason: "money movement"}
+  - {glob: "**/migrations/**",                tier: high, reason: "database schema migration (EF Core)"}
+  - {glob: "infra/**",                        tier: high, reason: "infrastructure"}
+  - {glob: "**/*.tf",                         tier: high, reason: "Terraform"}
+  - {glob: "**/*.bicep",                      tier: high, reason: "Bicep"}
+  - {glob: "**/appsettings.Production.json",  tier: high, reason: "production configuration"}
+  - {glob: "**/appsettings*.json",            tier: medium, reason: "application configuration"}
+  - {glob: "**/Program.cs",                   tier: medium, reason: "composition root / middleware pipeline"}
+  - {glob: "**/Dockerfile",                   tier: medium, reason: "container build"}
+  - {glob: "**/{docker-,}compose*.{yml,yaml}", tier: medium, reason: "runtime topology"}
+  - {glob: "**/openapi*.{yml,yaml,json}",     tier: high, reason: "public API contract"}
+
+  # --- dependencies (new package names are detected separately → new_dependency_tier) ---
+  - {glob: "**/Directory.Packages.props",     tier: medium, reason: "central package versions"}
+  - {glob: "**/packages.lock.json",           tier: medium, reason: "dependency lock"}
+  - {glob: "**/*.csproj",                     tier: medium, reason: "project file / references"}
+  - {glob: "**/*.sln",                        tier: low, reason: "solution file"}
+  - {glob: "**/*.slnx",                       tier: low, reason: "solution file"}
+
+  # --- low risk ---
+  - {glob: "docs/**",                         tier: low, reason: "documentation"}
+  - {glob: "**/*.md",                         tier: low, reason: "documentation"}
+  - {glob: "tests/**",                        tier: low, reason: "tests only"}
+  - {glob: "**/*.Tests/**",                   tier: low, reason: "tests only"}
+
+# When a file matches several path rules, the HIGHEST tier wins
+# (AGENTS.md is both *.md=low and AGENTS.md=high → high).
+# A PR touching only low-tier files is low; any unmatched code file pulls it to default_tier.
+# Note: tests/** is low, but a csproj inside tests/ also matches **/*.csproj → medium.
+
+size_rules:                 # first rule whose limit is not exceeded applies
+  - {max_changed_lines: 300,  tier: low}
+  - {max_changed_lines: 800,  tier: medium, reason: "medium-size change"}
+  - {max_changed_lines: null, tier: high,   reason: "very large change"}
+
+other_rules:
+  deleted_files_medium_threshold: 3     # deleting >= 3 files → at least medium
+  new_dependency_tier: high             # a new NuGet package name → high

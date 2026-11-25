@@ -1,0 +1,32 @@
+# Which agent CLI and model plays which role.
+# Rule (ADR-004): a critic/reviewer must not be the same family as the author it judges.
+# Exact CLI flags are recorded in docs/DECISIONS.md after Phase 0 verification.
+
+families:
+  claude:
+    cli: claude
+    headless: ["--bare", "-p", "--output-format", "json"]
+    structured_output_flag: "--json-schema"   # output appears in .structured_output
+    budget_flag: "--max-budget-usd"
+    tools_flag: "--allowedTools"
+    permission: ["--permission-mode", "dontAsk"]
+  codex:
+    cli: codex
+    headless: ["exec"]                        # VERIFY in Phase 0 (O-2): JSON output + sandbox flags
+    structured_output_flag: null              # if unsupported, validate JSON from final message
+    budget_flag: null
+
+roles:
+  planner:       {family: claude}
+  plan_critic:   {family: codex}
+  triage:        {family: codex}
+  refiner:       {family: claude}
+  spec_critic:   {family: codex}
+  developer:     {family: claude}     # via Locus or direct
+  reviewer:      {family: codex}      # must differ from developer
+  prod_triage:   {family: claude}
+
+# Read-only tool sets per stage (Claude Code permission rule syntax).
+tools:
+  read_only: "Read,Grep,Glob"
+  developer: "Read,Grep,Glob,Edit,Write,Bash(dotnet build *),Bash(dotnet test *),Bash(dotnet format *),Bash(dotnet restore *),Bash(make *),Bash(git diff *),Bash(git status *),Bash(git add *),Bash(git commit *)"
