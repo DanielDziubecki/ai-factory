@@ -6,7 +6,18 @@ loops:
   review_rounds: 3          # develop ↔ review
   output_retries: 1         # invalid structured output → retry once
 
-per_run_usd:                # passed to the agent CLI (e.g. claude --max-budget-usd)
+timeouts_minutes:           # per stage run; the stage executor kills the run and escalates
+  plan: 15
+  plan_critique: 10
+  triage: 5
+  refine: 10
+  critique: 10
+  develop: 60
+  review: 15
+
+# Estimates only: runs are billed to subscriptions (ADR-010), so no CLI enforces these.
+# Events record the estimate; the executor enforces rounds, timeouts and runs per day.
+per_run_usd:
   plan: 2.00
   plan_critique: 1.00
   triage: 0.30
@@ -19,6 +30,7 @@ per_ticket_usd: 15.00       # sum over all stages; exceeded → needs-human
 monthly_usd: 150.00         # alert at 80%, hard stop at 100% (only human-started runs continue)
 
 rate_limits:
+  stage_runs_per_day: 40    # all stages together; keeps subscription limits for Daniel
   proposals_per_day: 5
   production_issues_per_hour: 3
   wip_in_dev: 2             # max tickets in status:in-dev at once

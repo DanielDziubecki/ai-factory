@@ -39,8 +39,8 @@ Szkielety do dokończenia w fazie 2: `factory-stage.yml` i `factory-commands.yml
 
 ## Rzeczy, które zrobisz sam (agent tylko przygotuje)
 
-- Klucz API Anthropic do trybu headless: `claude --bare` nie korzysta z logowania
-  subskrypcją, potrzebuje `ANTHROPIC_API_KEY`. Ustaw limit wydatków w konsoli.
+- Logowania subskrypcji w sandboksie (Claude Code, ChatGPT w Pi, GitHub): etapy działają
+  przez Pi na subskrypcjach, bez kluczy API (ADR-010).
 - Rejestracja self-hosted runnera (token z ustawień repo na GitHubie).
 - Utworzenie GitHub App dla fabryki (faza 2).
 - Włączenie branch protection i wymaganych checków na `main`.
