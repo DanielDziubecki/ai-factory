@@ -15,6 +15,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: shellcheck (the VPS and sandbox scripts are brakes)
+        run: shellcheck scripts/*.sh
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json

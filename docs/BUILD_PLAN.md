@@ -11,21 +11,25 @@ Time budget assumption: 6–8 h/week. Estimates are rough.
 
 Goal: the VPS can run agents headless and safely.
 
+Done on the VPS before this repo existed (ADR-009, ADR-010, ADR-011); see `docs/SETUP.md`.
+
 Tasks
-- [ ] Run `scripts/check-vps.sh` on the VPS (`ssh oncall-seat-dev`) and fix what it reports.
-- [ ] Create a dedicated non-root user `factory`; the runner and agents run as this user.
-- [ ] Docker works for `factory` (rootless or `docker` group, decide in DECISIONS.md).
-- [ ] Verify agent CLIs headless:
-      `claude --bare -p "say ok" --output-format json` returns JSON with `result`
-      and `total_cost_usd`; `codex exec` equivalent works. Record exact flags of the
-      installed versions in `docs/DECISIONS.md` (they change often).
-- [ ] Decide auth for headless runs. Note: `--bare` mode does not use subscription
-      login; it needs `ANTHROPIC_API_KEY` (or an `apiKeyHelper`). Decide budget.
-- [ ] Firewall: only SSH (and Tailscale) inbound. Nothing else exposed publicly.
+- [x] VPS hardened: `dev` with key login and `sudo`, root and password SSH logins off
+      (`scripts/vps-setup.sh harden`).
+- [x] Firewall: nothing inbound but SSH, and SSH only on Tailscale (`tailnet-only`).
+- [x] Headless harness decided and tried: Pi on both subscriptions answers
+      `pi -p --mode json --no-tools` (ADR-010, replaces `claude --bare` and the API key).
+- [x] Agents isolated: an Incus sandbox with user `agent`, no `sudo`, its own Docker and
+      snapshots (ADR-011, replaces the `factory` user and the rootless-Docker question).
+- [x] Sandbox network locked to an allowlist (tinyproxy + Incus ACL, `sandbox.sh lockdown`).
+- [ ] Move the VPS to this repo: clone it, run `vps-setup.sh tools` for the .NET SDK
+      (`docs/SETUP.md`, "Moving the existing VPS").
+- [ ] Run `scripts/check-vps.sh` as `dev` and fix what it reports.
 
 Acceptance
 - `check-vps.sh` passes.
-- A headless call from user `factory` returns structured JSON from both model families.
+- In a product's sandbox, `bash /opt/factory/scripts/pi-setup.sh answers` gets an answer from
+  both subscriptions (created in Phase 1 with the first product).
 
 ---
 
@@ -42,8 +46,11 @@ Tasks
 - [ ] Protect the brakes: changes to `.github/**`, `factory/config/**`, CODEOWNERS and
       lint/type config are classified `high` (already in `risk-rules.yml`) — verify with a test PR.
 - [ ] Create labels: `scripts/create-labels.sh <owner/repo>`.
-- [ ] Register a self-hosted runner on the VPS with label `factory`, repo-scoped, running as
-      user `factory` as a systemd service (GitHub → repo Settings → Actions → Runners → New).
+- [ ] Create the product's sandbox: `products/<product>/sandbox.env`, then `docs/SETUP.md`
+      steps 8 and 9.
+- [ ] Register a self-hosted runner with label `factory`, repo-scoped, inside the product's
+      sandbox as `agent`, as a systemd service (GitHub → repo Settings → Actions → Runners → New;
+      ADR-011). Add the hosts it needs to the product's allowlist from `sandbox.sh denied`.
 - [ ] Repository variables: `FACTORY_BIN` (path to the published CLI), `FACTORY_ACTORS` and
       `FACTORY_HUMANS` (JSON arrays of logins).
 - [ ] After `dotnet new` in a product repo run `dotnet format` once: templates ship CRLF/style
@@ -81,7 +88,8 @@ Tasks
       workflows, so the pipeline would stop after one stage.
 - [ ] Notifier: ntfy push on `needs-human` with the issue link.
 - [ ] GitHub Projects board with a column per status.
-- [ ] Budgets enforced: spec rounds, tokens/cost per stage (`--max-budget-usd`).
+- [ ] Budgets enforced by the stage executor: rounds, per-stage timeouts, stage runs per day
+      (`budgets.yml`, ADR-010); cost recorded as an estimate.
 
 Acceptance
 - 5 real issues go `planned → ready` with ≤ 1 human answer on average.

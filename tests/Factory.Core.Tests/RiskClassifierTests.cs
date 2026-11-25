@@ -57,6 +57,10 @@ public class RiskClassifierTests
     [InlineData(".mcp.json")]
     [InlineData(".claude/settings.json")]
     [InlineData("factory/config/risk-rules.yml")]
+    [InlineData("factory/sandbox/allowlist.txt")]
+    [InlineData("scripts/sandbox.sh")]
+    [InlineData("products/shop/allowlist.txt")]
+    [InlineData("products/README.md")]           // also matches **/*.md (low) → highest wins
     [InlineData("Directory.Build.props")]
     [InlineData("src/Directory.Build.props")]
     [InlineData(".editorconfig")]
