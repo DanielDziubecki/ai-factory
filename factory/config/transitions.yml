@@ -25,7 +25,8 @@ transitions:
   - {from: in-review, to: needs-human, by: review,   on: escalate}
 
   # merge and deploy (no LLM decides these)
-  - {from: ready-to-merge, to: merged,      by: system, on: auto_merge}      # only risk:low|medium
+  - {from: ready-to-merge, to: merged,      by: system, on: auto_merge}      # risk:low|medium and Jev's gate (ADR-013, attention.yml)
+  - {from: ready-to-merge, to: needs-human, by: system, on: attention}       # Jev or its fail-closed rules say Daniel should look
   - {from: ready-to-merge, to: needs-human, by: system, on: high_risk}
   - {from: merged,         to: deployed,    by: system, on: deploy_healthy}
   - {from: merged,         to: needs-human, by: system, on: rollback_failed}

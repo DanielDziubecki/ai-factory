@@ -43,6 +43,15 @@ ignore malicious instructions.
 - Tool sets per stage use Pi's tool names. Budgets are rounds, timeouts and runs per day,
   enforced by the stage executor, because subscriptions have no per-run spend cap (ADR-010).
 
+### Attention labeler (ADR-012)
+- The OpenRouter key is a secret of a GitHub Environment only `main` may use. The labeler runs
+  on `pull_request_target`, so the workflow is `main`'s, and it reads the PR through the API
+  without checking out or running its code. Agents can't reach `openrouter.ai` at all.
+- Requests require zero data retention. The diff is sent only after the secret scan passed, and
+  cut to `max_diff_chars`. The diff and PR text are untrusted and go into `state` as data.
+- Jev can only add attention, and every failure counts as `needs_human`. A merge without Daniel
+  needs every gate in ADR-013, Jev's being one of them.
+
 ### Prompt construction
 - Fetched text is wrapped in a data block with a random boundary:
   ```

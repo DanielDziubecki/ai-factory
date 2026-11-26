@@ -31,6 +31,7 @@ monthly_usd: 150.00         # alert at 80%, hard stop at 100% (only human-starte
 
 rate_limits:
   stage_runs_per_day: 40    # all stages together; keeps subscription limits for Daniel
+  auto_merges_per_day: 5    # merges without Daniel (ADR-013); more wait for him
   proposals_per_day: 5
   production_issues_per_hour: 3
   wip_in_dev: 2             # max tickets in status:in-dev at once
