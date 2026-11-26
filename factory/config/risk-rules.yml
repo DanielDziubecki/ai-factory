@@ -10,6 +10,8 @@ path_rules:
   # --- the factory's own brakes: always high ---
   - {glob: ".github/**",                      tier: high, reason: "CI/CD and workflow definitions"}
   - {glob: "factory/**",                      tier: high, reason: "factory configuration and prompts"}
+  - {glob: "scripts/**",                      tier: high, reason: "VPS and sandbox setup, network allowlist (a brake)"}
+  - {glob: "products/**",                     tier: high, reason: "per-product sandbox settings and allowed hosts (a brake)"}
   - {glob: "CODEOWNERS",                      tier: high, reason: "review ownership"}
   - {glob: ".editorconfig",                   tier: high, reason: "code style and analyzer severities (a brake)"}
   - {glob: "**/Directory.Build.props",        tier: high, reason: "build settings, warnings-as-errors (a brake)"}

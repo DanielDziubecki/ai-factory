@@ -16,6 +16,10 @@ czytają je też agenci (i to repozytorium może być częścią portfolio).
   a ostrzeżenie o nullu blokuje build.
 - Skrypty: `scripts/check-vps.sh` (tylko sprawdza VPS, niczego nie zmienia),
   `scripts/create-labels.sh` (tworzy etykiety w repo).
+- Infrastruktura (ADR-009–011, instrukcja w `docs/SETUP.md`): `scripts/vps-setup.sh`
+  (zabezpieczony VPS, SSH tylko przez Tailscale), `scripts/sandbox.sh` (sandbox Incus na każdy
+  produkt z listą dozwolonych hostów), `scripts/logins.sh` i `scripts/pi-setup.sh` (logowania
+  i Pi na subskrypcjach). Ustawienia produktów: `products/`.
 
 Szkielety do dokończenia w fazie 2: `factory-stage.yml` i `factory-commands.yml` wołają
 `factory stage` i `factory command`, których jeszcze nie ma.

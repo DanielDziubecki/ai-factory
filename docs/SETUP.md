@@ -1,0 +1,223 @@
+# Setup: the VPS and a product's sandbox
+
+Two layers, each a script you can run again safely:
+
+- [`scripts/vps-setup.sh`](../scripts/vps-setup.sh) sets up the VPS once: your admin user `dev`,
+  Docker, the tools, then closes root, password and public SSH logins (ADR-009).
+- [`scripts/sandbox.sh`](../scripts/sandbox.sh) gives each product its own Incus sandbox where
+  agents work as `agent`, without `sudo`, behind the network allowlist (ADR-011).
+
+Agents never work as `dev` on the VPS: a wrong command then damages a sandbox, which a snapshot
+restores, not your logins or the server.
+
+Every section and command was run on a real Ubuntu 24.04 VPS (netcup, 16 GB) in November 2026,
+when it lived in the oncall-assistant repo. Since the move here, `sandbox.sh`'s product
+handling, `lockdown` across sandboxes and the root-owned `/opt/factory` files were tested in an
+Incus test machine; the .NET install in `tools` was not yet run on the VPS.
+
+## 1. You: on your computer (Windows)
+
+1. Git for Windows (<https://git-scm.com/download/win>) and Claude Code
+   (`irm https://claude.ai/install.ps1 | iex` in PowerShell, then `claude` once to log in).
+2. An SSH key: `ssh-keygen -t ed25519` in PowerShell (a passphrase is recommended).
+3. This repo, cloned: `gh repo clone DanielDziubecki/ai-factory`.
+
+## 2. You: give a new VPS your key
+
+The provider mails the root password. Use it once to add your key, replacing `<vps-ip>`:
+
+```powershell
+type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh root@<vps-ip> "mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+```
+
+Add both hosts to `%USERPROFILE%\.ssh\config`. `vps` is root, for the setup only; `vps-dev` is
+your everyday login. Use the server's Tailscale name as `HostName` once Tailscale is on it.
+
+```
+Host vps
+    HostName <vps-ip>
+    User root
+    IdentityFile ~/.ssh/id_ed25519
+    IdentitiesOnly yes
+
+Host vps-dev
+    HostName <vps-ip>
+    User dev
+    IdentityFile ~/.ssh/id_ed25519
+    IdentitiesOnly yes
+```
+
+Run `ssh vps` once yourself to accept the server's fingerprint.
+
+## 3. Claude Code: the VPS sections
+
+In the repo folder, start `claude` and give it this prompt:
+
+```
+Set up my VPS with scripts/vps-setup.sh. Read it and docs/SETUP.md first.
+Run one section at a time as root with: ssh vps 'bash -s -- <section>' < scripts/vps-setup.sh
+in this order: base, user, docker, tools, check.
+Before each section, tell me in two sentences what it changes and why. After it, tell me
+what happened. If a section fails, explain the cause and propose a fix to the script; don't
+work around it on the server by hand.
+Never run the ssh-access, harden or tailnet-only sections yourself, never handle my passwords
+or logins, and stop after check to give me the list of what is left for me.
+```
+
+What the sections do: `base` adds packages, a firewall that lets only SSH in, and automatic
+security updates. `user` creates `dev` with your key and `sudo`. `docker` installs Docker (the
+docker group equals root). `tools` installs, for `dev` and without `sudo`, the .NET 10 SDK
+(ADR-008), Node, Pi and Claude Code (ADR-010) and Herdr's server part `hc`. `check` lists what
+is installed and what is left for you.
+
+## 4. You: password, logins, the factory repo
+
+1. `ssh vps`, then `passwd dev` (sudo needs it).
+2. The logins: Claude Code, GitHub, ChatGPT in Pi. The repo is private, so the script isn't on
+   the VPS yet: copy it over in PowerShell, in the repo folder, with `scp scripts/logins.sh vps-dev:~`,
+   then `ssh vps-dev` and run `bash ~/logins.sh`. A login that already works is skipped.
+3. As `dev`: `sudo true` to prove sudo works.
+4. Clone this repo for `dev` (it is private, so after the GitHub login):
+
+   ```powershell
+   & "C:\Program Files\Git\bin\bash.exe" -c "ssh vps 'bash -s -- repos' < scripts/vps-setup.sh"
+   ```
+
+5. Pi's pinned packages and a check that both subscriptions answer, as `dev` in `~/src/ai-factory`:
+
+   ```bash
+   bash scripts/pi-setup.sh install && bash scripts/pi-setup.sh check && bash scripts/pi-setup.sh answers
+   ```
+
+If SSH refuses `dev`, the server may have an `AllowUsers` list. Run the `ssh-access` section
+yourself (`ssh vps 'bash -s -- ssh-access' < scripts/vps-setup.sh` through Git Bash, as above):
+it lets `dev` in from your Tailscale network.
+
+## 5. You: close root and password login (`harden`)
+
+Before you run it:
+
+1. Step 4 worked, including a real `ssh vps-dev` login: `harden` checks the SSH log for it.
+2. If you reach the server over Tailscale, turn off its key expiry (Machines → the server →
+   Disable key expiry), or you are locked out the day it expires.
+3. Test your provider's web console: log in as `dev`, run `sudo true`, then `exit`. It is your
+   only rescue.
+4. Keep an `ssh vps` session open until you have tested the result.
+
+```powershell
+& "C:\Program Files\Git\bin\bash.exe" -c "ssh vps 'CONFIRM_DEV_LOGIN=yes bash -s -- harden' < scripts/vps-setup.sh"
+```
+
+In a new terminal, `ssh vps-dev` must work and `ssh vps` must be refused. If `vps-dev` fails,
+undo it in the session you kept open (or on the console, with `sudo`):
+`rm /etc/ssh/sshd_config.d/00-hardening.conf && systemctl restart ssh`.
+
+From now on run sections on the server: `cd ~/src/ai-factory && git pull && sudo bash scripts/vps-setup.sh <section>`.
+
+## 6. You: SSH only through Tailscale (`tailnet-only`)
+
+After `harden`, SSH still answers on the public address. Point `vps-dev`'s `HostName` at the
+server's Tailscale name or `100.x` address, log in once with `ssh vps-dev`, check key expiry is
+off and the console works, then:
+
+```bash
+cd ~/src/ai-factory && git pull && sudo CONFIRM_CONSOLE=yes bash scripts/vps-setup.sh tailnet-only
+```
+
+It refuses unless the SSH log shows your key login as `dev` from a Tailscale address. Then
+`ssh vps-dev` must still work, and `ssh dev@<public-ip>` from outside your tailnet must time out.
+Undo, on the console: `sudo ufw allow OpenSSH`.
+
+## 7. A product: its settings
+
+Each product has a folder [`products/<product>/`](../products/README.md): `sandbox.env` (its
+repos and memory limit) and, if it needs more hosts than the base list, `allowlist.txt`. Add
+them in a PR. The product's name is its sandbox's name.
+
+## 8. You: the product's sandbox
+
+Logged in with `ssh vps-dev`, in `~/src/ai-factory`, after `git pull`. Once per VPS:
+
+```bash
+sudo bash scripts/sandbox.sh install
+```
+
+It installs Incus, the firewall rules its network needs, and adds you to `incus-admin` (equal to
+root on the VPS; log out and in again). Then, per product:
+
+```bash
+sudo bash scripts/sandbox.sh create <product>
+```
+
+```bash
+sudo bash scripts/sandbox.sh provision <product>
+```
+
+`create` makes the container with the product's memory limit. `provision` builds the inside
+(user `agent`, Docker, the same tools as the VPS), copies the factory's setup scripts to
+`/opt/factory` (owned by root: the agent can run them, not change them), and saves the snapshot
+`clean`. Then the agent's own logins, inside:
+
+```bash
+sudo bash scripts/sandbox.sh shell <product>
+```
+
+```bash
+bash /opt/factory/scripts/logins.sh && bash /opt/factory/scripts/pi-setup.sh install && bash /opt/factory/scripts/pi-setup.sh check
+```
+
+For GitHub use the agent's own account (for example `ddagent`), a collaborator on the product's
+repos without admin rights, approved in a private browser window. Leave with `exit`, then:
+
+```bash
+sudo bash scripts/sandbox.sh repos <product>
+```
+
+```bash
+sudo bash scripts/sandbox.sh snapshot <product> logged-in
+```
+
+Start agents in a Herdr pane with `incus exec <product> -- su -l agent`. Useful:
+`sudo bash scripts/sandbox.sh status <product>`, and
+`sudo CONFIRM_RESTORE=yes bash scripts/sandbox.sh restore <product> clean` to put it all back.
+
+## 9. You: the allowlist (`lockdown`)
+
+```bash
+sudo bash scripts/sandbox.sh lockdown
+```
+
+From then on every sandbox may connect only to the hosts in
+[`factory/sandbox/allowlist.txt`](../factory/sandbox/allowlist.txt) plus every product's
+`allowlist.txt`: GitHub, the two subscriptions, NuGet, npm, Docker Hub, Ubuntu's mirrors. A
+proxy on the VPS checks each host name, and an Incus ACL rejects anything that doesn't go through
+the proxy. Any line that isn't a plain host name stops `lockdown` before it changes anything.
+It ends with a self-test in each sandbox; if a line says FAIL, send it.
+
+Run `lockdown` again after any allowlist change and after creating a new product's sandbox.
+After real work, see what was refused:
+
+```bash
+sudo bash scripts/sandbox.sh denied
+```
+
+Each host there is either something real work needs (add it in a PR, with the reason, then
+`lockdown`) or something an agent shouldn't have tried. Installer sites (dot.net, NodeSource,
+Claude's downloads, Herdr) aren't on the list, so re-provisioning means:
+
+```bash
+sudo CONFIRM_UNLOCK=yes bash scripts/sandbox.sh unlock
+```
+
+then `provision <product>`, then `lockdown`. `status` says whether the network is locked down.
+
+## Moving the existing VPS from oncall-assistant
+
+The VPS already has steps 1–6 and 8–9 done from the oncall-assistant repo. To switch:
+
+1. As `dev`: `gh repo clone DanielDziubecki/ai-factory ~/src/ai-factory`.
+2. `sudo bash scripts/vps-setup.sh tools` adds the .NET SDK (Codex and uv stay installed but are
+   no longer used).
+3. The old sandbox `oncall` isn't a product here: `lockdown` skips it, but the shared network
+   ACL still applies to it. Keep it until you no longer need it, then delete it yourself.
+4. Your first product: its `products/<product>/` folder, then step 8 and `lockdown`.

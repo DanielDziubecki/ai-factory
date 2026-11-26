@@ -17,27 +17,40 @@ mem_gb=$(awk '/MemTotal/ {printf "%.1f", $2/1024/1024}' /proc/meminfo)
 awk -v m="$mem_gb" 'BEGIN{exit !(m>=8)}' && ok "RAM ${mem_gb} GB" || note "RAM ${mem_gb} GB (8+ GB recommended once Grafana/Langfuse run here)"
 disk_free=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
 (( disk_free >= 30 )) && ok "Free disk ${disk_free} GB" || note "Free disk ${disk_free} GB (30+ GB recommended)"
-[[ $(id -u) -eq 0 ]] && note "Running as root: create and use a dedicated 'factory' user" || ok "Running as $(whoami)"
-id factory >/dev/null 2>&1 && ok "User 'factory' exists" || note "User 'factory' does not exist yet"
+[[ $(id -u) -eq 0 ]] && note "Running as root: run this as your admin user (dev)" || ok "Running as $(whoami)"
 
 section "Tools"
+export PATH="$HOME/.local/bin:$HOME/.dotnet:$PATH"
 for t in git curl jq docker gh dotnet node npm; do
   have "$t" && ok "$t: $($t --version 2>/dev/null | head -1)" || bad "$t not found"
 done
 if have dotnet; then
   dotnet --list-sdks 2>/dev/null | grep -q '^10\.' && ok ".NET 10 SDK installed" || bad ".NET 10 SDK missing (dotnet --list-sdks)"
 fi
-for t in claude codex; do
-  have "$t" && ok "$t: $($t --version 2>/dev/null | head -1)" || bad "$t CLI not found"
+for t in pi claude; do
+  have "$t" && ok "$t: $($t --version 2>/dev/null | head -1)" || bad "$t not found (ADR-010; scripts/vps-setup.sh tools)"
 done
-for t in locus herdr pi tailscale gitleaks; do
+for t in locus hc tailscale gitleaks; do
   have "$t" && ok "$t present" || note "$t not found (optional or install later)"
 done
 
 section "Docker"
 if have docker; then
   docker info >/dev/null 2>&1 && ok "docker daemon reachable as $(whoami)" || bad "docker daemon not reachable as $(whoami)"
-  docker info 2>/dev/null | grep -qi rootless && ok "docker is rootless" || note "docker is not rootless (see DECISIONS O-3)"
+fi
+
+section "Sandboxes (ADR-011)"
+if have incus; then
+  if incus list --format csv -c n,config:user.factory.product >/dev/null 2>&1; then
+    boxes=$(incus list --format csv -c n,config:user.factory.product | awk -F, '$2 != "" {print $1}' | tr '\n' ' ')
+    [[ -n "$boxes" ]] && ok "product sandboxes: $boxes" || note "no product sandbox yet (scripts/sandbox.sh create <product>)"
+    [[ "$(incus network get incusbr0 security.acls 2>/dev/null)" == "sandbox-egress" ]] \
+      && ok "sandbox network locked down" || bad "sandbox network is open (sudo bash scripts/sandbox.sh lockdown)"
+  else
+    note "cannot read Incus as $(whoami) (log in again after install adds you to incus-admin)"
+  fi
+else
+  note "Incus not installed yet (sudo bash scripts/sandbox.sh install)"
 fi
 
 section "GitHub"
@@ -46,9 +59,9 @@ if have gh; then
 fi
 ls -d "$HOME"/actions-runner* >/dev/null 2>&1 && ok "actions runner directory found" || note "no self-hosted runner installed yet (Phase 1)"
 
-section "Agent auth (values are never printed)"
-[[ -n "${ANTHROPIC_API_KEY:-}" ]] && ok "ANTHROPIC_API_KEY is set (needed for claude --bare)" || note "ANTHROPIC_API_KEY not set in this shell (claude --bare needs it, see DECISIONS O-1)"
-[[ -n "${OPENAI_API_KEY:-}" || -f "$HOME/.codex/auth.json" ]] && ok "Codex credentials present" || note "no Codex credentials found"
+section "Subscription logins (values are never printed; ADR-010)"
+have claude && { claude auth status --text >/dev/null 2>&1 && ok "Claude Code logged in" || note "Claude Code not logged in (scripts/logins.sh)"; }
+have pi && { pi auth check --provider openai-codex >/dev/null 2>&1 && ok "ChatGPT logged in in Pi" || note "ChatGPT not logged in in Pi (scripts/logins.sh)"; }
 
 section "Network exposure"
 if have ss; then

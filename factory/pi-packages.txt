@@ -1,0 +1,5 @@
+# Pi packages for the factory (ADR-010), each pinned to a commit whose code was read.
+# Change a pin only after reading the new code: an unpinned git package is reset to its
+# newest code every time Pi starts. scripts/pi-setup.sh installs exactly these.
+# pi-claude-code: the claude-code provider, which runs `claude -p` on the Claude subscription.
+git:github.com/earendil-works/pi-claude-code@d5b5e04c314d3452d357174d16d10dda34daa2d2
