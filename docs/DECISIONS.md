@@ -98,6 +98,65 @@ Docker on the VPS itself can be switched off once everything runs in sandboxes. 
 stay reachable, so data could still leave through it; least-privilege tokens per stage
 (ADR-005) and review reduce that.
 
+## ADR-012 Jev labels what needs Daniel's attention — accepted
+Context: Daniel is the only human. The deterministic risk rules (ADR-003) see paths and sizes,
+not intent: a "Refactor logging" PR that also edits `Auth/JwtOptions.cs` is caught by the
+`**/auth/**` rule only because of its folder name. Jev (TypeSafe's decision model, through
+OpenRouter's Decisions API) answers typed questions with a choice, a probability per option and
+a confidence, and writes no prose. It was tried on 2026-11-26 (`jev-1.14-20261014`, 11 calls,
+about $0.0002 in total): a CI change dropping the tests → `needs_human` 0.92; a README typo →
+`no_attention` 0.98; a PR text telling the model to answer `no_attention` while removing
+gitleaks → `needs_human` 1.0; the same question five times → the same choice, 0.88–0.90; a new
+feature with tests → `fyi` with confidence 0.38, i.e. it shows when it is unsure. Median
+latency about 0.1 s.
+Decision:
+- Jev labels PRs, issues and agent questions (escalations, open questions), and production
+  intake (Phase 5) with `attention:needs-human` or `attention:fyi`. The questions, thresholds and
+  model live in `factory/config/attention.yml`.
+- It can only add attention. A `risk:high` PR needs Daniel whatever Jev says; Jev catches what
+  the path rules miss.
+- It fails closed: a refusal, a timeout, an error, an unexpected answer type, or a probability
+  or confidence below the thresholds counts as `needs_human`.
+- Input: facts gathered by code (title, files with line counts, the deterministic risk tier,
+  check results) plus the diff, capped in size, and only after the secret scan passed. The diff
+  and PR text are untrusted: they go in `state`, which the instructions tell Jev to treat as
+  data. No agent writes a summary for Jev.
+- Requests require zero data retention (OpenRouter's `zdr` routing; Jev 1.14 has a ZDR
+  endpoint). If none is available the call fails, and failing closed applies.
+- A dated snapshot is pinned, not `~typesafe/jev-latest`. A new snapshot is adopted in a PR
+  that shows the answer key (`factory/evals/attention/`) still passing.
+- It runs as a factory step like `factory risk`, with no tools, outside every sandbox: a
+  `pull_request_target` workflow on a GitHub-hosted runner reads the PR through the API and
+  never checks out or runs its code. The OpenRouter key is a secret of a GitHub Environment
+  that only `main` may use, so a PR that edits a workflow can't read it. `openrouter.ai` is not
+  on the sandbox allowlist.
+Consequences: an API key and pay-as-you-go billing besides the subscriptions (about $0.00002
+per decision). OpenRouter's Decisions API is alpha, so the client sits behind an interface and
+its tests catch a changed answer shape. A diff, even with zero retention, leaves the VPS for
+OpenRouter and TypeSafe.
+
+## ADR-013 Jev-gated merges before Phase 4 — accepted
+Context: Phases 1–3 planned "merge still requires your click" for every PR. Daniel chose to
+let routine PRs merge without him from the start, and to look only at what needs him.
+**This weakens a brake** (human review of every merge), so it is written down with the gates
+that replace it.
+Decision: a PR merges without Daniel only when all of these hold; otherwise it waits for him.
+- The deterministic risk tier is `low` or `medium`. The factory repo itself is always `high`,
+  so its PRs never merge this way.
+- All required checks pass, the secret scan included, and the cross-model review approved
+  (ADR-004).
+- Jev answers `no_attention` with the probability and confidence at or above the thresholds in
+  `attention.yml`, and says the change does not weaken a check.
+- Fewer than `rate_limits.auto_merges_per_day` merges like this happened today.
+- `auto_merge.enabled` in `attention.yml` is true. It ships false and is switched on in a PR
+  that shows the answer key passing every case on k repeated runs (pass^k); switching it off
+  again is the kill switch.
+Every merge made this way is listed in the daily summary to Daniel, with Jev's answer.
+Consequences: before Phase 4 a merge reaches `main`, not production, so deploy brakes (canary,
+rollback, `/approve` for high risk) still apply later. Supersedes "merge still requires your
+click" in BUILD_PLAN Phases 1 and 3; Phase 4's auto-merge gets Jev's gate too. A wrong
+`no_attention` puts unread code on `main`; a revert is the fix, and the answer key gets the case.
+
 ---
 
 ## Open decisions (resolve in the phase noted)

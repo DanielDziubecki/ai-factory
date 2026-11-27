@@ -35,7 +35,8 @@ Acceptance
 
 ## Phase 1 — Brakes (≈ 1–2 weeks)
 
-Goal: a product repo where nothing merges without hard gates. Merge is still manual.
+Goal: a product repo where nothing merges without hard gates. Merge is still manual (until
+Jev's gate is on, Phase 3, ADR-013).
 
 Tasks
 - [ ] Create a private sandbox product repo from `templates/product-repo/`.
@@ -86,7 +87,16 @@ Tasks
 - [ ] Factory identity: GitHub App installed on the product repo; the CLI mints installation
       tokens. Required, because label changes made with `GITHUB_TOKEN` do not trigger
       workflows, so the pipeline would stop after one stage.
-- [ ] Notifier: ntfy push on `needs-human` with the issue link.
+- [ ] Notifier: ntfy push on `needs-human` and `attention:needs-human` with the link; a daily
+      summary with `attention:fyi` items and every merge made without Daniel (ADR-013).
+- [ ] `factory attention --pr N | --issue N` (C#): builds `state` from facts and the diff, calls
+      Jev with `attention.yml` (`HttpClient` behind an interface, ZDR, pinned snapshot), applies
+      the fail-closed rules and thresholds, sets the label, appends an event. Unit tests with a
+      fake client for every fail-closed path; an answer-key run against the real API
+      (`factory/evals/attention/`, pass^k) as a manual workflow.
+- [ ] `factory-attention.yml`: `pull_request_target` on a GitHub-hosted runner, no checkout of
+      the PR, the OpenRouter key from an Environment limited to `main` (ADR-012). Issues and
+      escalations labeled the same way.
 - [ ] GitHub Projects board with a column per status.
 - [ ] Budgets enforced by the stage executor: rounds, per-stage timeouts, stage runs per day
       (`budgets.yml`, ADR-010); cost recorded as an estimate.
@@ -101,7 +111,8 @@ Acceptance
 
 ## Phase 3 — Planning, development loop, proposals (≈ 2 weeks)
 
-Goal: from a product plan to merged PRs, with merge still requiring your click.
+Goal: from a product plan to merged PRs; routine PRs merge through Jev's gate (ADR-013),
+the rest wait for your click.
 
 Tasks
 - [ ] Planner + plan critic stages; plan issue with `/approve` creates milestone issues.
@@ -109,10 +120,13 @@ Tasks
 - [ ] Review stage with the other model; iterate loop bounded by `review_rounds`.
 - [ ] Proposals: agent outputs → `status:proposed` → triage stage → planned / needs-human.
 - [ ] Daily proposal cap and duplicate search.
+- [ ] Jev-gated merge (ADR-013): the answer key passes pass^5, real PRs it got wrong are added as
+      cases, then a PR sets `auto_merge.enabled: true`. Tune the thresholds from real PRs.
 
 Acceptance
-- One milestone of a small demo product (5–10 tickets) delivered with merges as the
-  only human action besides plan approval and escalations.
+- One milestone of a small demo product (5–10 tickets) delivered; Daniel looked only at PRs
+  labeled `attention:needs-human` or `risk:high`, plan approval and escalations.
+- No PR merged without Daniel that the answer key says needed him (checked in the summary).
 
 **→ Start the real product here.** Phases 4–6 are built while the product runs, because
 they need real deploys and real errors.
@@ -122,7 +136,8 @@ they need real deploys and real errors.
 ## Phase 4 — Auto-merge and deployments (≈ 2 weeks)
 
 Tasks
-- [ ] Auto-merge for `risk:low|medium` when all required checks pass and review approved.
+- [ ] Auto-merge for `risk:low|medium` when all required checks pass, review approved and Jev's
+      gate agrees (ADR-013, already on since Phase 3); then deploys follow it.
 - [ ] Deploy target decided (see DECISIONS.md open items). Staging + production.
 - [ ] Smoke tests after staging deploy; promotion to production.
 - [ ] Medium risk: canary or feature flag; automatic rollback on SLO breach.
@@ -141,6 +156,8 @@ Tasks
 - [ ] Error tracking (GlitchTip self-hosted or Sentry) with OTel trace IDs.
 - [ ] Intake: new fingerprint → `source:production` issue with evidence, rate limited.
 - [ ] Circuit breaker on reopened fingerprints.
+- [ ] Jev labels production issues (`questions.production` in `attention.yml`), with its own
+      answer key of real and crafted errors.
 - [ ] Triage prompt treats all production text as untrusted (test with a crafted error
       message containing instructions).
 
