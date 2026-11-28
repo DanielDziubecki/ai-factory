@@ -288,14 +288,21 @@ cmd_lockdown() {
     incus network set "$BRIDGE" security.acls="$ACL" \
         security.acls.default.egress.action=reject security.acls.default.ingress.action=reject
 
-    local sandbox
+    local sandbox found=0
     for sandbox in $(sandboxes); do
+        found=1
         NAME="$sandbox"
         say "proxy settings inside $NAME"
         proxy_inside "$proxy"
         say "self-test in $NAME"
         selftest
     done
+    if [ "$found" -eq 0 ]; then
+        say "WARNING: no product sandbox yet, so nothing was tested"
+        echo "  The proxy and the network ACL are on: other containers on $BRIDGE can reach only DNS"
+        echo "  and the proxy (so the allowlist, if they are set to use it, else nothing). Run"
+        echo "  lockdown again after create and provision of the first product to get its self-test."
+    fi
 }
 
 # The sandboxes this script made (create marks them), so lockdown reaches every product's.
