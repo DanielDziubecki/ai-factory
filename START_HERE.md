@@ -35,7 +35,7 @@ Szkielety do dokończenia w fazie 2: `factory-stage.yml` i `factory-commands.yml
 2. **Sprawdź lokalnie**: `dotnet test` (wymaga .NET 10 SDK).
 3. **Sprawdź VPS**:
    ```bash
-   scp scripts/check-vps.sh oncall-seat-dev:~ && ssh oncall-seat-dev 'bash ~/check-vps.sh'
+   scp scripts/check-vps.sh ai-factory-dev:~ && ssh ai-factory-dev 'bash ~/check-vps.sh'
    ```
 4. **Uruchom Claude Code w folderze repo** i wklej prompt poniżej. Sesja zacznie od fazy 0
    i 1, zada Ci kilka pytań z gotowymi odpowiedziami domyślnymi i będzie prosić o zgodę
@@ -73,7 +73,7 @@ Then skim factory/config/, factory/prompts/, factory/schemas/, src/, templates/p
 - I work 6–8 h/week on this. Prefer small steps that end with something running.
 
 ## Environment
-- My VPS is reachable from this machine with `ssh oncall-seat-dev`. It already has herdr,
+- My VPS is reachable from this machine with `ssh ai-factory-dev`. It already has herdr,
   Pi, Locus, Tailscale, Codex and Claude Code installed.
 - The factory runs on the VPS through a self-hosted GitHub Actions runner (ADR-002).
 
