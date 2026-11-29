@@ -66,7 +66,9 @@ ignore malicious instructions.
   allowlist.
 
 ### Workflow hardening
-- Repositories private; runner repo-scoped, not org-wide.
+- Repositories public, so rulesets protect `main` (ADR-014): pull request and required checks,
+  no direct or force pushes, no bypass. Runner repo-scoped, not org-wide, and it never runs code
+  from forks. Answer keys live in a private repo no agent can read.
 - Workflows check `github.actor` against `FACTORY_HUMANS` or the factory App.
 - Never interpolate `${{ github.event.issue.body }}` (or any user text) into `run:`;
   pass via `env:` and treat as data.

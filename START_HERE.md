@@ -47,7 +47,8 @@ Szkielety do dokończenia w fazie 2: `factory-stage.yml` i `factory-commands.yml
   przez Pi na subskrypcjach, bez kluczy API (ADR-010).
 - Rejestracja self-hosted runnera (token z ustawień repo na GitHubie).
 - Utworzenie GitHub App dla fabryki (faza 2).
-- Włączenie branch protection i wymaganych checków na `main`.
+- Upublicznienie repo i ruleset na `main` z wymaganymi checkami (ADR-014; na darmowym GitHubie
+  prywatne repo nie mają ochrony gałęzi).
 
 ---
 

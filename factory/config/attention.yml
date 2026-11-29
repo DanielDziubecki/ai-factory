@@ -74,6 +74,7 @@ auto_merge:
   answer_key: factory/evals/attention/pr-cases.jsonl
   pass_k: 5          # every case right on 5 runs in a row
   requires:
+    head_repo: same              # never a fork (ADR-014); fork PRs get needs-human without a Jev call
     risk_tier: [low, medium]     # deterministic (ADR-003); the factory repo is always high
     required_checks: passed
     cross_model_review: approved # ADR-004
