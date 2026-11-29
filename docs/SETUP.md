@@ -144,7 +144,10 @@ sudo bash scripts/sandbox.sh install
 ```
 
 It installs Incus, the firewall rules its network needs, and adds you to `incus-admin` (equal to
-root on the VPS; log out and in again). Then, per product:
+root on the VPS; log out and in again). It also creates the `sandboxes` storage pool: btrfs in
+one 80 GiB file, so sandboxes can never fill the VPS's own disk (ADR-016). For another size, run
+it as `sudo SANDBOX_POOL_SIZE=60GiB bash scripts/sandbox.sh install`; it refuses unless 15 GiB
+stay free for the VPS. Then, per product:
 
 ```bash
 sudo bash scripts/sandbox.sh create <product>
@@ -154,7 +157,7 @@ sudo bash scripts/sandbox.sh create <product>
 sudo bash scripts/sandbox.sh provision <product>
 ```
 
-`create` makes the container with the product's memory limit. `provision` builds the inside
+`create` makes the container on that pool with the product's memory and disk limits. `provision` builds the inside
 (user `agent`, Docker, the same tools as the VPS), copies the factory's setup scripts to
 `/opt/factory` (owned by root: the agent can run them, not change them), and saves the snapshot
 `clean`. Then the agent's own logins, inside:

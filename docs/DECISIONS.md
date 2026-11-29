@@ -213,6 +213,23 @@ agent, which is why they aren't evidence. Revisit when usage nears 50k units a m
 history is needed: Core ($29) or self-hosting. Langfuse's OpenTelemetry endpoint and the exact
 collector setup are verified in Phase 2.
 
+## ADR-016 Sandboxes on a fixed-size btrfs pool, with a disk limit each — accepted
+Context: the Codex review (PR #10) found no disk quota: `incus admin init --minimal` makes a
+`dir` storage pool, which stores each sandbox as a folder on the VPS's own disk and can't limit
+its size. One runaway build or `docker pull` loop could fill the disk the VPS needs to run.
+Decision:
+- `sandbox.sh install` creates a second pool, `sandboxes`: btrfs inside one file of fixed size
+  (`SANDBOX_POOL_SIZE`, 80 GiB by default). It refuses unless the VPS keeps 15 GiB free beside it.
+- Every sandbox is created on that pool, with its root disk limited by `DISK` in the product's
+  `sandbox.env` (20 GiB by default). Inside, a write past the limit fails with "Disk quota
+  exceeded" (tested on 2026-11-29: a 2 GiB sandbox stopped a 3 GB write; the host disk was
+  unchanged).
+- `create` refuses a sandbox that is still on the old `dir` pool instead of running without a
+  limit; it has to be recreated.
+Consequences: two limits now hold: each sandbox's `DISK`, and all sandboxes together the pool
+file. The pool file takes its full size from the VPS's disk only as it fills. Growing it later
+is an Incus setting (`size`) plus a btrfs resize. `install` needs `btrfs-progs`.
+
 ---
 
 ## Open decisions (resolve in the phase noted)
