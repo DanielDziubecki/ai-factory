@@ -17,6 +17,9 @@ set -euo pipefail
 DEV_USER="${DEV_USER:-dev}"
 FACTORY_REPO="${FACTORY_REPO:-DanielDziubecki/ai-factory}"
 DOTNET_CHANNEL="10.0"
+# both end up inside shell code and regular expressions, so only plain values are accepted
+[[ "$DEV_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "DEV_USER must be a plain user name" >&2; exit 2; }
+[[ "$FACTORY_REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || { echo "FACTORY_REPO must be owner/name" >&2; exit 2; }
 
 say() { printf '\n== %s\n' "$*"; }
 need_root() { [ "$(id -u)" -eq 0 ] || { echo "run this as root" >&2; exit 1; }; }
@@ -31,20 +34,35 @@ TAILNET_FROM='(100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+|fd7a:
 # groups and keys. _UID=0 stops forged entries.
 dev_login_proven() {
     local changed from="${1:-[^ ]+}"
-    changed="$(stat -c %Y /etc/ssh/sshd_config /etc/ssh/sshd_config.d /etc/ssh/sshd_config.d/* | sort -n | tail -n 1)"
+    # called as a condition, so errexit is off here: a stat failure must fail the proof itself
+    changed="$(stat -c %Y /etc/ssh/sshd_config /etc/ssh/sshd_config.d /etc/ssh/sshd_config.d/* | sort -n | tail -n 1)" || return 1
+    [ -n "$changed" ] || return 1
     # not grep -q: it stops reading early, which pipefail would report as a failure
     journalctl -q -o cat --since "@$changed" _UID=0 _COMM=sshd \
         | grep -E "^Accepted publickey for $DEV_USER from $from " >/dev/null
 }
 
-# Base packages, a firewall that only lets SSH in, automatic security updates.
+# True if `ufw show added` output ($1) has any rule letting SSH in (public or tailnet-only).
+ssh_rule_present() { grep -qE '^ufw allow (in )?(OpenSSH|22(/tcp)?)( |$)| port 22( |$)' <<<"$1"; }
+
+# The rules in `ufw show added` output ($1) that let SSH in from anywhere, not only on tailscale0.
+public_ssh_rules() { grep -E '^ufw allow (in )?(OpenSSH|22(/tcp)?)( |$)| port 22( |$)' <<<"$1" | grep -v ' on tailscale0 ' || true; }
+
+# Base packages, a firewall that only lets SSH in, automatic security updates. Running it again
+# never widens SSH: once a rule for it exists (tailnet-only narrows it), it stays as it is.
 section_base() {
     say "base packages"
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -q
     apt-get install -y -q git make curl ca-certificates tmux gh ufw unattended-upgrades
-    say "firewall: allow SSH only"
-    ufw allow OpenSSH
+    say "firewall: deny incoming by default, allow SSH"
+    ufw default deny incoming
+    ufw default allow outgoing
+    if ssh_rule_present "$(ufw show added)"; then
+        echo "  an SSH rule exists already; leaving it as it is"
+    else
+        ufw allow OpenSSH
+    fi
     ufw --force enable
 }
 
@@ -90,9 +108,10 @@ section_tools() {
         grep -q "DOTNET_ROOT" ~/.profile || printf "%s\n" "export DOTNET_ROOT=\"\$HOME/.dotnet\"" "export PATH=\"\$DOTNET_ROOT:\$PATH\"" "export DOTNET_CLI_TELEMETRY_OPTOUT=1" >> ~/.profile
         export PATH="$HOME/.local/bin:$HOME/.dotnet:$PATH"
         if ! dotnet --list-sdks 2>/dev/null | grep -q "^'"${DOTNET_CHANNEL%%.*}"'\."; then
-            curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
-            bash /tmp/dotnet-install.sh --channel '"$DOTNET_CHANNEL"' --install-dir ~/.dotnet
-            rm -f /tmp/dotnet-install.sh
+            installer="$(mktemp)"
+            curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$installer"
+            bash "$installer" --channel '"$DOTNET_CHANNEL"' --install-dir ~/.dotnet
+            rm -f "$installer"
         fi
         npm config set prefix ~/.local
         command -v pi >/dev/null || npm install -g --ignore-scripts @earendil-works/pi-coding-agent
@@ -160,6 +179,13 @@ section_ssh_access() {
 # Last on purpose: turns off root and password login. It refuses unless the dev
 # user has really logged in with a key, can use sudo, and you confirm that you tested both.
 section_harden() {
+    local conf=/etc/ssh/sshd_config.d/00-hardening.conf hardening='PasswordAuthentication no
+PermitRootLogin no'
+    # already done: writing it changed SSH's settings, so the login proof would refuse a rerun
+    if [ -f "$conf" ] && [ "$(cat "$conf")" = "$hardening" ]; then
+        say "already hardened ($conf); nothing to change"
+        return 0
+    fi
     [ -s "/home/$DEV_USER/.ssh/authorized_keys" ] || { echo "refusing: $DEV_USER has no SSH key" >&2; exit 1; }
     passwd -S "$DEV_USER" | grep -q " P " || { echo "refusing: $DEV_USER has no password, so sudo would not work; run: passwd $DEV_USER" >&2; exit 1; }
     id -nG "$DEV_USER" | grep -qw sudo || { echo "refusing: $DEV_USER is not in the sudo group" >&2; exit 1; }
@@ -174,8 +200,7 @@ section_harden() {
         exit 1
     }
     say "turning off root and password login"
-    local conf=/etc/ssh/sshd_config.d/00-hardening.conf
-    printf 'PasswordAuthentication no\nPermitRootLogin no\n' > "$conf"
+    printf '%s\n' "$hardening" > "$conf"
     sshd -t || { rm -f "$conf"; echo "undone: sshd rejected the change" >&2; exit 1; }
     systemctl restart ssh
     echo "done: log in as $DEV_USER from now on"
@@ -200,10 +225,23 @@ section_tailnet_only() {
     }
     say "SSH from the tailnet only"
     ufw allow in on tailscale0 to any port 22 proto tcp comment 'SSH from the tailnet only'
-    ufw delete allow OpenSSH >/dev/null 2>&1 || true
+    if grep -qE '^ufw allow OpenSSH( |$)' <<<"$(ufw show added)"; then
+        ufw delete allow OpenSSH >/dev/null || { echo "couldn't remove the public OpenSSH rule" >&2; exit 1; }
+    fi
     ufw status verbose
+    # any other rule that still lets SSH in from anywhere means it isn't done; say which
+    local left
+    left="$(public_ssh_rules "$(ufw show added)")"
+    if [ -n "$left" ]; then
+        echo "NOT done: these rules still let SSH in from anywhere; check and remove them with ufw delete:" >&2
+        echo "$left" >&2
+        exit 1
+    fi
     echo "done: SSH answers only on Tailscale. From outside the tailnet, ssh to the public IP now times out."
 }
+
+# Sourced (by the tests), the script only defines its functions.
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 
 need_root
 [ $# -ge 1 ] || { sed -n '2,9p' "$0" 2>/dev/null || echo "usage: <section>"; exit 2; }

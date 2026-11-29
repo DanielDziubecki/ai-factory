@@ -16,7 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: shellcheck (the VPS and sandbox scripts are brakes)
-        run: shellcheck scripts/*.sh
+        run: shellcheck -x scripts/*.sh tests/scripts/*.sh
+      - name: script regression tests
+        run: bash tests/scripts/run.sh
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: global.json
