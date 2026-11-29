@@ -88,6 +88,9 @@ Tasks
 - [ ] Untrusted-content wrapper: every fetched text goes into a delimited data block.
 - [ ] Output validation with JSON Schema; one retry; otherwise `needs-human`.
 - [ ] Transition validator: reject label moves not in `transitions.yml`.
+- [ ] Langfuse (ADR-015): a Hobby project in the EU region; an OpenTelemetry collector on the VPS
+      that holds the keys and listens on the sandbox bridge (its port added to the ACL and ufw);
+      the stage executor masks secrets before export. Verify Langfuse's OTel endpoint first.
 - [ ] Event log: append to `events.jsonl` (schema `event.schema.json`) and emit an OTel
       span per stage run (exporter can be console until Phase 4).
 - [ ] Workflows: `factory-stage.yml` (label events), `factory-commands.yml`

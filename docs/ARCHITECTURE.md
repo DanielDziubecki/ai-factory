@@ -12,7 +12,7 @@
 | Attention labeler (`factory attention`, to build) | GitHub-hosted runner, `pull_request_target`; no sandbox, no tools | Jev labels PRs, issues and production intake `attention:needs-human`/`fyi`, fails closed, gates early merges (ADR-012, ADR-013) |
 | Risk classifier | VPS, called from CI and the merge stage | Deterministic tier from the diff (`factory risk`, src/Factory.Core/Risk) |
 | Notifier | ntfy (or Telegram) | Push escalations to the phone with a link to the issue |
-| Observability stack | VPS, Docker Compose | OpenTelemetry Collector → Grafana (Tempo traces, Prometheus/Mimir metrics, Loki logs); Langfuse for LLM calls |
+| Observability stack | VPS, Docker Compose | OpenTelemetry Collector → Grafana (Tempo traces, Prometheus/Mimir metrics, Loki logs); Langfuse Cloud for LLM calls, through a collector that holds its keys (ADR-015) |
 | Error tracking | VPS (GlitchTip) or Sentry SaaS | Production errors with fingerprints → production intake |
 | herdr | VPS | Human view into live agent terminals when something is stuck |
 

@@ -45,5 +45,6 @@ in 1 h, any rollback.
 
 ## Stack on the VPS (Phase 4)
 - `grafana/otel-lgtm` image for a single-node start (Collector, Tempo, Loki, Prometheus/Mimir, Grafana).
-- Langfuse Cloud initially (O-8).
+- Langfuse Cloud, Hobby plan, EU region (ADR-015). Its keys live in a collector on the VPS and in
+  the `main`-only GitHub Environment, never in a sandbox.
 - Check VPS RAM before adding ClickHouse-based tools.

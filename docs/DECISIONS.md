@@ -190,6 +190,29 @@ minutes are free for public repos. Anyone can open issues and PRs, so every trig
 treating GitHub text as untrusted. ai-factory was scanned on 2026-11-29: no leaks in its 9
 commits; one personal address is on its first commit.
 
+## ADR-015 Langfuse Cloud (Hobby, EU) for LLM traces, its key outside every sandbox — accepted
+Resolves O-8. Context: Langfuse's free Hobby plan (read 2026-11-29) gives 50k units a month
+(a unit is one trace, observation or score), 30 days of history and 2 users. An estimated 100–200
+units per ticket fits a few hundred tickets a month. Self-hosting is free too, but needs Postgres,
+ClickHouse, Redis, object storage and at least 4 GB for Langfuse's own containers, on a 16 GB VPS
+whose sandboxes take most of it. Since ADR-014 the repos are public, so traces of prompts and
+diffs expose far less than they would have.
+Decision:
+- Langfuse Cloud, Hobby plan, EU region, for LLM-level traces (ADR-007).
+- The Langfuse keys never enter a sandbox. Stage runs inside a sandbox send OpenTelemetry to a
+  collector on the VPS, on the sandbox bridge, which holds the keys and forwards to Langfuse. The
+  collector's port joins the ACL and ufw rules when it is built (Phase 2). Jobs on GitHub-hosted
+  runners (the Jev labeler) take the keys from the `main`-only Environment, like the OpenRouter key.
+- Traces carry no secrets: the stage executor masks known secret patterns before export, and a
+  trace from a run that saw a secret-scan finding is dropped.
+- Traces are for understanding runs, not evidence. The event log (ADR-006), the proxy log and
+  GitHub stay the record; 30 days of history is enough for that role.
+Consequences: a third party sees prompts, model answers and diffs (public code, but also issue
+text and agent reasoning). Traces sent from inside a sandbox can be forged by a compromised
+agent, which is why they aren't evidence. Revisit when usage nears 50k units a month or longer
+history is needed: Core ($29) or self-hosting. Langfuse's OpenTelemetry endpoint and the exact
+collector setup are verified in Phase 2.
+
 ---
 
 ## Open decisions (resolve in the phase noted)
@@ -203,6 +226,6 @@ commits; one personal address is on its first commit.
 | O-5 | Locus for develop/review vs direct agent CLI calls | Locus for develop+iterate, direct CLI for refine/critique/review | 3 |
 | O-6 | Notification channel | ntfy (self-hosted or ntfy.sh with private topic) | 2 |
 | O-7 | Deploy target for products | Docker Compose on a separate VPS or the same VPS behind Caddy | 4 |
-| O-8 | Langfuse self-hosted vs cloud | Cloud free tier first (self-host needs Postgres + ClickHouse) | 4 |
+| O-8 | Langfuse self-hosted vs cloud | **Resolved by ADR-015:** Langfuse Cloud, Hobby plan, EU region | 4 |
 | O-9 | Error tracking | GlitchTip self-hosted (Sentry-compatible SDKs) | 5 |
 | O-10 | GitHub App vs fine-grained PATs for the factory identity | GitHub App (per-repo, short-lived tokens, distinct bot actor; also for the agent's pushes, since fine-grained PATs can't push to repos where the account is only a collaborator). A token other than `GITHUB_TOKEN` is required anyway: `GITHUB_TOKEN` label changes do not trigger workflows | 2 |
