@@ -20,7 +20,8 @@ Incus test machine; the .NET install in `tools` was not yet run on the VPS.
 1. Git for Windows (<https://git-scm.com/download/win>) and Claude Code
    (`irm https://claude.ai/install.ps1 | iex` in PowerShell, then `claude` once to log in).
 2. An SSH key: `ssh-keygen -t ed25519` in PowerShell (a passphrase is recommended).
-3. This repo, cloned: `gh repo clone DanielDziubecki/ai-factory`.
+3. This repo, cloned: `git clone https://github.com/DanielDziubecki/ai-factory.git` (it is public,
+   ADR-014).
 
 ## 2. You: give a new VPS your key
 
@@ -70,19 +71,19 @@ docker group equals root). `tools` installs, for `dev` and without `sudo`, the .
 (ADR-008), Node, Pi and Claude Code (ADR-010) and Herdr's server part `hc`. `check` lists what
 is installed and what is left for you.
 
-## 4. You: password, logins, the factory repo
+## 4. You: password, the factory repo, logins
 
 1. `ssh vps`, then `passwd dev` (sudo needs it).
-2. The logins: Claude Code, GitHub, ChatGPT in Pi. The repo is private, so the script isn't on
-   the VPS yet: copy it over in PowerShell, in the repo folder, with `scp scripts/logins.sh vps-dev:~`,
-   then `ssh vps-dev` and run `bash ~/logins.sh`. A login that already works is skipped.
-3. As `dev`: `sudo true` to prove sudo works.
-4. Clone this repo for `dev` (it is private, so after the GitHub login):
+2. Clone this repo for `dev` (public, so no login needed):
 
    ```powershell
    & "C:\Program Files\Git\bin\bash.exe" -c "ssh vps 'bash -s -- repos' < scripts/vps-setup.sh"
    ```
 
+3. The logins, as `dev` in `~/src/ai-factory`: `bash scripts/logins.sh`. It runs Claude Code and
+   ChatGPT in Pi, and skips GitHub, which `dev` doesn't need. A login that already works is
+   skipped.
+4. As `dev`: `sudo true` to prove sudo works.
 5. Pi's pinned packages and a check that both subscriptions answer, as `dev` in `~/src/ai-factory`:
 
    ```bash
@@ -166,8 +167,12 @@ sudo bash scripts/sandbox.sh shell <product>
 bash /opt/factory/scripts/logins.sh && bash /opt/factory/scripts/pi-setup.sh install && bash /opt/factory/scripts/pi-setup.sh check
 ```
 
-For GitHub use the agent's own account (for example `ddagent`), a collaborator on the product's
-repos without admin rights, approved in a private browser window. Leave with `exit`, then:
+For GitHub use the agent's own account (`ddagents-ai`), approved in a private browser window. Its
+login reaches every repo the account collaborates on, so make it a collaborator only on this
+product's repos, never on ai-factory or ai-factory-evals. With more than one product, they share
+it until the factory's GitHub App (O-10) gives each run a one-hour token for one repo
+(fine-grained tokens can't push to repos where the account is only a collaborator). Leave with
+`exit`, then:
 
 ```bash
 sudo bash scripts/sandbox.sh repos <product>
@@ -213,11 +218,6 @@ then `provision <product>`, then `lockdown`. `status` says whether the network i
 
 ## Moving the existing VPS from oncall-assistant
 
-The VPS already has steps 1–6 and 8–9 done from the oncall-assistant repo. To switch:
-
-1. As `dev`: `gh repo clone DanielDziubecki/ai-factory ~/src/ai-factory`.
-2. `sudo bash scripts/vps-setup.sh tools` adds the .NET SDK (Codex and uv stay installed but are
-   no longer used).
-3. The old sandbox `oncall` isn't a product here: `lockdown` skips it, but the shared network
-   ACL still applies to it. Keep it until you no longer need it, then delete it yourself.
-4. Your first product: its `products/<product>/` folder, then step 8 and `lockdown`.
+Done on 2026-11-29: the VPS is `ai-factory-dev`, pulls this repo with a read-only deploy key
+(anonymous HTTPS works too, since it is public), and the old `oncall` sandbox was deleted after
+its logins were revoked at GitHub, Claude and ChatGPT.

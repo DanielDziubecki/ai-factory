@@ -22,9 +22,9 @@ Tasks
 - [x] Agents isolated: an Incus sandbox with user `agent`, no `sudo`, its own Docker and
       snapshots (ADR-011, replaces the `factory` user and the rootless-Docker question).
 - [x] Sandbox network locked to an allowlist (tinyproxy + Incus ACL, `sandbox.sh lockdown`).
-- [ ] Move the VPS to this repo: clone it, run `vps-setup.sh tools` for the .NET SDK
+- [x] Move the VPS to this repo: clone it, run `vps-setup.sh tools` for the .NET SDK
       (`docs/SETUP.md`, "Moving the existing VPS").
-- [ ] Run `scripts/check-vps.sh` as `dev` and fix what it reports.
+- [x] Run `scripts/check-vps.sh` as `dev` and fix what it reports (2026-11-29).
 
 Acceptance
 - `check-vps.sh` passes.
@@ -39,12 +39,12 @@ Goal: a product repo where nothing merges without hard gates. Merge is still man
 Jev's gate is on, Phase 3, ADR-013).
 
 Tasks
-- [ ] Before any repo goes public (ADR-014): gitleaks over its whole history, check commit
+- [x] Before any repo goes public (ADR-014): gitleaks over its whole history, check commit
       emails. Then make it public, set interaction limits to collaborators only, and turn on
       "require approval for all external contributors" for Actions.
-- [ ] A ruleset on `main` of ai-factory: pull request and the `check` status required, no direct
+- [x] A ruleset on `main` of ai-factory: pull request and the `check` status required, no direct
       or force pushes, no deletion, no bypass.
-- [ ] Private repo `ai-factory-evals` for answer keys and sealed cases; no agent account has access.
+- [x] Private repo `ai-factory-evals` for answer keys and sealed cases; no agent account has access.
 - [ ] Create a public sandbox product repo from `templates/product-repo/`.
 - [ ] `ci.yml`: `dotnet build -warnaserror` (nullable + analyzers), `dotnet format --verify-no-changes`,
       `dotnet test`, locked restore, vulnerable-package audit, secret scan (gitleaks). Make them **required checks** in a ruleset on `main` (ADR-014).
@@ -66,7 +66,7 @@ Tasks
       differences that the format gate rejects (verified).
 - [ ] Manual cross-model review: a workflow_dispatch job that runs the reviewer prompt
       (model B) on a PR written by model A and posts the structured review.
-- [ ] Factory repo itself: `dotnet test` runs in CI.
+- [x] Factory repo itself: `dotnet test` runs in CI.
 
 Acceptance
 - A PR that breaks a test, a type, or adds a fake secret cannot be merged.
@@ -124,7 +124,7 @@ the rest wait for your click.
 
 Tasks
 - [ ] Planner + plan critic stages; plan issue with `/approve` creates milestone issues.
-- [ ] Development stage: Locus (or agent CLI) in Docker sandbox on a worktree; tests first.
+- [ ] Development stage: Locus (or Pi) on a worktree in the product's Incus sandbox; tests first.
 - [ ] Review stage with the other model; iterate loop bounded by `review_rounds`.
 - [ ] Proposals: agent outputs → `status:proposed` → triage stage → planned / needs-human.
 - [ ] Daily proposal cap and duplicate search.
