@@ -28,6 +28,9 @@ PROXY_PORT=8888
 PROXY_CONF=/etc/tinyproxy/tinyproxy.conf
 PROXY_FILTER=/etc/tinyproxy/sandbox-allowlist
 PROXY_LOG=/var/log/tinyproxy/tinyproxy.log
+# the self-test's hosts: one on the base allowlist, one that must never be on it
+TEST_ALLOWED="api.nuget.org"
+TEST_DENIED="example.com"
 
 NAME=""
 MEMORY="10GiB"
@@ -35,6 +38,17 @@ REPOS=()
 
 say() { printf '\n== %s\n' "$*"; }
 fail() { echo "$*" >&2; exit 1; }
+
+# One owner/name pair from REPOS. GitHub owners are letters, digits and single hyphens, never
+# starting with one; names may also hold . and _. "." and ".." would leave ~/src, and a leading
+# "-" would be read as an option by gh.
+valid_repo() {
+    local owner=${1%%/*} name=${1#*/}
+    [[ "$1" == */* && "$name" != */* ]] || return 1
+    [[ "$owner" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$ ]] || return 1
+    [[ "$name" =~ ^[A-Za-z0-9_.][A-Za-z0-9_.-]*$ ]] || return 1
+    [[ "$name" != "." && "$name" != ".." ]]
+}
 
 # Reads products/<product>/sandbox.env without running it: only known keys, checked values.
 load_product() {
@@ -44,7 +58,8 @@ load_product() {
     file="$PRODUCTS/$product/sandbox.env"
     [ -f "$file" ] || fail "no $file (see products/README.md)"
     NAME="$product"
-    while IFS='=' read -r key value; do
+    # `|| [ -n "$key" ]` keeps a last line that has no newline; read returns false on it
+    while IFS='=' read -r key value || [ -n "$key" ]; do
         [[ "$key" =~ ^[[:space:]]*(#|$) ]] && continue
         value="${value%\"}"; value="${value#\"}"
         case "$key" in
@@ -53,9 +68,12 @@ load_product() {
                 MEMORY="$value" ;;
             REPOS)
                 read -r -a REPOS <<<"$value"
-                local repo
+                local repo seen=" "
                 for repo in "${REPOS[@]}"; do
-                    [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || fail "$file: REPOS holds owner/name pairs, not $repo"
+                    valid_repo "$repo" || fail "$file: REPOS holds owner/name pairs (no ., .. or leading -), not $repo"
+                    # each repo is cloned to ~/src/<name>, so two with one name would collide
+                    [[ "$seen" != *" ${repo#*/} "* ]] || fail "$file: two repos named ${repo#*/}"
+                    seen+="${repo#*/} "
                 done ;;
             *) fail "$file: unknown key $key (known: REPOS, MEMORY)" ;;
         esac
@@ -68,7 +86,7 @@ allowlist() {
     local file host
     for file in "$BASE_ALLOWLIST" "$PRODUCTS"/*/allowlist.txt; do
         [ -f "$file" ] || continue
-        while read -r host; do
+        while read -r host || [ -n "$host" ]; do
             [[ "$host" =~ ^[[:space:]]*(#|$) ]] && continue
             host="${host//[[:space:]]/}"
             [[ "$host" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] \
@@ -77,8 +95,52 @@ allowlist() {
         done < "$file"
     done | sort -u
 }
+
+# Lines in a file, 0 for an empty or missing one (grep -c prints 0 and exits 1 on no match).
+count_lines() { local n; n=$(grep -c . "$1" 2>/dev/null) || true; echo "${n:-0}"; }
+
+# True if `ufw show added` output ($1) holds the old rule that allowed every port from the bridge.
+has_open_bridge_rule() { grep -qE "^ufw allow in on $BRIDGE( comment .*)?$" <<<"$1"; }
+
+# How the proxy answered a refused host: curl exits 56 and reports the proxy's 403. Anything
+# else (DNS, TLS, timeout) is a different failure and doesn't prove the filter works.
+proxy_refused() { [ "$1" -eq 56 ] && grep -q '403' <<<"$2"; }
+
+# Names of running instances on the bridge, from `incus list --format csv -c n,s` ($1).
+running_instances() { awk -F, '$2 == "RUNNING" {print $1}' <<<"$1"; }
+
+# Merges the proxy into the agent's Docker client config instead of replacing it, so registry
+# logins and credential helpers survive. Refuses to write through a symlink the agent planted.
+# Run inside the sandbox by python3: argv = config path, proxy URL.
+DOCKER_MERGE_PY='
+import json, os, sys
+path, proxy = sys.argv[1], sys.argv[2]
+if os.path.islink(path):
+    os.unlink(path)
+config = {}
+if os.path.isfile(path):
+    try:
+        with open(path) as f:
+            config = json.load(f)
+    except ValueError:
+        config = {}
+config.setdefault("proxies", {})["default"] = {
+    "httpProxy": proxy, "httpsProxy": proxy, "noProxy": "localhost,127.0.0.1"}
+tmp = path + ".tmp"
+with open(tmp, "w") as f:
+    json.dump(config, f, indent=2)
+    f.write("\n")
+os.replace(tmp, path)
+'
+
 need_root() { [ "$(id -u)" -eq 0 ] || fail "run this as root (sudo)"; }
 exists() { incus info "$NAME" >/dev/null 2>&1; }
+# An instance with this name that sandbox.sh made (create marks it); refuses to touch any other.
+ours() {
+    exists || return 1
+    [ "$(incus config get "$NAME" user.factory.product)" = "$NAME" ] \
+        || fail "an instance named $NAME exists but wasn't made by sandbox.sh (no user.factory.product); not touching it"
+}
 # /etc/environment holds the proxy settings after lockdown; incus exec doesn't read it by itself.
 inside() { incus exec "$NAME" -- bash -lc "set -a; [ -f /etc/environment ] && . /etc/environment; set +a; $*"; }
 bridge_ip() { incus network get "$BRIDGE" ipv4.address | cut -d/ -f1; }
@@ -93,23 +155,31 @@ cmd_install() {
         say "first-time Incus setup: a storage pool and the $BRIDGE network"
         incus admin init --minimal
     fi
+    incus network show "$BRIDGE" >/dev/null || fail "Incus has no network $BRIDGE; this script expects the one 'incus admin init --minimal' makes"
     local admin="${SUDO_USER:-}"
     if [ -n "$admin" ] && [ "$admin" != root ]; then
         usermod -aG incus-admin "$admin"
         say "$admin can manage Incus after logging in again (incus-admin equals root, like docker)"
     fi
-    if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
-        say "firewall: from the sandboxes, only DHCP, DNS and the proxy reach the VPS itself"
-        # an earlier version allowed every port on the VPS from the sandbox network; narrow it
-        ufw delete allow in on "$BRIDGE" >/dev/null 2>&1 && echo "  removed the old rule allowing every port from $BRIDGE"
-        ufw allow in on "$BRIDGE" to any port 67 proto udp comment 'Incus sandbox: DHCP'
-        ufw allow in on "$BRIDGE" to any port 53 comment 'Incus sandbox: DNS'
-        ufw allow in on "$BRIDGE" to any port "$PROXY_PORT" proto tcp comment 'Incus sandbox: allowlist proxy'
-        ufw route allow in on "$BRIDGE" comment 'Incus sandbox: outgoing'
-        ufw route allow out on "$BRIDGE" comment 'Incus sandbox: replies'
+    # ADR-009: the VPS always has its firewall on; without it, these rules would protect nothing
+    command -v ufw >/dev/null || fail "ufw is missing; run scripts/vps-setup.sh base first"
+    ufw status | grep -q "Status: active" || fail "the VPS firewall is off; run scripts/vps-setup.sh base first"
+    say "firewall: from the sandboxes, only DHCP, DNS and the proxy reach the VPS itself"
+    # an earlier version allowed every port on the VPS from the sandbox network; narrow it, and
+    # fail if the delete fails rather than carry on with the old rule in place
+    if has_open_bridge_rule "$(ufw show added)"; then
+        ufw delete allow in on "$BRIDGE" >/dev/null || fail "couldn't remove the old rule allowing every port from $BRIDGE"
+        has_open_bridge_rule "$(ufw show added)" && fail "the old rule allowing every port from $BRIDGE is still there"
+        echo "  removed the old rule allowing every port from $BRIDGE"
     fi
+    ufw allow in on "$BRIDGE" to any port 67 proto udp comment 'Incus sandbox: DHCP'
+    ufw allow in on "$BRIDGE" to any port 53 comment 'Incus sandbox: DNS'
+    ufw allow in on "$BRIDGE" to any port "$PROXY_PORT" proto tcp comment 'Incus sandbox: allowlist proxy'
+    ufw route allow in on "$BRIDGE" comment 'Incus sandbox: outgoing'
+    ufw route allow out on "$BRIDGE" comment 'Incus sandbox: replies'
     if systemctl is-active --quiet docker 2>/dev/null; then
         say "Docker on the VPS drops forwarded traffic; letting the sandbox's through"
+        # && between the two rules: if the first fails, the service fails instead of looking active
         cat > /etc/systemd/system/incus-docker-forward.service <<EOF
 [Unit]
 Description=Let the Incus sandbox's traffic through Docker's forwarding rules
@@ -120,7 +190,7 @@ PartOf=docker.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -c 'iptables -C DOCKER-USER -i $BRIDGE -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -i $BRIDGE -j ACCEPT; iptables -C DOCKER-USER -o $BRIDGE -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -o $BRIDGE -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT'
+ExecStart=/bin/sh -c '{ iptables -C DOCKER-USER -i $BRIDGE -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -i $BRIDGE -j ACCEPT; } && { iptables -C DOCKER-USER -o $BRIDGE -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -o $BRIDGE -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT; }'
 
 [Install]
 WantedBy=docker.service
@@ -130,26 +200,35 @@ EOF
     fi
 }
 
-# The container itself: Ubuntu 24.04, Docker allowed inside it (nesting), a memory limit.
+# The container itself: Ubuntu 24.04, Docker allowed inside it (nesting), a memory limit, its
+# network card on the sandbox bridge whatever the default profile says.
 cmd_create() {
     command -v incus >/dev/null || fail "run install first"
-    if exists; then
+    if ours; then
         say "sandbox $NAME exists"
     else
         say "creating sandbox $NAME ($IMAGE, memory limit $MEMORY)"
-        incus launch "$IMAGE" "$NAME" -c security.nesting=true -c limits.memory="$MEMORY" \
-            -c user.factory.product="$NAME"
+        # </dev/null: without a terminal, incus reads a YAML definition from stdin and waits
+        incus init "$IMAGE" "$NAME" -c security.nesting=true -c limits.memory="$MEMORY" \
+            -c user.factory.product="$NAME" </dev/null
+        # pin the NIC to the bridge lockdown protects, instead of whatever the profile attaches
+        incus config device override "$NAME" eth0 network="$BRIDGE" </dev/null 2>/dev/null \
+            || incus config device add "$NAME" eth0 nic network="$BRIDGE" name=eth0 </dev/null
+        incus start "$NAME" </dev/null
     fi
     incus config set "$NAME" limits.memory="$MEMORY"
+    [ "$(incus config device get "$NAME" eth0 network 2>/dev/null)" = "$BRIDGE" ] \
+        || fail "$NAME's network card isn't on $BRIDGE, so lockdown wouldn't cover it"
 }
 
-# Waits until the sandbox can reach GitHub over HTTPS, or explains why it can't.
+# Waits until the sandbox can reach GitHub over HTTPS, or explains why it can't. Bash's own
+# /dev/tcp needs no curl, which a fresh image may not have yet.
 wait_for_internet() {
     for _ in $(seq 1 30); do
-        inside 'curl -fsSI --max-time 5 https://github.com >/dev/null 2>&1' && return 0
+        inside 'timeout 5 bash -c "exec 3<>/dev/tcp/github.com/443" 2>/dev/null' && return 0
         sleep 2
     done
-    fail "the sandbox can't reach https://github.com. Check: incus list (does $NAME have an address?),
+    fail "the sandbox can't reach github.com:443. Check: incus list (does $NAME have an address?),
 then the firewall rules from 'install' (sudo ufw status verbose) and Docker's (sudo iptables -L DOCKER-USER)."
 }
 
@@ -157,67 +236,79 @@ then the firewall rules from 'install' (sudo ufw status verbose) and Docker's (s
 # "agent", then a snapshot called "clean" to return to. The product's repos come later (repos),
 # after the agent's own GitHub login.
 cmd_provision() {
-    exists || fail "run create first"
+    ours || fail "run create first"
     say "waiting for the sandbox's network"
     wait_for_internet
     say "base packages inside"
-    inside 'export DEBIAN_FRONTEND=noninteractive; apt-get update -q && apt-get install -y -q git make curl ca-certificates tmux gh sudo'
+    inside 'export DEBIAN_FRONTEND=noninteractive; apt-get update -q && apt-get install -y -q git make curl ca-certificates tmux gh sudo python3'
     incus file push "$HERE/vps-setup.sh" "$NAME/root/vps-setup.sh"
     say "user, Docker and tools inside, for $AGENT"
     inside "DEV_USER=$AGENT bash /root/vps-setup.sh user docker tools"
     # vps-setup adds its user to sudo; inside the sandbox the agent gets no sudo at all
-    inside "gpasswd -d $AGENT sudo >/dev/null 2>&1 || true"
+    if inside "id -nG $AGENT | grep -qw sudo"; then
+        inside "gpasswd -d $AGENT sudo >/dev/null"
+    fi
+    inside "id -nG $AGENT | grep -qw sudo" && fail "couldn't take sudo away from $AGENT"
     inside "systemctl restart docker"
     say "the factory's setup files in $FACTORY_INSIDE (owned by root; the agent can read, not change)"
     # push overwrites the files, so running provision again needs no removal
     inside "install -d -o root -g root -m 755 $FACTORY_INSIDE $FACTORY_INSIDE/scripts $FACTORY_INSIDE/factory"
     incus file push --mode 0755 "$HERE/logins.sh" "$HERE/pi-setup.sh" "$NAME$FACTORY_INSIDE/scripts/"
     incus file push --mode 0644 "$ROOT/factory/pi-packages.txt" "$NAME$FACTORY_INSIDE/factory/"
-    if ! incus snapshot list "$NAME" --format csv 2>/dev/null | grep -q '^clean,'; then
+    local snapshots
+    snapshots="$(incus snapshot list "$NAME" --format csv)" || fail "couldn't list $NAME's snapshots"
+    if ! grep -q '^clean,' <<<"$snapshots"; then
         say "snapshot: clean"
         incus snapshot create "$NAME" clean
     fi
     say "done. Next, as $AGENT inside (sudo bash scripts/sandbox.sh shell $NAME):"
     echo "  bash $FACTORY_INSIDE/scripts/logins.sh && bash $FACTORY_INSIDE/scripts/pi-setup.sh install"
-    echo "then: sudo bash scripts/sandbox.sh repos $NAME"
+    echo "then: sudo bash scripts/sandbox.sh repos $NAME, and lockdown"
 }
 
-# The product's repos, cloned by the agent with its own GitHub login.
+# The product's repos, cloned by the agent with its own GitHub login. REPOS was checked by
+# load_product, so each value is a plain owner/name.
 cmd_repos() {
-    exists || fail "no sandbox $NAME; run create and provision"
+    ours || fail "no sandbox $NAME; run create and provision"
     [ "${#REPOS[@]}" -gt 0 ] || { say "products/$NAME/sandbox.env lists no REPOS"; return; }
-    incus exec "$NAME" -- su -l "$AGENT" -c 'gh auth status >/dev/null 2>&1' \
-        || fail "$AGENT has no GitHub login; inside: bash $FACTORY_INSIDE/scripts/logins.sh"
+    incus exec "$NAME" -- su -l "$AGENT" -c 'gh auth status --hostname github.com >/dev/null 2>&1' \
+        || fail "$AGENT has no GitHub login for github.com; inside: bash $FACTORY_INSIDE/scripts/logins.sh"
     local repo
     for repo in "${REPOS[@]}"; do
         say "$repo"
         incus exec "$NAME" -- su -l "$AGENT" -c \
-            "set -a; . /etc/environment; set +a; mkdir -p ~/src && { [ -d ~/src/${repo#*/}/.git ] || gh repo clone $repo ~/src/${repo#*/}; }"
+            "set -a; . /etc/environment; set +a; mkdir -p ~/src && { [ -d ~/src/${repo#*/}/.git ] || gh repo clone '$repo' ~/src/'${repo#*/}'; }"
     done
 }
 
 # A shell as the agent inside the sandbox. Herdr can run the same command in a pane.
 cmd_shell() {
-    exists || fail "no sandbox $NAME; run install, create and provision"
+    ours || fail "no sandbox $NAME; run install, create and provision"
     exec incus exec "$NAME" -- su -l "$AGENT"
 }
 
 cmd_snapshot() {
     [ $# -eq 1 ] || fail "usage: snapshot <name>"
+    ours || fail "no sandbox $NAME"
     incus snapshot create "$NAME" "$1"
     incus snapshot list "$NAME"
 }
 
-# Puts the whole sandbox back to a snapshot. Everything since then is lost.
+# Puts the whole sandbox back to a snapshot. Everything since then is lost. A snapshot taken
+# before lockdown has no proxy settings, so lockdown runs again afterwards.
 cmd_restore() {
     [ $# -eq 1 ] || fail "usage: restore <name>"
     [ "${CONFIRM_RESTORE:-}" = "yes" ] || fail "restoring loses everything in $NAME since snapshot $1; run again with CONFIRM_RESTORE=yes"
+    ours || fail "no sandbox $NAME"
     incus snapshot restore "$NAME" "$1"
     echo "restored $NAME to $1"
+    if [ "$(incus network get "$BRIDGE" security.acls)" = "$ACL" ]; then
+        echo "the network is locked down: run 'sudo bash scripts/sandbox.sh lockdown' to put the proxy settings back"
+    fi
 }
 
 cmd_status() {
-    exists || fail "no sandbox $NAME"
+    ours || fail "no sandbox $NAME"
     incus list "$NAME" -c ns4
     echo "memory limit: $(incus config get "$NAME" limits.memory)"
     echo "snapshots:"; incus snapshot list "$NAME" --format csv | cut -d, -f1 | sed 's/^/  /'
@@ -225,14 +316,15 @@ cmd_status() {
         && echo "internet: ok" || echo "internet: NOT reachable (see install)"
     inside "id $AGENT >/dev/null 2>&1" && echo "agent user: ok" || echo "agent user: missing (run provision)"
     if [ "$(incus network get "$BRIDGE" security.acls)" = "$ACL" ]; then
-        echo "network: locked down, $(grep -c . "$PROXY_FILTER" 2>/dev/null || echo 0) hosts allowed"
+        echo "network: locked down, $(count_lines "$PROXY_FILTER") hosts allowed"
     else
         echo "network: OPEN (run lockdown)"
     fi
     local repo
     for repo in "${REPOS[@]}"; do
-        incus exec "$NAME" -- su -l "$AGENT" -c "[ -d ~/src/${repo#*/}/.git ]" 2>/dev/null \
-            && echo "repo $repo: ok" || echo "repo $repo: missing (run repos)"
+        incus exec "$NAME" -- su -l "$AGENT" -c "git -C ~/src/${repo#*/} remote get-url origin 2>/dev/null" \
+            | grep -qiE "[/:]$repo(\.git)?$" \
+            && echo "repo $repo: ok" || echo "repo $repo: missing or another repo in its folder (run repos)"
     done
 }
 
@@ -243,11 +335,13 @@ cmd_status() {
 cmd_lockdown() {
     command -v incus >/dev/null || fail "run install first"
     [ -s "$BASE_ALLOWLIST" ] || fail "missing $BASE_ALLOWLIST"
-    local ip subnet proxy hosts
+    local ip subnet proxy hosts list
     hosts="$(allowlist)" || exit 1
     ip="$(bridge_ip)"
     subnet="$(incus network get "$BRIDGE" ipv4.address)"
     proxy="http://$ip:$PROXY_PORT"
+    # a failed listing must not look like "no sandboxes"
+    list="$(sandboxes)" || fail "couldn't list the sandboxes (incus list failed)"
 
     if ! command -v tinyproxy >/dev/null; then
         say "installing tinyproxy"
@@ -257,6 +351,10 @@ cmd_lockdown() {
     # one exact host per line becomes ^host$, with its dots escaped
     sed -E 's/\./\\./g; s/^/^/; s/$/$/' <<<"$hosts" > "$PROXY_FILTER"
     [ -f "$PROXY_CONF.orig" ] || cp "$PROXY_CONF" "$PROXY_CONF.orig"
+    # a host:port with nothing else, so it can't add lines to the config
+    if [ -n "${SANDBOX_UPSTREAM:-}" ] && ! [[ "$SANDBOX_UPSTREAM" =~ ^[A-Za-z0-9.-]+:[0-9]+$ ]]; then
+        fail "SANDBOX_UPSTREAM must be host:port"
+    fi
     {
         echo "# Written by scripts/sandbox.sh lockdown; the package's original is $PROXY_CONF.orig"
         echo "User tinyproxy"
@@ -276,7 +374,7 @@ cmd_lockdown() {
         # only for a VPS that itself must go through another proxy
         if [ -n "${SANDBOX_UPSTREAM:-}" ]; then echo "Upstream http $SANDBOX_UPSTREAM"; fi
     } > "$PROXY_CONF"
-    systemctl enable tinyproxy >/dev/null 2>&1 || true
+    systemctl enable tinyproxy >/dev/null || fail "couldn't enable tinyproxy at boot"
     systemctl restart tinyproxy
 
     say "Incus ACL $ACL: from the sandbox network, only DNS and the proxy"
@@ -292,16 +390,15 @@ cmd_lockdown() {
     incus network set "$BRIDGE" security.acls="$ACL" \
         security.acls.default.egress.action=reject security.acls.default.ingress.action=reject
 
-    local sandbox found=0
-    for sandbox in $(sandboxes); do
-        found=1
+    local sandbox
+    for sandbox in $list; do
         NAME="$sandbox"
         say "proxy settings inside $NAME"
         proxy_inside "$proxy"
         say "self-test in $NAME"
-        selftest
+        selftest "$proxy"
     done
-    if [ "$found" -eq 0 ]; then
+    if [ -z "$list" ]; then
         say "WARNING: no product sandbox yet, so nothing was tested"
         echo "  The proxy and the network ACL are on: other containers on $BRIDGE can reach only DNS"
         echo "  and the proxy (so the allowlist, if they are set to use it, else nothing). Run"
@@ -310,13 +407,16 @@ cmd_lockdown() {
 }
 
 # The sandboxes this script made (create marks them), so lockdown reaches every product's.
+# Fails if Incus can't be asked, so the caller can tell that from "none".
 sandboxes() {
-    incus list --format csv -c n,config:user.factory.product 2>/dev/null | awk -F, '$2 != "" {print $1}'
+    local out
+    out="$(incus list --format csv -c n,config:user.factory.product)" || return 1
+    awk -F, '$2 != "" {print $1}' <<<"$out"
 }
 
 proxy_inside() {
     local proxy=$1
-    incus exec "$NAME" -- env PROXY="$proxy" AGENT="$AGENT" bash -s <<'INSIDE'
+    incus exec "$NAME" -- env PROXY="$proxy" AGENT="$AGENT" MERGE="$DOCKER_MERGE_PY" bash -s <<'INSIDE'
 set -euo pipefail
 sed -i -E '/^(https?_proxy|HTTPS?_PROXY|no_proxy|NO_PROXY)=/d' /etc/environment
 printf '%s\n' "https_proxy=$PROXY" "HTTPS_PROXY=$PROXY" "http_proxy=$PROXY" "HTTP_PROXY=$PROXY" \
@@ -328,42 +428,49 @@ if command -v docker >/dev/null; then
         > /etc/systemd/system/docker.service.d/sandbox-proxy.conf
     systemctl daemon-reload && systemctl restart docker
 fi
-# containers and image builds started by the agent's Docker get the proxy too
+# containers and image builds started by the agent's Docker get the proxy too. The agent owns its
+# home, so a symlinked ~/.docker could point root's write anywhere: replace it with a real folder.
 if id "$AGENT" >/dev/null 2>&1; then
-    install -d -o "$AGENT" -g "$AGENT" "/home/$AGENT/.docker"
-    printf '{"proxies": {"default": {"httpProxy": "%s", "httpsProxy": "%s", "noProxy": "localhost,127.0.0.1"}}}\n' \
-        "$PROXY" "$PROXY" > "/home/$AGENT/.docker/config.json"
-    chown "$AGENT:$AGENT" "/home/$AGENT/.docker/config.json"
+    dir="/home/$AGENT/.docker"
+    if [ -L "$dir" ]; then rm -f "$dir"; fi
+    install -d -o "$AGENT" -g "$AGENT" -m 700 "$dir"
+    python3 -c "$MERGE" "$dir/config.json" "$PROXY"
+    chown -h "$AGENT:$AGENT" "$dir/config.json"
 fi
 INSIDE
 }
 
-# Fails unless direct connections are blocked, an allowed host works through the proxy, and a
-# host that isn't allowed is refused by it.
+# Proves three things, each on its own: a direct connection fails even to an allowed host (the
+# ACL works, not just the name filter); an allowed host answers through the proxy with HTTP 200;
+# a host outside the list is refused by the proxy itself (its 403), not by some other failure.
 selftest() {
-    local ok=1
-    if inside 'curl -s -o /dev/null --noproxy "*" --max-time 8 https://example.com'; then
-        echo "  FAIL  a direct connection got out: the ACL isn't working"; ok=0
+    local proxy=$1 ok=1 code err rc
+    if inside "curl -s -o /dev/null --noproxy '*' --max-time 8 https://$TEST_ALLOWED"; then
+        echo "  FAIL  a direct connection to $TEST_ALLOWED got out: the ACL isn't working"; ok=0
     else
-        echo "  ok    direct connections are blocked"
+        echo "  ok    direct connections are blocked, even to an allowed host"
     fi
-    if inside 'curl -s -o /dev/null --max-time 15 https://api.nuget.org/v3/index.json'; then
-        echo "  ok    an allowed host works through the proxy (api.nuget.org)"
+    code="$(inside "curl -s -o /dev/null -w '%{http_code}' --proxy $proxy --max-time 15 https://$TEST_ALLOWED/v3/index.json" || true)"
+    if [ "$code" = "200" ]; then
+        echo "  ok    an allowed host answers through the proxy ($TEST_ALLOWED: HTTP 200)"
     else
-        echo "  FAIL  api.nuget.org is unreachable through the proxy"; ok=0
+        echo "  FAIL  $TEST_ALLOWED through the proxy gave HTTP '$code', not 200"; ok=0
     fi
-    if inside 'curl -s -o /dev/null --max-time 15 https://example.com'; then
-        echo "  FAIL  a host outside the allowlist got through (example.com)"; ok=0
+    rc=0; err="$(inside "curl -sS -o /dev/null --proxy $proxy --max-time 15 https://$TEST_DENIED" 2>&1)" || rc=$?
+    if proxy_refused "$rc" "$err"; then
+        echo "  ok    hosts outside the allowlist are refused by the proxy ($TEST_DENIED: 403)"
+    elif [ "$rc" -eq 0 ]; then
+        echo "  FAIL  a host outside the allowlist got through ($TEST_DENIED)"; ok=0
     else
-        echo "  ok    hosts outside the allowlist are refused (example.com)"
+        echo "  FAIL  $TEST_DENIED failed, but not with the proxy's refusal (curl $rc: $err)"; ok=0
     fi
     if inside 'command -v docker >/dev/null'; then
         local pulled
-        pulled="$(inside 'docker pull -q hello-world 2>&1' || true)"
-        if grep -q 'hello-world' <<<"$pulled" && ! grep -qi 'error' <<<"$pulled"; then
+        rc=0; pulled="$(inside 'docker pull -q hello-world 2>&1')" || rc=$?
+        if [ "$rc" -eq 0 ]; then
             echo "  ok    Docker pulls images through the proxy"
-        elif grep -q '429' <<<"$pulled"; then
-            # Docker Hub answered, so the path works; it limits anonymous pulls per IP address
+        elif grep -q 'toomanyrequests' <<<"$pulled"; then
+            # Docker Hub's own rate-limit answer: it was reached, so the path works
             echo "  ok    Docker reaches its registry through the proxy (Docker Hub is rate-limiting this IP right now)"
         else
             echo "  FAIL  Docker can't pull images through the proxy: $(tail -n 1 <<<"$pulled")"; ok=0
@@ -373,21 +480,36 @@ selftest() {
 }
 
 # Hosts the proxy refused, most frequent first: each is a candidate for the allowlist, or a
-# sign of something an agent shouldn't have tried.
+# sign of something an agent shouldn't have tried. awk instead of head, so the pipe is read to
+# the end and pipefail can't report a broken pipe.
 cmd_denied() {
     [ -f "$PROXY_LOG" ] || fail "no proxy log yet; run lockdown"
-    grep -o 'refused on filtered domain "[^"]*"' "$PROXY_LOG" | cut -d'"' -f2 | sort | uniq -c | sort -rn | head -n "${1:-20}"
+    local refused
+    refused="$(grep -o 'refused on filtered domain "[^"]*"' "$PROXY_LOG" || true)"
+    [ -n "$refused" ] || { echo "no refused hosts in $PROXY_LOG"; return 0; }
+    cut -d'"' -f2 <<<"$refused" | sort | uniq -c | sort -rn | awk -v n="${1:-20}" 'NR <= n'
 }
 
-# Maintenance only (re-provisioning needs installer sites): removes the ACL, so the sandbox can
-# connect anywhere until the next lockdown.
+# Maintenance only (re-provisioning needs installer sites): removes the ACL. Incus 6.0 puts ACLs
+# on the network, so this opens every instance on the bridge, to the internet and to each other;
+# it refuses while more than one is running, unless you confirm that too.
 cmd_unlock() {
-    [ "${CONFIRM_UNLOCK:-}" = "yes" ] || fail "unlock lets the sandbox connect anywhere until you run lockdown again; run with CONFIRM_UNLOCK=yes"
+    [ "${CONFIRM_UNLOCK:-}" = "yes" ] || fail "unlock lets every sandbox connect anywhere until you run lockdown again; run with CONFIRM_UNLOCK=yes"
+    local list running
+    list="$(incus list --format csv -c n,s)" || fail "couldn't list instances"
+    running="$(running_instances "$list")"
+    if [ "$(grep -c . <<<"$running" || true)" -gt 1 ] && [ "${CONFIRM_UNLOCK_ALL:-}" != "yes" ]; then
+        fail "unlock opens every running instance on $BRIDGE at once: $(tr '\n' ' ' <<<"$running")
+Stop the ones you aren't maintaining (incus stop <name>), or run with CONFIRM_UNLOCK_ALL=yes too."
+    fi
     incus network unset "$BRIDGE" security.acls
     incus network unset "$BRIDGE" security.acls.default.egress.action
     incus network unset "$BRIDGE" security.acls.default.ingress.action
-    echo "unlocked: run lockdown when you're done"
+    echo "unlocked ($(tr '\n' ' ' <<<"$running")): run lockdown when you're done"
 }
+
+# Sourced (by the tests), the script only defines its functions.
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 
 need_root
 [ $# -ge 1 ] || { sed -n '2,14p' "$0"; exit 2; }

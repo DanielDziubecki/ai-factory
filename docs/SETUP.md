@@ -216,6 +216,11 @@ sudo CONFIRM_UNLOCK=yes bash scripts/sandbox.sh unlock
 
 then `provision <product>`, then `lockdown`. `status` says whether the network is locked down.
 
+`unlock` opens **every** running sandbox at once, to the internet and to each other (Incus 6.0
+puts the ACL on the shared network). So it refuses while more than one instance is running: stop
+the others first (`incus stop <name>`), or add `CONFIRM_UNLOCK_ALL=yes` if you mean it. After
+`restore`, run `lockdown` again: a snapshot taken before it has no proxy settings.
+
 ## Moving the existing VPS from oncall-assistant
 
 Done on 2026-11-29: the VPS is `ai-factory-dev`, pulls this repo with a read-only deploy key

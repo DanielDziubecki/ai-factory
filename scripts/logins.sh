@@ -37,7 +37,7 @@ fi
 login "ChatGPT in Pi" "pi auth check --provider openai-codex" pi auth login openai-codex --no-browser
 
 if gh auth status >/dev/null 2>&1; then
-    gh auth setup-git
+    gh auth setup-git || { printf "  failed   gh auth setup-git\n"; failed=1; }
     printf '  note     GitHub account: %s (it reaches every repo it collaborates on: only this product'"'"'s)\n' "$(gh api user --jq .login)"
 fi
 # dev needs a password for sudo; agent in a sandbox has no sudo, so no password

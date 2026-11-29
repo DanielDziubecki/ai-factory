@@ -59,6 +59,7 @@ public class RiskClassifierTests
     [InlineData("factory/config/risk-rules.yml")]
     [InlineData("factory/sandbox/allowlist.txt")]
     [InlineData("scripts/sandbox.sh")]
+    [InlineData("tests/scripts/test_sandbox.sh")]  // also matches tests/** (low) → highest wins
     [InlineData("products/shop/allowlist.txt")]
     [InlineData("products/README.md")]           // also matches **/*.md (low) → highest wins
     [InlineData("Directory.Build.props")]

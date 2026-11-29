@@ -11,6 +11,7 @@ path_rules:
   - {glob: ".github/**",                      tier: high, reason: "CI/CD and workflow definitions"}
   - {glob: "factory/**",                      tier: high, reason: "factory configuration and prompts"}
   - {glob: "scripts/**",                      tier: high, reason: "VPS and sandbox setup, network allowlist (a brake)"}
+  - {glob: "tests/scripts/**",                tier: high, reason: "tests of the VPS and sandbox scripts (weakening them weakens a brake)"}
   - {glob: "products/**",                     tier: high, reason: "per-product sandbox settings and allowed hosts (a brake)"}
   - {glob: "CODEOWNERS",                      tier: high, reason: "review ownership"}
   - {glob: ".editorconfig",                   tier: high, reason: "code style and analyzer severities (a brake)"}
