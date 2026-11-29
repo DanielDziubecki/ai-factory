@@ -99,8 +99,12 @@ cmd_install() {
         say "$admin can manage Incus after logging in again (incus-admin equals root, like docker)"
     fi
     if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
-        say "firewall: let the sandbox get an address and DNS from the VPS, and reach the internet"
-        ufw allow in on "$BRIDGE" comment 'Incus sandbox: DHCP and DNS'
+        say "firewall: from the sandboxes, only DHCP, DNS and the proxy reach the VPS itself"
+        # an earlier version allowed every port on the VPS from the sandbox network; narrow it
+        ufw delete allow in on "$BRIDGE" >/dev/null 2>&1 && echo "  removed the old rule allowing every port from $BRIDGE"
+        ufw allow in on "$BRIDGE" to any port 67 proto udp comment 'Incus sandbox: DHCP'
+        ufw allow in on "$BRIDGE" to any port 53 comment 'Incus sandbox: DNS'
+        ufw allow in on "$BRIDGE" to any port "$PROXY_PORT" proto tcp comment 'Incus sandbox: allowlist proxy'
         ufw route allow in on "$BRIDGE" comment 'Incus sandbox: outgoing'
         ufw route allow out on "$BRIDGE" comment 'Incus sandbox: replies'
     fi
