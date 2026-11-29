@@ -39,9 +39,15 @@ Goal: a product repo where nothing merges without hard gates. Merge is still man
 Jev's gate is on, Phase 3, ADR-013).
 
 Tasks
-- [ ] Create a private sandbox product repo from `templates/product-repo/`.
+- [ ] Before any repo goes public (ADR-014): gitleaks over its whole history, check commit
+      emails. Then make it public, set interaction limits to collaborators only, and turn on
+      "require approval for all external contributors" for Actions.
+- [ ] A ruleset on `main` of ai-factory: pull request and the `check` status required, no direct
+      or force pushes, no deletion, no bypass.
+- [ ] Private repo `ai-factory-evals` for answer keys and sealed cases; no agent account has access.
+- [ ] Create a public sandbox product repo from `templates/product-repo/`.
 - [ ] `ci.yml`: `dotnet build -warnaserror` (nullable + analyzers), `dotnet format --verify-no-changes`,
-      `dotnet test`, locked restore, vulnerable-package audit, secret scan (gitleaks). Make them **required checks** via branch protection on `main`.
+      `dotnet test`, locked restore, vulnerable-package audit, secret scan (gitleaks). Make them **required checks** in a ruleset on `main` (ADR-014).
 - [ ] Publish the factory CLI to the VPS (`dotnet publish src/Factory.Cli -c Release -o ~/factory/bin`)
       and wire `factory risk` as the `factory / risk` check; it sets `risk:*`.
 - [ ] Protect the brakes: changes to `.github/**`, `factory/config/**`, CODEOWNERS and
@@ -49,6 +55,8 @@ Tasks
 - [ ] Create labels: `scripts/create-labels.sh <owner/repo>`.
 - [ ] Create the product's sandbox: `products/<product>/sandbox.env`, then `docs/SETUP.md`
       steps 8 and 9.
+- [ ] Every job on the self-hosted runner refuses fork PRs (ADR-014), proven with a test PR
+      from a fork.
 - [ ] Register a self-hosted runner with label `factory`, repo-scoped, inside the product's
       sandbox as `agent`, as a systemd service (GitHub → repo Settings → Actions → Runners → New;
       ADR-011). Add the hosts it needs to the product's allowlist from `sandbox.sh denied`.

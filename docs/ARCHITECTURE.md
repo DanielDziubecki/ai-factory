@@ -4,7 +4,7 @@
 
 | Component | Runs where | Responsibility |
 | --- | --- | --- |
-| GitHub (private repos) | GitHub | System of record: issues = tickets, labels = state, PRs = deliverables, Projects = board |
+| GitHub (public repos, ADR-014; private evals repo) | GitHub | System of record: issues = tickets, labels = state, PRs = deliverables, Projects = board |
 | Factory runner | VPS, self-hosted GitHub Actions runner (label `factory`) | Executes stage workflows triggered by label and comment events |
 | Stage executor (`factory` CLI, to build) | VPS, invoked by workflows | Loads prompt + config, calls the agent CLI, validates output against a schema, writes comment, moves label, emits event |
 | Agent harness | VPS, inside the product's Incus sandbox (ADR-011) | Pi headless (`pi -p --mode json`) with the `claude-code` and `openai-codex` providers on Daniel's subscriptions (ADR-010); Locus for develop/review/iterate (O-5) |

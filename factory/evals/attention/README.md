@@ -1,5 +1,8 @@
 # Attention answer key (ADR-012, ADR-013)
 
+These seven cases are public examples (ADR-014): agents can read this repo. The cases that
+prove Jev are kept in the private `ai-factory-evals` repo, which no agent can read.
+
 Cases with a known right answer, to prove Jev and the thresholds in
 `factory/config/attention.yml` before they are trusted, and every time the model snapshot or a
 threshold changes.

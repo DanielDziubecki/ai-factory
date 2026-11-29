@@ -15,6 +15,8 @@ No custom webhook server, logs in the Actions tab.
 Constraint: repositories stay **private**; workflows check the actor against
 `FACTORY_HUMANS`/factory bot before doing anything. Revisit if long-running agent jobs or
 event volume outgrow Actions (then: own orchestrator polling the GitHub API).
+*Superseded in part* by ADR-014: repositories are public, and the self-hosted runner never
+runs code from forks.
 
 ## ADR-003 Deterministic risk gating — accepted
 `factory risk` (src/Factory.Core/Risk) assigns the tier from path rules, diff size and dependency changes.
@@ -156,6 +158,37 @@ Consequences: before Phase 4 a merge reaches `main`, not production, so deploy b
 rollback, `/approve` for high risk) still apply later. Supersedes "merge still requires your
 click" in BUILD_PLAN Phases 1 and 3; Phase 4's auto-merge gets Jev's gate too. A wrong
 `no_attention` puts unread code on `main`; a revert is the fix, and the answer key gets the case.
+
+## ADR-014 Public repositories, so GitHub enforces the brakes — accepted
+Context: on GitHub Free, private repositories of a personal account have no branch protection
+and no rulesets (the API answers 403, checked 2026-11-29), and collaborators always get write
+access. An agent's account, which must push branches, could then push straight to `main` and
+skip CI, review, `factory risk` and Jev (ADR-003, ADR-004, ADR-013). Daniel chose public
+repositories over GitHub Pro.
+Decision:
+- The factory repo and the product repos are public. A ruleset on `main` requires a pull
+  request and the required checks, and blocks direct pushes, force pushes and deletion, with
+  no bypass, admins included.
+- The self-hosted runner never runs code from a fork. Every job on it checks
+  `github.event.pull_request.head.repo.full_name == github.repository` (or runs only on events
+  that forks can't trigger: pushes to `main`, label and comment events from `FACTORY_HUMANS`,
+  `workflow_dispatch`). The repository setting "require approval for all external
+  contributors" is on, and fork PRs get GitHub-hosted CI only.
+- PRs from forks never merge without Daniel and get `attention:needs-human` without a Jev call,
+  so strangers can't spend the key or steer the gate.
+- Interaction limits are set to collaborators only (they last up to six months; renew them).
+  The actor checks of ADR-002 stay.
+- Answer keys and sealed cases live in a private repo (`ai-factory-evals`) that no agent can
+  read, because everything public is readable from the sandboxes (GitHub is allowlisted). It
+  needs no protection: no agent has access. The seven Jev cases already in this repo's history
+  stay as public examples; the cases that prove Jev from now on are added only there.
+- Before a repo becomes public: gitleaks over its whole history (all commits, not just the
+  current files), and a check of the email addresses on its commits.
+Consequences: the code and the factory's design are public, which also makes them a portfolio.
+The brakes must not depend on secrecy, and apart from the answer keys they don't. Actions
+minutes are free for public repos. Anyone can open issues and PRs, so every trigger keeps
+treating GitHub text as untrusted. ai-factory was scanned on 2026-11-29: no leaks in its 9
+commits; one personal address is on its first commit.
 
 ---
 
