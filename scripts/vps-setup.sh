@@ -5,7 +5,7 @@
 #
 # Run as root, one section at a time, from your computer:
 #   ssh vps 'bash -s -- <section>' < scripts/vps-setup.sh
-# Sections, in order: base user docker tools check harden; repos after your logins.
+# Sections, in order: base user docker tools repos check harden.
 # ssh-access is only for servers whose AllowUsers leaves dev out. Run it yourself, before harden.
 # tailnet-only (F1) closes SSH to the internet. Run it yourself, after harden.
 #
@@ -101,17 +101,14 @@ section_tools() {
     '
 }
 
-# The factory repo, private, so after your GitHub login. Product repos live in their sandboxes.
+# The factory repo, public (ADR-014), so cloned without a login. Product repos live in their
+# sandboxes.
 section_repos() {
-    as_dev 'gh auth status >/dev/null 2>&1' || {
-        echo "refusing: $DEV_USER has no GitHub login yet; run scripts/logins.sh as $DEV_USER first" >&2
-        exit 1
-    }
     say "the factory repo for $DEV_USER"
     as_dev "
         set -euo pipefail
         mkdir -p ~/src
-        [ -d ~/src/${FACTORY_REPO#*/}/.git ] || gh repo clone $FACTORY_REPO ~/src/${FACTORY_REPO#*/}
+        [ -d ~/src/${FACTORY_REPO#*/}/.git ] || git clone -q https://github.com/$FACTORY_REPO.git ~/src/${FACTORY_REPO#*/}
     "
 }
 
@@ -129,14 +126,14 @@ section_check() {
     as_dev 'export PATH="$HOME/.local/bin:$PATH"; claude auth status --text >/dev/null 2>&1' \
         && echo "  done     Claude login" || echo "  todo     claude            (log in with your subscription)"
     as_dev 'gh auth status >/dev/null 2>&1' \
-        && echo "  done     GitHub login" || echo "  todo     gh auth login, then gh auth setup-git"
+        && echo "  done     GitHub login (optional for $DEV_USER)" || echo "  note     no GitHub login: fine, the factory repo is public (ADR-014)"
     as_dev 'export PATH="$HOME/.local/bin:$PATH"; pi auth check --provider openai-codex >/dev/null 2>&1' \
         && echo "  done     ChatGPT in Pi" || echo "  todo     pi auth login openai-codex --no-browser"
     echo "           (bash scripts/logins.sh, as $DEV_USER, runs every login above)"
     passwd -S "$DEV_USER" | grep -q " P " \
         && echo "  done     $DEV_USER has a password" || echo "  todo     as root: passwd $DEV_USER   (needed for sudo, and before harden)"
     as_dev "[ -d ~/src/${FACTORY_REPO#*/}/.git ]" \
-        && echo "  done     the factory repo in ~/src" || echo "  todo     after the logins: the repos section"
+        && echo "  done     the factory repo in ~/src" || echo "  todo     the repos section"
     echo "  then     as $DEV_USER: bash scripts/pi-setup.sh install, then check (docs/SETUP.md)"
 }
 

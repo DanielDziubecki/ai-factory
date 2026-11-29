@@ -205,4 +205,4 @@ commits; one personal address is on its first commit.
 | O-7 | Deploy target for products | Docker Compose on a separate VPS or the same VPS behind Caddy | 4 |
 | O-8 | Langfuse self-hosted vs cloud | Cloud free tier first (self-host needs Postgres + ClickHouse) | 4 |
 | O-9 | Error tracking | GlitchTip self-hosted (Sentry-compatible SDKs) | 5 |
-| O-10 | GitHub App vs fine-grained PATs for the factory identity | GitHub App (per-repo, short-lived tokens, distinct bot actor). A token other than `GITHUB_TOKEN` is required anyway: `GITHUB_TOKEN` label changes do not trigger workflows | 2 |
+| O-10 | GitHub App vs fine-grained PATs for the factory identity | GitHub App (per-repo, short-lived tokens, distinct bot actor; also for the agent's pushes, since fine-grained PATs can't push to repos where the account is only a collaborator). A token other than `GITHUB_TOKEN` is required anyway: `GITHUB_TOKEN` label changes do not trigger workflows | 2 |

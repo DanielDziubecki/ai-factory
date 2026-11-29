@@ -28,12 +28,17 @@ login() {
 }
 
 login "Claude Code" "claude auth status --text" claude auth login
-login "GitHub" "gh auth status" gh auth login --hostname github.com --git-protocol https --web
+# dev needs no GitHub login (the factory repo is public, ADR-014); the agent in a sandbox does
+if id -nG 2>/dev/null | grep -qw sudo; then
+    printf '  skip     GitHub: not needed as %s (the factory repo is public)\n' "$USER"
+else
+    login "GitHub" "gh auth status" gh auth login --hostname github.com --git-protocol https --web
+fi
 login "ChatGPT in Pi" "pi auth check --provider openai-codex" pi auth login openai-codex --no-browser
 
 if gh auth status >/dev/null 2>&1; then
     gh auth setup-git
-    printf '  note     GitHub account: %s (must not be an admin of the repos)\n' "$(gh api user --jq .login)"
+    printf '  note     GitHub account: %s (it reaches every repo it collaborates on: only this product'"'"'s)\n' "$(gh api user --jq .login)"
 fi
 # dev needs a password for sudo; agent in a sandbox has no sudo, so no password
 if id -nG 2>/dev/null | grep -qw sudo; then
