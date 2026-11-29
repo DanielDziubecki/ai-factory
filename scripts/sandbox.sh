@@ -16,6 +16,10 @@ set -euo pipefail
 
 IMAGE="images:ubuntu/24.04"
 BRIDGE="incusbr0"
+# ADR-016: sandboxes live on a btrfs pool inside one fixed-size file, so each gets a disk limit
+# and all of them together can never fill the VPS's own disk
+POOL="sandboxes"
+POOL_SIZE="${SANDBOX_POOL_SIZE:-80GiB}"
 AGENT="agent"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
@@ -34,6 +38,7 @@ TEST_DENIED="example.com"
 
 NAME=""
 MEMORY="10GiB"
+DISK="20GiB"
 REPOS=()
 
 say() { printf '\n== %s\n' "$*"; }
@@ -66,6 +71,9 @@ load_product() {
             MEMORY)
                 [[ "$value" =~ ^[0-9]+(MiB|GiB)$ ]] || fail "$file: MEMORY must look like 4GiB"
                 MEMORY="$value" ;;
+            DISK)
+                [[ "$value" =~ ^[0-9]+GiB$ ]] || fail "$file: DISK must look like 20GiB"
+                DISK="$value" ;;
             REPOS)
                 read -r -a REPOS <<<"$value"
                 local repo seen=" "
@@ -75,7 +83,7 @@ load_product() {
                     [[ "$seen" != *" ${repo#*/} "* ]] || fail "$file: two repos named ${repo#*/}"
                     seen+="${repo#*/} "
                 done ;;
-            *) fail "$file: unknown key $key (known: REPOS, MEMORY)" ;;
+            *) fail "$file: unknown key $key (known: REPOS, MEMORY, DISK)" ;;
         esac
     done < "$file"
 }
@@ -95,6 +103,12 @@ allowlist() {
         done < "$file"
     done | sort -u
 }
+
+# Whole GiB from a size like 80GiB; fails for anything else.
+gib() { [[ "$1" =~ ^([0-9]+)GiB$ ]] && echo "${BASH_REMATCH[1]}"; }
+
+# True if a pool of $1 GiB fits in $2 GiB of free disk with $3 GiB left over for the VPS itself.
+pool_fits() { [ "$1" -gt 0 ] && [ $(( $2 - $1 )) -ge "$3" ]; }
 
 # Lines in a file, 0 for an empty or missing one (grep -c prints 0 and exits 1 on no match).
 count_lines() { local n; n=$(grep -c . "$1" 2>/dev/null) || true; echo "${n:-0}"; }
@@ -156,6 +170,16 @@ cmd_install() {
         incus admin init --minimal
     fi
     incus network show "$BRIDGE" >/dev/null || fail "Incus has no network $BRIDGE; this script expects the one 'incus admin init --minimal' makes"
+    if ! incus storage show "$POOL" >/dev/null 2>&1; then
+        local size free
+        size="$(gib "$POOL_SIZE")" || fail "SANDBOX_POOL_SIZE must look like 80GiB"
+        free="$(df -BG --output=avail /var/lib/incus | tail -n 1 | tr -dc '0-9')"
+        pool_fits "$size" "$free" 15 \
+            || fail "a ${size} GiB pool doesn't fit: ${free} GiB free on /var/lib/incus, and the VPS keeps 15 GiB. Set SANDBOX_POOL_SIZE lower."
+        command -v mkfs.btrfs >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -q btrfs-progs
+        say "storage pool $POOL: btrfs in one ${size} GiB file, so sandboxes can't fill the VPS's disk"
+        incus storage create "$POOL" btrfs size="$POOL_SIZE" </dev/null
+    fi
     local admin="${SUDO_USER:-}"
     if [ -n "$admin" ] && [ "$admin" != root ]; then
         usermod -aG incus-admin "$admin"
@@ -207,9 +231,11 @@ cmd_create() {
     if ours; then
         say "sandbox $NAME exists"
     else
-        say "creating sandbox $NAME ($IMAGE, memory limit $MEMORY)"
-        # </dev/null: without a terminal, incus reads a YAML definition from stdin and waits
-        incus init "$IMAGE" "$NAME" -c security.nesting=true -c limits.memory="$MEMORY" \
+        incus storage show "$POOL" >/dev/null 2>&1 || fail "no storage pool $POOL; run install first"
+        say "creating sandbox $NAME ($IMAGE, memory limit $MEMORY, disk limit $DISK)"
+        # </dev/null: without a terminal, incus reads a YAML definition from stdin and waits.
+        # -s gives the instance its own root device on the pool, which carries the size limit.
+        incus init "$IMAGE" "$NAME" -s "$POOL" -c security.nesting=true -c limits.memory="$MEMORY" \
             -c user.factory.product="$NAME" </dev/null
         # pin the NIC to the bridge lockdown protects, instead of whatever the profile attaches
         incus config device override "$NAME" eth0 network="$BRIDGE" </dev/null 2>/dev/null \
@@ -217,6 +243,10 @@ cmd_create() {
         incus start "$NAME" </dev/null
     fi
     incus config set "$NAME" limits.memory="$MEMORY"
+    # a sandbox made before ADR-016 sits on the unlimited dir pool; a size can't be set there
+    [ "$(incus config device get "$NAME" root pool 2>/dev/null)" = "$POOL" ] \
+        || fail "$NAME isn't on the $POOL pool, so its disk can't be limited; recreate it (ADR-016)"
+    incus config device set "$NAME" root size="$DISK" </dev/null
     [ "$(incus config device get "$NAME" eth0 network 2>/dev/null)" = "$BRIDGE" ] \
         || fail "$NAME's network card isn't on $BRIDGE, so lockdown wouldn't cover it"
 }
@@ -311,6 +341,7 @@ cmd_status() {
     ours || fail "no sandbox $NAME"
     incus list "$NAME" -c ns4
     echo "memory limit: $(incus config get "$NAME" limits.memory)"
+    echo "disk limit: $(incus config device get "$NAME" root size 2>/dev/null || echo "none (not on the $POOL pool)")"
     echo "snapshots:"; incus snapshot list "$NAME" --format csv | cut -d, -f1 | sed 's/^/  /'
     inside 'curl -fsSI --max-time 5 https://github.com >/dev/null 2>&1' \
         && echo "internet: ok" || echo "internet: NOT reachable (see install)"

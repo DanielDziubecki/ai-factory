@@ -35,6 +35,8 @@ ignore malicious instructions.
 ### Agent runtime
 - Agents run as `agent`, without `sudo`, inside an Incus sandbox per product. The sandbox has
   its own Docker, so the VPS's Docker socket is out of reach; snapshots restore it (ADR-011).
+- Each sandbox has a memory limit (a cgroup) and a disk limit (its root disk on a fixed-size
+  btrfs pool), so it can't exhaust the VPS's memory or disk (ADR-016).
 - Outgoing traffic is limited to an allowlist: a filtering proxy on the VPS plus an Incus ACL
   that rejects anything that doesn't go through it (ADR-011).
 - Stage runs use Pi headless (`pi -p --mode json`) and load no extensions, skills, context

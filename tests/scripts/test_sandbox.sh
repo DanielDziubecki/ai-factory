@@ -85,3 +85,18 @@ t_merge_symlink() {
     [ "$(cat "$target")" = "precious" ] && [ ! -L "$link" ] && grep -q httpsProxy "$link"
 }
 check "Docker config: a symlink is replaced, its target untouched" t_merge_symlink
+
+# ADR-016: the disk limit per sandbox, and a pool that leaves the VPS room
+product disk 'DISK=30GiB\n'
+t_disk_read() { [ "$(sb eval 'load_product disk; echo "$DISK"')" = "30GiB" ]; }
+check "DISK is read from sandbox.env" t_disk_read
+t_disk_default() { [ "$(sb eval 'load_product good; echo "$DISK"')" = "20GiB" ]; }
+check "DISK defaults to 20GiB" t_disk_default
+product diskmib 'DISK=500MiB\n'; refuses "DISK in MiB is refused (whole GiB only)" sb load_product diskmib
+product diskbad 'DISK=lots\n';    refuses "DISK that isn't a size is refused" sb load_product diskbad
+check "an 80 GiB pool fits in 200 GiB free, keeping 15" sb pool_fits 80 200 15
+refuses "an 80 GiB pool doesn't fit in 90 GiB free (only 10 left)" sb pool_fits 80 90 15
+refuses "a 0 GiB pool is refused" sb pool_fits 0 200 15
+t_gib() { [ "$(sb gib 80GiB)" = "80" ]; }
+check "gib reads 80GiB as 80" t_gib
+refuses "gib refuses 80GB" sb gib 80GB

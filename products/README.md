@@ -14,6 +14,8 @@ checked.
 REPOS="DanielDziubecki/shop"
 # The sandbox's memory limit (MiB or GiB); 10GiB if left out
 MEMORY=6GiB
+# The sandbox's disk limit (whole GiB); 20GiB if left out (ADR-016)
+DISK=30GiB
 ```
 
 ## `products/<product>/allowlist.txt` (optional)
