@@ -66,10 +66,24 @@ have pi && { pi auth check --provider openai-codex >/dev/null 2>&1 && ok "ChatGP
 section "Network exposure"
 if have ss; then
   public=$(ss -tlnH 2>/dev/null | awk '{print $4}' | grep -vE '^(127\.|\[::1\]|100\.)' | sort -u | tr '\n' ' ')
-  echo "  listening on non-loopback/non-tailscale: ${public:-none}"
-  [[ -z "$public" || "$public" =~ ^(0\.0\.0\.0:22\ |\*:22\ |\[::\]:22\ )+$ ]] && ok "only SSH exposed (or nothing)" || note "review the ports above: only SSH/Tailscale should be public"
+  echo "  listening on all or public addresses: ${public:-none}"
+  echo "  (listening is not reachable: the firewall decides who gets through, see below)"
+  [[ -z "$public" || "$public" =~ ^(0\.0\.0\.0:22\ |\*:22\ |\[::\]:22\ )+$ ]] && ok "only SSH listens (or nothing)" || note "review the ports above: only SSH should listen beyond loopback and Tailscale"
 fi
-have ufw && { sudo -n ufw status 2>/dev/null | head -1 || note "cannot read ufw status without sudo"; }
+if have ufw; then
+  if rules=$(sudo -n ufw status 2>/dev/null); then
+    grep -q "Status: active" <<<"$rules" && ok "firewall active" || bad "firewall inactive (scripts/vps-setup.sh base)"
+    if grep -qE '^(OpenSSH|22(/tcp)?)[[:space:]]+ALLOW' <<<"$rules"; then
+      note "SSH is allowed from anywhere (ADR-009: run scripts/vps-setup.sh tailnet-only)"
+    elif grep -qE '22/tcp on tailscale0[[:space:]]+ALLOW' <<<"$rules"; then
+      ok "SSH allowed only on Tailscale"
+    else
+      note "no SSH rule found: check sudo ufw status verbose"
+    fi
+  else
+    note "firewall rules unreadable without sudo: whether SSH is public is UNKNOWN (sudo bash scripts/check-vps.sh, or sudo ufw status verbose)"
+  fi
+fi
 
 section "Summary"
 echo "  pass=$pass warn=$warn fail=$fail"
