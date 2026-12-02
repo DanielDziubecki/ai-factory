@@ -72,6 +72,9 @@ public class RiskClassifierTests
     [InlineData("src/Api/Authorization/Policies.cs")]
     [InlineData("src/Api/appsettings.Production.json")]
     [InlineData("infra/main.tf")]
+    [InlineData("src/JobRadar.Core/Prompts/rank-offer.md")]                 // case-insensitive
+    [InlineData("src/JobRadar.Core/Redaction/SpanRedactor.cs")]
+    [InlineData("src/JobRadar.Worker/Ingestion/JustJoinSource.cs")]
     public void Sensitive_areas_are_high(string path) => Assert.Equal(RiskTier.High, Tier(F(path, 10)));
 
     [Fact] public void Csproj_inside_tests_is_medium() => Assert.Equal(RiskTier.Medium, Tier(F("tests/Api.Tests/Api.Tests.csproj", 1)));

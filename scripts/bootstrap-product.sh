@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+# Creates a product's GitHub repos and turns on their protections (ADR-014), from products/<product>/.
+# Run it on YOUR computer, from the ai-factory folder, logged in with `gh` as the repos' owner
+# (it needs admin rights, which agents never have):
+#   bash scripts/bootstrap-product.sh <product> [--agent <github-login>]            # shows the plan
+#   bash scripts/bootstrap-product.sh <product> [--agent <github-login>] --apply    # does it
+#
+# What it does, each step only if not done yet (so running it again is safe):
+#  1. public repo <owner>/<product>, filled from templates/product-repo + the product's plan,
+#     only while it is empty (it never overwrites a repo that has commits)
+#  2. settings: delete merged branches, secret scanning + push protection, interaction limits
+#     (collaborators only), approval for workflows from outside contributors
+#  3. ruleset on main: pull request + checks "check" and "secrets", no direct or force push,
+#     no deletion, no bypass
+#  4. the factory's labels
+#  5. private repo <owner>/<product>-evals for answer keys (no collaborators)
+#  6. with --agent: invites that account to the public repo only, with write access
+# Needs: bash, git, gh (logged in, with `gh auth setup-git` done).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TEMPLATE="$ROOT/templates/product-repo"
+RULESET_NAME="main protection"
+REQUIRED_CHECKS=(check secrets)
+# workflows in the template that aren't ready: factory-risk runs a PR's own workflow on the VPS
+# runner (spoofable, and fork code on the server), the others are Phase 2 skeletons. They come
+# back, rebuilt on pull_request_target, when the factory builds them.
+SKIPPED_WORKFLOWS=(factory-risk.yml factory-stage.yml factory-commands.yml)
+
+APPLY=0
+say() { printf '\n== %s\n' "$*"; }
+fail() { echo "$*" >&2; exit 1; }
+
+# act <description> <command...>: runs the command with --apply, otherwise only shows it
+act() {
+    local what=$1; shift
+    if [ "$APPLY" -eq 1 ]; then
+        printf '  do    %s\n' "$what"
+        "$@"
+    else
+        printf '  would %s\n' "$what"
+    fi
+}
+
+valid_product() { [[ "$1" =~ ^[a-z][a-z0-9-]{1,30}$ ]]; }
+valid_login() { [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$ ]]; }
+
+# The plan's one-liner (the first text line under "## One-liner"), as the repo description.
+plan_description() {
+    awk '/^## One-liner/ {on=1; next} on && /^## / {exit} on && NF {print; exit}' "$1" | cut -c1-300
+}
+
+# Fills folder $1 with the repo's first content: the template without the skipped workflows,
+# CODEOWNERS pointing at owner $2, the plan $3 as docs/PRODUCT_PLAN.md, and a private/ ignore.
+build_initial_tree() {
+    local dest=$1 owner=$2 plan=$3 wf
+    cp -R "$TEMPLATE/." "$dest/"
+    for wf in "${SKIPPED_WORKFLOWS[@]}"; do rm -f "$dest/.github/workflows/$wf"; done
+    sed -i.bak "s/@OWNER/@$owner/g" "$dest/.github/CODEOWNERS" && rm -f "$dest/.github/CODEOWNERS.bak"
+    cp "$plan" "$dest/docs/PRODUCT_PLAN.md"
+    printf '\n# private material (profile, CV, notes) never enters this public repo\nprivate/\nprofile.md\n' >> "$dest/.gitignore"
+}
+
+# The ruleset for main, as JSON on stdout.
+ruleset_json() {
+    local checks="" c
+    for c in "${REQUIRED_CHECKS[@]}"; do checks+="${checks:+,}{\"context\":\"$c\"}"; done
+    cat <<JSON
+{
+  "name": "$RULESET_NAME",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [],
+  "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+  "rules": [
+    {"type": "deletion"},
+    {"type": "non_fast_forward"},
+    {"type": "pull_request", "parameters": {
+      "required_approving_review_count": 0, "dismiss_stale_reviews_on_push": false,
+      "require_code_owner_review": false, "require_last_push_approval": false,
+      "required_review_thread_resolution": false}},
+    {"type": "required_status_checks", "parameters": {
+      "strict_required_status_checks_policy": false,
+      "required_status_checks": [$checks]}}
+  ]
+}
+JSON
+}
+
+repo_exists() { gh api "repos/$1" --silent >/dev/null 2>&1; }
+repo_empty() { [ "$(gh api "repos/$1/branches" --jq 'length' 2>/dev/null || echo 0)" = "0" ]; }
+
+push_initial_content() {
+    local repo=$1 owner=$2 plan=$3 tmp
+    tmp="$(mktemp -d)"
+    build_initial_tree "$tmp" "$owner" "$plan"
+    git -C "$tmp" init -q -b main
+    git -C "$tmp" add -A
+    git -C "$tmp" commit -q -m "Start from the factory's product template and the product plan"
+    git -C "$tmp" push -q "https://github.com/$repo.git" main
+    rm -rf "$tmp"
+}
+
+json_to_api() { local method=$1 path=$2; shift 2; gh api -X "$method" "$path" --input - >/dev/null <<<"$*"; }
+
+main() {
+    local product="" agent=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --apply) APPLY=1 ;;
+            --agent) agent="${2:-}"; shift ;;
+            -*) fail "unknown option $1" ;;
+            *) [ -z "$product" ] || fail "one product at a time"; product="$1" ;;
+        esac
+        shift
+    done
+    [ -n "$product" ] || { sed -n '2,20p' "$0"; exit 2; }
+    valid_product "$product" || fail "product names are lowercase letters, digits and -: $product"
+    [ -z "$agent" ] || valid_login "$agent" || fail "not a GitHub login: $agent"
+    local dir="$ROOT/products/$product" plan
+    plan="$dir/PRODUCT_PLAN.md"
+    [ -f "$plan" ] || fail "missing $plan"
+    [ -f "$dir/sandbox.env" ] || fail "missing $dir/sandbox.env"
+    command -v gh >/dev/null || fail "gh is not installed"
+    local owner
+    owner="$(gh api user --jq .login)" || fail "gh is not logged in (gh auth login)"
+    [ -z "$agent" ] || [ "$agent" != "$owner" ] || fail "--agent must be the agent's account, not yours"
+    local repo="$owner/$product" evals="$owner/$product-evals" desc
+    desc="$(plan_description "$plan")"
+    grep -q "$repo" "$dir/sandbox.env" || fail "$dir/sandbox.env doesn't list $repo in REPOS"
+    if [ "$APPLY" -eq 1 ]; then say "APPLYING for $repo"; else say "PLAN for $repo (nothing changes; add --apply to do it)"; fi
+
+    say "1. public repo $repo"
+    if repo_exists "$repo"; then
+        [ "$(gh api "repos/$repo" --jq .visibility)" = "public" ] || fail "$repo exists but isn't public (ADR-014)"
+        echo "  ok    exists"
+    else
+        act "create public repo $repo" gh repo create "$repo" --public --description "$desc"
+    fi
+    if ! repo_exists "$repo" || repo_empty "$repo"; then
+        act "push the template and the plan as the first commit" push_initial_content "$repo" "$owner" "$plan"
+    else
+        echo "  ok    has commits; not touching its content"
+    fi
+
+    say "2. settings"
+    act "delete branches after merge" json_to_api PATCH "repos/$repo" '{"delete_branch_on_merge": true}'
+    act "turn on secret scanning and push protection" json_to_api PATCH "repos/$repo" \
+        '{"security_and_analysis": {"secret_scanning": {"status": "enabled"}, "secret_scanning_push_protection": {"status": "enabled"}}}'
+    act "limit interactions to collaborators (6 months; renew)" json_to_api PUT "repos/$repo/interaction-limits" \
+        '{"limit": "collaborators_only", "expiry": "six_months"}'
+    act "require approval for workflows from all outside contributors" json_to_api PUT \
+        "repos/$repo/actions/permissions/fork-pr-contributor-approval" '{"approval_policy": "all_external_contributors"}'
+
+    say "3. ruleset \"$RULESET_NAME\" on main (checks: ${REQUIRED_CHECKS[*]})"
+    if repo_exists "$repo" && gh api "repos/$repo/rulesets" --jq '.[].name' 2>/dev/null | grep -qxF "$RULESET_NAME"; then
+        echo "  ok    exists"
+    else
+        act "create the ruleset" json_to_api POST "repos/$repo/rulesets" "$(ruleset_json)"
+    fi
+
+    say "4. labels"
+    act "create the factory's labels" bash "$ROOT/scripts/create-labels.sh" "$repo"
+
+    say "5. private repo $evals"
+    if repo_exists "$evals"; then
+        [ "$(gh api "repos/$evals" --jq .visibility)" = "private" ] || fail "$evals exists but isn't private: answer keys must stay sealed"
+        echo "  ok    exists, private"
+    else
+        act "create private repo $evals" gh repo create "$evals" --private --add-readme \
+            --description "Sealed eval sets and answer keys for $product; no agent access"
+    fi
+    if repo_exists "$evals"; then
+        local others
+        others="$(gh api "repos/$evals/collaborators" --jq ".[].login | select(. != \"$owner\")")"
+        [ -z "$others" ] || echo "  WARN  $evals has other collaborators: $others (remove them: no agent may read answer keys)"
+    fi
+
+    if [ -n "$agent" ]; then
+        say "6. agent account $agent (write on $repo only)"
+        act "invite $agent to $repo with write access" json_to_api PUT "repos/$repo/collaborators/$agent" '{"permission": "push"}'
+        echo "  then  accept the invitation as $agent (github.com/notifications or the repo page)"
+    fi
+
+    say "done"
+    [ "$APPLY" -eq 1 ] || echo "  This was the plan. Run again with --apply to do it."
+    echo "  Next: the factory side (sandbox, runner) is in docs/SETUP.md, steps 7-9."
+}
+
+# Sourced (by the tests), the script only defines its functions.
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
+main "$@"

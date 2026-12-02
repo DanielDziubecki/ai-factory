@@ -129,11 +129,27 @@ It refuses unless the SSH log shows your key login as `dev` from a Tailscale add
 `ssh vps-dev` must still work, and `ssh dev@<public-ip>` from outside your tailnet must time out.
 Undo, on the console: `sudo ufw allow OpenSSH`.
 
-## 7. A product: its settings
+## 7. A product: its settings and its GitHub repos
 
-Each product has a folder [`products/<product>/`](../products/README.md): `sandbox.env` (its
-repos and memory limit) and, if it needs more hosts than the base list, `allowlist.txt`. Add
-them in a PR. The product's name is its sandbox's name.
+Each product has a folder [`products/<product>/`](../products/README.md): `PRODUCT_PLAN.md`,
+`sandbox.env` (its repos and limits) and, if it needs more hosts than the base list,
+`allowlist.txt`. Add them in a PR. The product's name is its sandbox's name.
+
+Then create its repos **on your computer**, with your own `gh` login (it needs the owner's admin
+rights; agents never have them). From the ai-factory folder, first the plan, then for real:
+
+```bash
+bash scripts/bootstrap-product.sh <product> --agent <agent-github-login>
+```
+
+```bash
+bash scripts/bootstrap-product.sh <product> --agent <agent-github-login> --apply
+```
+
+It creates the public repo from `templates/product-repo` and the plan, turns on its protections
+(ruleset, secret scanning, interaction limits, approval for outside workflows), the labels, a
+private `<product>-evals` repo for answer keys, and invites the agent account to the public repo
+only. Each step is skipped when already done; a repo that has commits is never overwritten.
 
 ## 8. You: the product's sandbox
 
