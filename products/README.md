@@ -1,6 +1,8 @@
 # Products
 
-One folder per product the factory builds. The folder's name is the product's sandbox name:
+One folder per product the factory builds: its **registration**, meaning what the factory allows
+it (sandbox limits, extra hosts). The product itself, its code and its `docs/PRODUCT_PLAN.md`,
+lives in its own repo; agents write that repo, so these settings stay here, out of their reach. The folder's name is the product's sandbox name:
 lowercase letters, digits and `-`. Everything here is `risk:high` (it decides what a sandbox may
 reach), so it changes only by PR with your approval.
 

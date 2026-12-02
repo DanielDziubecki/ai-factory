@@ -45,7 +45,13 @@ Tasks
 - [x] A ruleset on `main` of ai-factory: pull request and the `check` status required, no direct
       or force pushes, no deletion, no bypass.
 - [x] Private repo `ai-factory-evals` for answer keys and sealed cases; no agent account has access.
-- [ ] Create a public sandbox product repo from `templates/product-repo/`.
+- [ ] Create the first product's repos with `scripts/bootstrap-product.sh` (Job Radar, registered
+      in `products/job-radar/`; its plan goes into the product repo). It leaves out the
+      template's `factory-*` workflows.
+- [ ] Rebuild `factory-risk.yml` on `pull_request_target`: it must come from `main`, read the PR
+      only as data (numstat, deleted files, dependency diff) and never run on fork code. The
+      template's version runs the PR's own workflow on the VPS runner (check spoofing, fork code
+      on the server), so it is not copied until rebuilt. Then add `risk` to the required checks.
 - [ ] `ci.yml`: `dotnet build -warnaserror` (nullable + analyzers), `dotnet format --verify-no-changes`,
       `dotnet test`, locked restore, vulnerable-package audit, secret scan (gitleaks). Make them **required checks** in a ruleset on `main` (ADR-014).
 - [ ] Publish the factory CLI to the VPS (`dotnet publish src/Factory.Cli -c Release -o ~/factory/bin`)
