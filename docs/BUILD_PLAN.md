@@ -45,8 +45,9 @@ Tasks
 - [x] A ruleset on `main` of ai-factory: pull request and the `check` status required, no direct
       or force pushes, no deletion, no bypass.
 - [x] Private repo `ai-factory-evals` for answer keys and sealed cases; no agent account has access.
-- [ ] Create the first product's repos with `scripts/bootstrap-product.sh` (Job Radar,
-      `products/job-radar/`). It leaves out the template's `factory-*` workflows.
+- [ ] Create the first product's repos with `scripts/bootstrap-product.sh` (Job Radar, registered
+      in `products/job-radar/`; its plan goes into the product repo). It leaves out the
+      template's `factory-*` workflows.
 - [ ] Rebuild `factory-risk.yml` on `pull_request_target`: it must come from `main`, read the PR
       only as data (numstat, deleted files, dependency diff) and never run on fork code. The
       template's version runs the PR's own workflow on the VPS runner (check spoofing, fork code

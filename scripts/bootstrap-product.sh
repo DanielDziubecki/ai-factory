@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Creates a product's GitHub repos and turns on their protections (ADR-014), from products/<product>/.
+# Creates a product's GitHub repos and turns on their protections (ADR-014). The product's plan
+# goes into the product repo (docs/PRODUCT_PLAN.md) and lives only there; ai-factory keeps just
+# the product's registration, products/<product>/sandbox.env: what the factory allows it.
 # Run it on YOUR computer, from the ai-factory folder, logged in with `gh` as the repos' owner
 # (it needs admin rights, which agents never have):
-#   bash scripts/bootstrap-product.sh <product> [--agent <github-login>]            # shows the plan
-#   bash scripts/bootstrap-product.sh <product> [--agent <github-login>] --apply    # does it
+#   bash scripts/bootstrap-product.sh <product> --plan <PRODUCT_PLAN.md> [--agent <login>]          # shows what it would do
+#   bash scripts/bootstrap-product.sh <product> --plan <PRODUCT_PLAN.md> [--agent <login>] --apply  # does it
+# --plan is needed only while the product repo is still empty (its first commit).
 #
 # What it does, each step only if not done yet (so running it again is safe):
-#  1. public repo <owner>/<product>, filled from templates/product-repo + the product's plan,
+#  1. public repo <owner>/<product>, filled from templates/product-repo + the plan from --plan,
 #     only while it is empty (it never overwrites a repo that has commits)
 #  2. settings: delete merged branches, secret scanning + push protection, interaction limits
 #     (collaborators only), approval for workflows from outside contributors
@@ -104,29 +107,32 @@ push_initial_content() {
 json_to_api() { local method=$1 path=$2; shift 2; gh api -X "$method" "$path" --input - >/dev/null <<<"$*"; }
 
 main() {
-    local product="" agent=""
+    local product="" agent="" plan=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --apply) APPLY=1 ;;
             --agent) agent="${2:-}"; shift ;;
+            --plan) plan="${2:-}"; shift ;;
             -*) fail "unknown option $1" ;;
             *) [ -z "$product" ] || fail "one product at a time"; product="$1" ;;
         esac
         shift
     done
-    [ -n "$product" ] || { sed -n '2,20p' "$0"; exit 2; }
+    [ -n "$product" ] || { sed -n '2,23p' "$0"; exit 2; }
     valid_product "$product" || fail "product names are lowercase letters, digits and -: $product"
     [ -z "$agent" ] || valid_login "$agent" || fail "not a GitHub login: $agent"
-    local dir="$ROOT/products/$product" plan
-    plan="$dir/PRODUCT_PLAN.md"
-    [ -f "$plan" ] || fail "missing $plan"
-    [ -f "$dir/sandbox.env" ] || fail "missing $dir/sandbox.env"
+    local dir="$ROOT/products/$product"
+    [ -f "$dir/sandbox.env" ] || fail "missing $dir/sandbox.env: register the product in ai-factory first (products/README.md)"
+    if [ -n "$plan" ]; then
+        [ -f "$plan" ] || fail "no plan file at $plan"
+        grep -q '^## One-liner' "$plan" || fail "$plan has no '## One-liner' section (see templates/product-repo/docs/PRODUCT_PLAN.md)"
+    fi
     command -v gh >/dev/null || fail "gh is not installed"
     local owner
     owner="$(gh api user --jq .login)" || fail "gh is not logged in (gh auth login)"
     [ -z "$agent" ] || [ "$agent" != "$owner" ] || fail "--agent must be the agent's account, not yours"
-    local repo="$owner/$product" evals="$owner/$product-evals" desc
-    desc="$(plan_description "$plan")"
+    local repo="$owner/$product" evals="$owner/$product-evals" desc=""
+    [ -z "$plan" ] || desc="$(plan_description "$plan")"
     grep -q "$repo" "$dir/sandbox.env" || fail "$dir/sandbox.env doesn't list $repo in REPOS"
     if [ "$APPLY" -eq 1 ]; then say "APPLYING for $repo"; else say "PLAN for $repo (nothing changes; add --apply to do it)"; fi
 
@@ -138,6 +144,7 @@ main() {
         act "create public repo $repo" gh repo create "$repo" --public --description "$desc"
     fi
     if ! repo_exists "$repo" || repo_empty "$repo"; then
+        [ -n "$plan" ] || fail "$repo is new or empty: give its plan with --plan <file>; it becomes docs/PRODUCT_PLAN.md there"
         act "push the template and the plan as the first commit" push_initial_content "$repo" "$owner" "$plan"
     else
         echo "  ok    has commits; not touching its content"

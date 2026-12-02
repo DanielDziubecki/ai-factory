@@ -7,14 +7,16 @@ bs() { (
     source "$ROOT/scripts/bootstrap-product.sh"
     "$@"
 ); }
-PLAN="$ROOT/products/job-radar/PRODUCT_PLAN.md"
+# a sample plan: the real one lives in the product repo, not in ai-factory
+PLAN="$TMP/PRODUCT_PLAN.md"
+printf '# Product plan: Sample\n\n## One-liner\nA sample product that proves the bootstrap works.\n\n## Problem\nNone.\n' > "$PLAN"
 
 check "product name job-radar is valid" bs valid_product job-radar
 refuses "product name with .. is refused" bs valid_product ../x
 check "agent login ddagents-ai is valid" bs valid_login ddagents-ai
 refuses "agent login with ; is refused" bs valid_login 'a;b'
 
-t_desc() { [[ "$(bs plan_description "$PLAN")" == "A personal agent that reads every new IT job offer each day"* ]]; }
+t_desc() { [ "$(bs plan_description "$PLAN")" = "A sample product that proves the bootstrap works." ]; }
 check "the repo description is the plan's one-liner" t_desc
 
 t_tree() {
@@ -61,7 +63,7 @@ case "$*" in
 esac
 GH
     chmod +x "$bin/gh"
-    PATH="$bin:$PATH" GH_LOG="$log" bash "$ROOT/scripts/bootstrap-product.sh" job-radar --agent ddagents-ai > "$TMP/plan.out" 2>&1 || { cat "$TMP/plan.out"; return 1; }
+    PATH="$bin:$PATH" GH_LOG="$log" bash "$ROOT/scripts/bootstrap-product.sh" job-radar --plan "$PLAN" --agent ddagents-ai > "$TMP/plan.out" 2>&1 || { cat "$TMP/plan.out"; return 1; }
     ! grep -q WRITE "$log" || { echo "plan mode wrote:"; cat "$log"; return 1; }
     grep -q "would create public repo DanielDziubecki/job-radar" "$TMP/plan.out" \
         && grep -q "would create private repo DanielDziubecki/job-radar-evals" "$TMP/plan.out" \
@@ -69,4 +71,7 @@ GH
 }
 check "plan mode (no --apply) makes no write call to GitHub" t_plan_writes_nothing
 
-refuses "an agent login equal to the owner is refused" bash -c 'PATH="$1:$PATH" GH_LOG=/dev/null bash "$2" job-radar --agent DanielDziubecki' _ "$TMP/fakegh" "$ROOT/scripts/bootstrap-product.sh"
+refuses "an agent login equal to the owner is refused" bash -c 'PATH="$1:$PATH" GH_LOG=/dev/null bash "$2" job-radar --plan "$3" --agent DanielDziubecki' _ "$TMP/fakegh" "$ROOT/scripts/bootstrap-product.sh" "$PLAN"
+refuses "a new repo without --plan is refused" bash -c 'PATH="$1:$PATH" GH_LOG=/dev/null bash "$2" job-radar' _ "$TMP/fakegh" "$ROOT/scripts/bootstrap-product.sh"
+printf '# no one-liner here\n' > "$TMP/bad-plan.md"
+refuses "a plan without a One-liner section is refused" bash -c 'PATH="$1:$PATH" GH_LOG=/dev/null bash "$2" job-radar --plan "$3"' _ "$TMP/fakegh" "$ROOT/scripts/bootstrap-product.sh" "$TMP/bad-plan.md"
