@@ -1,5 +1,6 @@
-# Replace @OWNER with your GitHub login. Required review from code owners must be enabled
-# in branch protection for these paths to need you.
+# scripts/bootstrap-product.sh puts the owner's login in place of @OWNER in the rules below.
+# Advisory: the ruleset doesn't require code-owner review (one person, ADR-014); these paths
+# are risk:high instead, so their PRs need you through the factory's own gates.
 /.github/                @OWNER
 /AGENTS.md               @OWNER
 /Directory.Build.props   @OWNER

@@ -17,6 +17,12 @@ check "agent login ddagents-ai is valid" bs valid_login ddagents-ai
 refuses "agent login with ; is refused" bs valid_login 'a;b'
 
 t_desc() { [ "$(bs plan_description "$PLAN")" = "A sample product that proves the bootstrap works." ]; }
+# Job Radar's one-liner wraps over two lines, with Windows line endings: it was cut at the first
+printf '# P\r\n\r\n## One-liner\r\nA personal agent that reads offers,\r\npicks the few that fit.\r\n\r\n## Problem\r\nx\r\n' > "$TMP/wrapped.md"
+t_desc_wrapped() { [ "$(bs plan_description "$TMP/wrapped.md")" = "A personal agent that reads offers, picks the few that fit." ]; }
+check "a one-liner over two lines (CRLF) becomes one description" t_desc_wrapped
+t_noreply() { [ "$(bs noreply_email 15378021 DanielDziubecki)" = "15378021+DanielDziubecki@users.noreply.github.com" ]; }
+check "commits use the owner's GitHub noreply address" t_noreply
 check "the repo description is the plan's one-liner" t_desc
 
 t_tree() {
@@ -26,7 +32,8 @@ t_tree() {
     for wf in factory-risk.yml factory-stage.yml factory-commands.yml; do
         [ ! -e "$d/.github/workflows/$wf" ] || { echo "$wf copied"; return 1; }
     done
-    ! grep -q '@OWNER' "$d/.github/CODEOWNERS" || { echo "@OWNER left"; return 1; }
+    ! grep -v '^[[:space:]]*#' "$d/.github/CODEOWNERS" | grep -q '@OWNER' || { echo "@OWNER left in a rule"; return 1; }
+    ! grep '^[[:space:]]*#' "$d/.github/CODEOWNERS" | grep -q '@DanielDziubecki' || { echo "a comment was rewritten"; return 1; }
     grep -q '@DanielDziubecki' "$d/.github/CODEOWNERS" || { echo "owner missing"; return 1; }
     cmp -s "$PLAN" "$d/docs/PRODUCT_PLAN.md" || { echo "plan differs"; return 1; }
     grep -qx 'private/' "$d/.gitignore" && grep -qx 'profile.md' "$d/.gitignore"
@@ -58,6 +65,7 @@ t_plan_writes_nothing() {
 echo "$*" >> "$GH_LOG"
 case "$*" in
     "api user --jq .login") echo DanielDziubecki ;;
+    "api user --jq .id") echo 15378021 ;;
     "repo create"*|*"-X "*|"label create"*) echo WRITE >> "$GH_LOG"; exit 0 ;;
     *) exit 1 ;;   # every repo lookup: not found
 esac

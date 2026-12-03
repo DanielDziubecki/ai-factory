@@ -48,10 +48,16 @@ act() {
 valid_product() { [[ "$1" =~ ^[a-z][a-z0-9-]{1,30}$ ]]; }
 valid_login() { [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$ ]]; }
 
-# The plan's one-liner (the first text line under "## One-liner"), as the repo description.
+# The plan's one-liner (the first paragraph under "## One-liner", joined into one line), as the
+# repo description. Windows line endings are dropped.
 plan_description() {
-    awk '/^## One-liner/ {on=1; next} on && /^## / {exit} on && NF {print; exit}' "$1" | cut -c1-300
+    tr -d '\r' < "$1" | awk '/^## One-liner/ {on=1; next} on && /^## / {exit}
+        on && NF {printf "%s%s", (n++ ? " " : ""), $0; next} on && n {exit}' | cut -c1-300
 }
+
+# The GitHub noreply address of a login, so commits never carry this computer's own git
+# identity (a work e-mail, say) into a public repo. Args: numeric id, login.
+noreply_email() { echo "$1+$2@users.noreply.github.com"; }
 
 # Fills folder $1 with the repo's first content: the template without the skipped workflows,
 # CODEOWNERS pointing at owner $2, the plan $3 as docs/PRODUCT_PLAN.md, and a private/ ignore.
@@ -59,7 +65,8 @@ build_initial_tree() {
     local dest=$1 owner=$2 plan=$3 wf
     cp -R "$TEMPLATE/." "$dest/"
     for wf in "${SKIPPED_WORKFLOWS[@]}"; do rm -f "$dest/.github/workflows/$wf"; done
-    sed -i.bak "s/@OWNER/@$owner/g" "$dest/.github/CODEOWNERS" && rm -f "$dest/.github/CODEOWNERS.bak"
+    # only the rules, not the comments that explain them
+    sed -i.bak "/^[[:space:]]*#/!s/@OWNER/@$owner/g" "$dest/.github/CODEOWNERS" && rm -f "$dest/.github/CODEOWNERS.bak"
     cp "$plan" "$dest/docs/PRODUCT_PLAN.md"
     printf '\n# private material (profile, CV, notes) never enters this public repo\nprivate/\nprofile.md\n' >> "$dest/.gitignore"
 }
@@ -94,12 +101,14 @@ repo_exists() { gh api "repos/$1" --silent >/dev/null 2>&1; }
 repo_empty() { [ "$(gh api "repos/$1/branches" --jq 'length' 2>/dev/null || echo 0)" = "0" ]; }
 
 push_initial_content() {
-    local repo=$1 owner=$2 plan=$3 tmp
+    local repo=$1 owner=$2 plan=$3 email=$4 tmp
     tmp="$(mktemp -d)"
     build_initial_tree "$tmp" "$owner" "$plan"
     git -C "$tmp" init -q -b main
     git -C "$tmp" add -A
-    git -C "$tmp" commit -q -m "Start from the factory's product template and the product plan"
+    # the owner's GitHub identity, whatever this computer's git config says
+    git -C "$tmp" -c user.name="$owner" -c user.email="$email" \
+        commit -q -m "Start from the factory's product template and the product plan"
     git -C "$tmp" push -q "https://github.com/$repo.git" main
     rm -rf "$tmp"
 }
@@ -130,6 +139,9 @@ main() {
     command -v gh >/dev/null || fail "gh is not installed"
     local owner
     owner="$(gh api user --jq .login)" || fail "gh is not logged in (gh auth login)"
+    local owner_id email
+    owner_id="$(gh api user --jq .id)" || fail "couldn't read your GitHub user id"
+    email="$(noreply_email "$owner_id" "$owner")"
     [ -z "$agent" ] || [ "$agent" != "$owner" ] || fail "--agent must be the agent's account, not yours"
     local repo="$owner/$product" evals="$owner/$product-evals" desc=""
     [ -z "$plan" ] || desc="$(plan_description "$plan")"
@@ -145,7 +157,7 @@ main() {
     fi
     if ! repo_exists "$repo" || repo_empty "$repo"; then
         [ -n "$plan" ] || fail "$repo is new or empty: give its plan with --plan <file>; it becomes docs/PRODUCT_PLAN.md there"
-        act "push the template and the plan as the first commit" push_initial_content "$repo" "$owner" "$plan"
+        act "push the template and the plan as the first commit, as $owner <$email>" push_initial_content "$repo" "$owner" "$plan" "$email"
     else
         echo "  ok    has commits; not touching its content"
     fi
