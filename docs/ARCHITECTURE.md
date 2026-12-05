@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | GitHub (public repos, ADR-014; private evals repo) | GitHub | System of record: issues = tickets, labels = state, PRs = deliverables, Projects = board |
 | Factory runner | VPS, self-hosted GitHub Actions runner (label `factory`) | Executes stage workflows triggered by label and comment events |
-| Stage executor (`factory` CLI, to build) | VPS, invoked by workflows | Loads prompt + config, calls the agent CLI, validates output against a schema, writes comment, moves label, emits event |
+| Stage executor (`factory stage`, Phase 2 step 1) | VPS, outside every sandbox, as the factory's user (ADR-017) | Loads role prompt, schema and config; runs the model work inside the product's sandbox (`incus exec … pi -p`); validates the output; writes the event log and the Langfuse trace; moves the label |
 | Agent harness | VPS, inside the product's Incus sandbox (ADR-011) | Pi headless (`pi -p --mode json`) with the `claude-code` and `openai-codex` providers on Daniel's subscriptions (ADR-010); Locus for develop/review/iterate (O-5) |
 | Network allowlist | VPS (tinyproxy + Incus ACL) | Sandboxes reach only allowlisted hosts (ADR-011) |
 | Attention labeler (`factory attention`, to build) | GitHub-hosted runner, `pull_request_target`; no sandbox, no tools | Jev labels PRs, issues and production intake `attention:needs-human`/`fyi`, fails closed, gates early merges (ADR-012, ADR-013) |
