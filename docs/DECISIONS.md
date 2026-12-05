@@ -287,6 +287,22 @@ Consequences: the extension path follows Pi's package layout
 moves, the check stops the stage with `needs_human` before any model runs. The package stays
 pinned to a reviewed commit in the agent's Pi settings (ADR-010).
 
+## ADR-019 Node tools in a sandbox use the allowlist proxy (`NODE_USE_ENV_PROXY=1`) — accepted
+Completes ADR-011's proxy settings; the allowlist and the ACL are unchanged.
+Context: with ADR-018 in place, the planner run (job-radar, 2026-12-05) stopped with
+`relay failure … connect ECONNREFUSED 160.79.104.10:443`. `pi-claude-code` sends Claude's
+traffic through a local relay that calls `https.request` with Node's default agent, and Node
+(v22.23.5 in the sandbox) ignores `HTTPS_PROXY` unless `NODE_USE_ENV_PROXY=1`. So the relay went
+straight to api.anthropic.com, which is allowlisted, and the ACL refused the direct connection.
+In the sandbox, a plain Node HTTPS request got `ECONNREFUSED` without the variable and an answer
+through the proxy with it. The Pi trial of ADR-010 ran on the VPS host, with no proxy.
+Decision: `lockdown` writes `NODE_USE_ENV_PROXY=1` into each sandbox's `/etc/environment` with
+the other proxy settings, for every Node tool, not only stage runs. The lockdown self-test checks
+that Node with that environment reaches an allowed host through the proxy.
+Consequences: existing sandboxes get it only when `sudo bash scripts/sandbox.sh lockdown` runs
+again. Node calls its env-proxy agent experimental and warns on stderr; if a Node release drops
+or renames the variable, the self-test fails at the next lockdown.
+
 ---
 
 ## Open decisions (resolve in the phase noted)
