@@ -93,6 +93,8 @@ Decision:
   hosts in the allowlist (a base list plus each product's additions, changed only by PR). An
   Incus ACL on the sandbox network rejects everything else, so a tool that ignores the proxy
   fails instead of going around it.
+*Superseded in part* by ADR-017: the stage executor runs outside the sandbox and only the
+model work runs inside it.
 Consequences: the sandbox shares the VPS's kernel, so a VM would be stronger. `dev` is in
 `incus-admin`, which equals root on the VPS. Incus 6.0 applies ACLs per network, so all
 sandboxes share one policy and the allowlist is the union of all products' additions.
@@ -229,6 +231,39 @@ Decision:
 Consequences: two limits now hold: each sandbox's `DISK`, and all sandboxes together the pool
 file. The pool file takes its full size from the VPS's disk only as it fills. Growing it later
 is an Incus setting (`size`) plus a btrfs resize. `install` needs `btrfs-progs`.
+
+## ADR-017 The engine is built on the first product; the stage executor runs outside the sandbox — accepted
+Context: the build plan started product work after Phase 3, weeks away, while the safety base
+(Phases 0–1) was ready on 2026-12-05. Daniel's goal: full automation, questions as phone
+notifications, Jev deciding what needs him, Langfuse observability, logs agents can analyze
+and improve the factory from, and a live view of the agents. Every one of these hangs on the
+stage executor, and the factory must stay generic: it will build other products later.
+Decision:
+- Product work starts with the engine, not after it. Phase 2 builds the engine in five steps,
+  each on real work of the first product (Job Radar), in this order: (1) the stage executor
+  with events and Langfuse traces, its first job the product's planner; (2) notifications and
+  `needs-human`; (3) label-driven workflows and the factory's GitHub App; (4) Jev's attention
+  labels, then Jev-gated merges; (5) a factory-ops role that reads the events and traces and
+  proposes fixes to the factory. Supersedes "product work starts after Phase 3".
+- The stage executor runs on the VPS, outside every sandbox, as the factory's own user. It
+  assembles the prompt, keeps the event log, holds the Langfuse keys, validates the output
+  and decides the outcome. Only the model work runs inside the product's sandbox (`incus exec
+  <product> -- su -l agent -c 'pi -p …'`), under the sandbox's limits, allowlist and the
+  agent's own logins. Supersedes "the runner for agent stages runs inside the product's
+  sandbox" in ADR-011: an agent must not be able to write the log that records it, nor hold
+  the keys of the tools that watch it. With the executor outside, it exports traces to
+  Langfuse itself; the collector of ADR-015 is needed only for spans emitted inside a sandbox.
+- Generic: the executor's code knows no product. Everything product-specific comes from the
+  product's registration in `products/<product>/` and from the product repo; roles, prompts,
+  schemas, models and budgets from `factory/`. A test fails if a product name appears in `src/`.
+- Factory changes found while building a product are made in ai-factory by their own PRs, not
+  in the product's.
+- A live view of the agents (Happier, or Herdr on named tmux sessions) is tried separately; it
+  is a window onto the agents, never a dependency of the pipeline.
+Consequences: the first product carries the engine's teething problems; its tickets move
+slower at first and some will be redone. The factory user on the VPS is in `incus-admin`
+(root-equivalent), so the executor is the most trusted code of the factory: it is `risk:high`
+like every brake, and it never runs code from a product repo.
 
 ---
 
