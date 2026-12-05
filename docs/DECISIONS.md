@@ -70,7 +70,7 @@ Decision:
 - Stage runs load no extensions, skills, prompt templates, context files or MCP servers beyond
   what the stage passes explicitly, which takes `--bare`'s place. Tool sets per stage use
   Pi's tool names. The exact flags are checked against the installed `pi --help` when the
-  stage executor is built (Phase 2) and recorded here.
+  stage executor is built (Phase 2) and recorded here (isolation and extensions: ADR-018).
 - Billing is the Claude and ChatGPT subscriptions, not API keys. Pi packages are pinned to
   reviewed commits.
 Consequences: `--max-budget-usd` no longer applies; the stage executor enforces budgets with
@@ -264,6 +264,28 @@ Consequences: the first product carries the engine's teething problems; its tick
 slower at first and some will be redone. The factory user on the VPS is in `incus-admin`
 (root-equivalent), so the executor is the most trusted code of the factory: it is `risk:high`
 like every brake, and it never runs code from a product repo.
+
+## ADR-018 Stage runs load their provider's extension explicitly — accepted
+Records the isolation flags ADR-010 left to be checked against the installed Pi; it does not
+change ADR-010's rule.
+Context: the first real planner run (job-radar, 2026-12-05, Pi 1.8.0) stopped in 1.5 s with
+`Model "claude-code/claude-opus-5-5" not found`. The `claude-code` provider comes from the
+`pi-claude-code` extension, and `--no-extensions` switches off extension discovery, so with
+the isolation flags Pi lists only the built-in `openai-codex` models. The executor's check
+before the run had passed because it ran a bare `pi --list-models`, which does load extensions.
+Decision:
+- The isolation flags stay: `--no-extensions --no-skills --no-prompt-templates
+  --no-context-files`. Pi documents that explicit `--extension <path>` files still load with
+  `--no-extensions`, and on the VPS that brings back the `claude-code` models and nothing else.
+- Each provider in `models.yml` names the extension files it needs (`extensions`), as absolute
+  paths inside the sandbox; no shell expands `~` in Pi's arguments. `claude` names the
+  `pi-claude-code` entry file; `codex` needs none. This is the "passed explicitly" of ADR-010.
+- The model check before a run lists models with the run's own load flags (isolation plus the
+  provider's extensions), so the check cannot pass when the run would fail.
+Consequences: the extension path follows Pi's package layout
+(`~/.pi/agent/git/<host>/<owner>/<repo>`) and the package's `pi.extensions` entry; if either
+moves, the check stops the stage with `needs_human` before any model runs. The package stays
+pinned to a reviewed commit in the agent's Pi settings (ADR-010).
 
 ---
 

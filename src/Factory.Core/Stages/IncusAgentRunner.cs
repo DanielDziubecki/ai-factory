@@ -26,12 +26,14 @@ public sealed class IncusAgentRunner : IAgentRunner
         return await ExecAsAgentAsync(request.Sandbox, command, request.Timeout + TimeSpan.FromMinutes(1), cancellationToken);
     }
 
-    public async Task<string> ListModelsAsync(string sandbox, CancellationToken cancellationToken)
+    public async Task<string> ListModelsAsync(string sandbox, IReadOnlyList<string> piArguments, CancellationToken cancellationToken)
     {
-        var result = await ExecAsAgentAsync(sandbox, ["pi", "--list-models"], TimeSpan.FromMinutes(2), cancellationToken);
+        var command = new List<string> { "pi" };
+        command.AddRange(piArguments);
+        var result = await ExecAsAgentAsync(sandbox, command, TimeSpan.FromMinutes(2), cancellationToken);
         return result.ExitCode == 0
             ? result.Stdout
-            : throw new InvalidOperationException($"`pi --list-models` failed in {sandbox}: {result.Stderr.Trim()}");
+            : throw new InvalidOperationException($"`{string.Join(' ', command)}` failed in {sandbox}: {result.Stderr.Trim()}");
     }
 
     /// <summary>Runs a command as the agent with its login environment; stdin is optional text.</summary>

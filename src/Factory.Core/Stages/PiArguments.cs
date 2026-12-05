@@ -1,16 +1,17 @@
 namespace Factory.Core.Stages;
 
 /// <summary>
-/// Pi's command line for a stage: headless JSON mode, nothing loaded implicitly (ADR-010), the
-/// role's model, no tools unless the role needs them, and the prompt as the last argument. The
-/// prompt is one argument, never parsed by a shell.
+/// Pi's command line for a stage: headless JSON mode, nothing loaded implicitly (ADR-010) except
+/// the extensions the role's provider needs, the role's model, no tools unless the role needs
+/// them, and the prompt as the last argument. The prompt is one argument, never parsed by a shell.
+/// The model check before a run lists models with the same load flags as the run (ADR-018).
 /// </summary>
 public static class PiArguments
 {
-    public static IReadOnlyList<string> For(HarnessConfig harness, string model, bool tools, string prompt)
+    public static IReadOnlyList<string> For(HarnessConfig harness, ProviderConfig provider, string model, bool tools, string prompt)
     {
         var args = new List<string>(harness.Headless);
-        args.AddRange(harness.Isolation);
+        args.AddRange(Load(harness, provider));
         if (!tools)
         {
             args.Add(harness.NoToolsFlag);
@@ -19,6 +20,27 @@ public static class PiArguments
         args.Add("--model");
         args.Add(model);
         args.Add(prompt);
+        return args;
+    }
+
+    /// <summary>`pi --list-models` as the run sees it: with the run's isolation and extensions.</summary>
+    public static IReadOnlyList<string> ListModels(HarnessConfig harness, ProviderConfig provider)
+    {
+        var args = Load(harness, provider);
+        args.Add("--list-models");
+        return args;
+    }
+
+    /// <summary>The isolation flags, then each of the provider's extensions loaded explicitly.</summary>
+    private static List<string> Load(HarnessConfig harness, ProviderConfig provider)
+    {
+        var args = new List<string>(harness.Isolation);
+        foreach (var extension in provider.Extensions)
+        {
+            args.Add(harness.ExtensionFlag);
+            args.Add(extension);
+        }
+
         return args;
     }
 
