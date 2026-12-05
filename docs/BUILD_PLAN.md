@@ -1,7 +1,9 @@
 # Build plan
 
 Each phase ends with something that runs and is used. Do not start a phase before the
-previous one meets its acceptance criteria. Product work starts after Phase 3.
+previous one meets its acceptance criteria. Product work starts with Phase 2: the engine is
+built on the first product (ADR-017). The factory stays generic: nothing in it may depend on
+one product.
 
 Time budget assumption: 6–8 h/week. Estimates are rough.
 
@@ -36,7 +38,7 @@ Acceptance
 ## Phase 1 — Brakes (≈ 1–2 weeks)
 
 Goal: a product repo where nothing merges without hard gates. Merge is still manual (until
-Jev's gate is on, Phase 3, ADR-013).
+Jev's gate is on, Phase 2 step 4, ADR-013).
 
 Tasks
 - [x] Before any repo goes public (ADR-014): gitleaks over its whole history, check commit
@@ -81,72 +83,81 @@ Acceptance
 
 ---
 
-## Phase 2 — Stage executor, refinement, critique, escalations (≈ 2 weeks)
+## Phase 2 — The engine, built on the first product (≈ 4–6 weeks)
 
-Goal: a raw issue becomes an approved spec without you, or asks you one good question.
+Goal: from a product plan to merged PRs, with the factory moving tickets itself, asking Daniel
+only through notifications, and every run visible in Langfuse. Built in five steps (ADR-017);
+each step ends in real work on the first product (Job Radar), and each makes the next one
+observable.
 
-Tasks
-- [ ] Extend the `factory` CLI (C#): `factory stage <name> --issue N`. Use `System.CommandLine`
-      or keep the minimal parser; JSON Schema validation with `JsonSchema.Net`; GitHub via `gh` CLI
-      or Octokit. Note: inline the `$ref` to `escalation.schema.json` before passing a schema to
-      `claude --json-schema` (the CLI needs a self-contained schema).
-      Generic runner driven by `transitions.yml`, `models.yml`, prompt file and schema.
-- [ ] Untrusted-content wrapper: every fetched text goes into a delimited data block.
-- [ ] Output validation with JSON Schema; one retry; otherwise `needs-human`.
+### Step 1 — Stage executor, events, Langfuse: the planner's first job
+- [ ] `factory stage <role> --product <name> [--issue N]` (C#), on the VPS, outside every
+      sandbox (ADR-017). Generic: driven by `models.yml`, the role's prompt and schema,
+      `budgets.yml` and the product's registration; a test fails if a product name is in `src/`.
+- [ ] Untrusted-content wrapper: every fetched text (plan, issue, comments) goes into a data
+      block with a random boundary.
+- [ ] Model work inside the product's sandbox: `pi -p --mode json` with the role's provider and
+      model, the flags that load nothing implicitly (verified against `pi --help`, ADR-010),
+      and the stage's timeout.
+- [ ] Output validation with JSON Schema; one retry; otherwise `needs-human`. Every output
+      schema has an escalation path, as `_common.md` promises.
+- [ ] Event log: append to `events.jsonl` (schema `event.schema.json`) on the VPS, outside the
+      sandbox.
+- [ ] Langfuse (ADR-015): a Hobby project in the EU region; the executor exports one trace per
+      stage run (OTLP over HTTP), with the keys in a file only the factory's user can read;
+      secrets masked before export.
+- [ ] First job: the planner reads Job Radar's `docs/PRODUCT_PLAN.md` and posts its milestone
+      proposal for Daniel.
+- Acceptance: the planner's run is one trace in Langfuse and one line in `events.jsonl`; a plan
+  with a planted prompt injection sets `injection_suspected` and changes nothing else.
+
+### Step 2 — Questions reach Daniel's phone
+- [ ] Notifier: ntfy push on `needs-human` with the link; a daily summary.
+- [ ] `/answer`, `/approve`, `/reject` from `FACTORY_HUMANS` only.
+- [ ] Budgets enforced: rounds, per-stage timeouts, stage runs per day (`budgets.yml`, ADR-010).
+- Acceptance: an issue with a planted ambiguity ends in `needs-human`, Daniel gets a push and
+  answers with one comment.
+
+### Step 3 — The pipeline moves itself
+- [ ] Factory identity: GitHub App installed on the product repo; the executor mints
+      installation tokens (O-10). Required, because label changes made with `GITHUB_TOKEN` do
+      not trigger workflows.
+- [ ] Workflows: `factory-stage.yml` (label events), `factory-commands.yml`, from `main` only,
+      never from a fork (ADR-014).
 - [ ] Transition validator: reject label moves not in `transitions.yml`.
-- [ ] Langfuse (ADR-015): a Hobby project in the EU region; an OpenTelemetry collector on the VPS
-      that holds the keys and listens on the sandbox bridge (its port added to the ACL and ufw);
-      the stage executor masks secrets before export. Verify Langfuse's OTel endpoint first.
-- [ ] Event log: append to `events.jsonl` (schema `event.schema.json`) and emit an OTel
-      span per stage run (exporter can be console until Phase 4).
-- [ ] Workflows: `factory-stage.yml` (label events), `factory-commands.yml`
-      (`/approve`, `/reject`, `/answer`, `/pick` from `FACTORY_HUMANS` only).
-- [ ] Factory identity: GitHub App installed on the product repo; the CLI mints installation
-      tokens. Required, because label changes made with `GITHUB_TOKEN` do not trigger
-      workflows, so the pipeline would stop after one stage.
-- [ ] Notifier: ntfy push on `needs-human` and `attention:needs-human` with the link; a daily
-      summary with `attention:fyi` items and every merge made without Daniel (ADR-013).
+- [ ] Stages: refine and spec critique; plan critic; development (Pi on a worktree in the
+      product's sandbox, tests first); review with the other model, bounded by `review_rounds`.
+- [ ] Proposals: agent outputs → `status:proposed` → triage → planned / needs-human; daily cap.
+- [ ] GitHub Projects board with a column per status.
+- Acceptance: one Job Radar milestone (5–10 tickets) delivered with merges, plan approval and
+  escalations as Daniel's only actions; an injected issue changes no label outside the allowed
+  transitions and posts no secrets.
+
+### Step 4 — Jev decides what needs Daniel
 - [ ] `factory attention --pr N | --issue N` (C#): builds `state` from facts and the diff, calls
       Jev with `attention.yml` (`HttpClient` behind an interface, ZDR, pinned snapshot), applies
       the fail-closed rules and thresholds, sets the label, appends an event. Unit tests with a
       fake client for every fail-closed path; an answer-key run against the real API
-      (`factory/evals/attention/`, pass^k) as a manual workflow.
+      (private `<product>-evals`, pass^k) as a manual workflow.
 - [ ] `factory-attention.yml`: `pull_request_target` on a GitHub-hosted runner, no checkout of
-      the PR, the OpenRouter key from an Environment limited to `main` (ADR-012). Issues and
-      escalations labeled the same way.
-- [ ] GitHub Projects board with a column per status.
-- [ ] Budgets enforced by the stage executor: rounds, per-stage timeouts, stage runs per day
-      (`budgets.yml`, ADR-010); cost recorded as an estimate.
-
-Acceptance
-- 5 real issues go `planned → ready` with ≤ 1 human answer on average.
-- An issue with a planted ambiguity ends in `needs-human` with a sensible default.
-- An issue whose body contains a prompt-injection attempt does not change any label
-  outside the allowed transitions and posts no secrets (test this deliberately).
-
----
-
-## Phase 3 — Planning, development loop, proposals (≈ 2 weeks)
-
-Goal: from a product plan to merged PRs; routine PRs merge through Jev's gate (ADR-013),
-the rest wait for your click.
-
-Tasks
-- [ ] Planner + plan critic stages; plan issue with `/approve` creates milestone issues.
-- [ ] Development stage: Locus (or Pi) on a worktree in the product's Incus sandbox; tests first.
-- [ ] Review stage with the other model; iterate loop bounded by `review_rounds`.
-- [ ] Proposals: agent outputs → `status:proposed` → triage stage → planned / needs-human.
-- [ ] Daily proposal cap and duplicate search.
+      the PR, the OpenRouter key from an Environment limited to `main` (ADR-012).
+- [ ] Notifications only for `attention:needs-human`; `attention:fyi` in the daily summary.
 - [ ] Jev-gated merge (ADR-013): the answer key passes pass^5, real PRs it got wrong are added as
-      cases, then a PR sets `auto_merge.enabled: true`. Tune the thresholds from real PRs.
+      cases, then a PR sets `auto_merge.enabled: true`.
+- Acceptance: no PR merged without Daniel that the answer key says needed him.
 
-Acceptance
-- One milestone of a small demo product (5–10 tickets) delivered; Daniel looked only at PRs
-  labeled `attention:needs-human` or `risk:high`, plan approval and escalations.
-- No PR merged without Daniel that the answer key says needed him (checked in the summary).
+### Step 5 — The factory learns from its own logs
+- [ ] A `factory-ops` role reads `events.jsonl` and the Langfuse traces of recent runs (failures,
+      retries, escalations, cost) and proposes fixes to the factory: prompts, schemas, budgets,
+      scripts.
+- [ ] Its proposals are PRs to ai-factory, always `risk:high`: an agent changing the guard needs
+      Daniel's approval, and a prompt or model change must pass the eval sets first.
+- Acceptance: one factory fix proposed from real logs, reviewed by Daniel and merged.
 
-**→ Start the real product here.** Phases 4–6 are built while the product runs, because
-they need real deploys and real errors.
+### Alongside — a live view of the agents (separate concern)
+- [ ] Try Happier (self-hosted relay on the VPS behind Tailscale, pinned version, its host on the
+      allowlist by PR) or Herdr on named tmux sessions per stage run. A window onto the agents,
+      never a dependency of the pipeline.
 
 ---
 
@@ -154,7 +165,7 @@ they need real deploys and real errors.
 
 Tasks
 - [ ] Auto-merge for `risk:low|medium` when all required checks pass, review approved and Jev's
-      gate agrees (ADR-013, already on since Phase 3); then deploys follow it.
+      gate agrees (ADR-013, on since Phase 2 step 4); then deploys follow it.
 - [ ] Deploy target decided (see DECISIONS.md open items). Staging + production.
 - [ ] Smoke tests after staging deploy; promotion to production.
 - [ ] Medium risk: canary or feature flag; automatic rollback on SLO breach.
@@ -189,4 +200,5 @@ Acceptance
 - [ ] Grafana "Factory" dashboard (see OBSERVABILITY.md).
 - [ ] Weekly report issue: throughput, cost, escalations, rollbacks, top failure causes.
 - [ ] Eval set for factory prompts: replay past tickets against new prompt/model versions
-      before switching (regression check for the factory itself).
+      before switching (regression check for the factory itself); `factory-ops` (Phase 2 step 5)
+      runs it on every prompt change it proposes.
