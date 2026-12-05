@@ -30,6 +30,27 @@ public sealed class StageTests : IDisposable
     }
 
     [Fact]
+    public void PiOutput_reads_a_provider_error_that_pi_exits_0_with()
+    {
+        var pi = PiOutput.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "pi", "claude-error.jsonl")));
+        Assert.True(pi.ProviderFailed);
+        Assert.Equal("error", pi.StopReason);
+        Assert.StartsWith("Unhandled Claude Code stop reason", pi.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal("", pi.Text);
+        Assert.Equal(0, pi.InputTokens);
+    }
+
+    [Theory]
+    [InlineData("stop", false)]
+    [InlineData("length", false)]
+    [InlineData("toolUse", false)]
+    [InlineData("error", true)]
+    [InlineData("aborted", true)]
+    [InlineData(null, false)]
+    public void Only_error_and_aborted_count_as_a_provider_failure(string? stopReason, bool failed) =>
+        Assert.Equal(failed, new PiOutput("", null, null, stopReason, null, null, null).ProviderFailed);
+
+    [Fact]
     public void PiOutput_without_an_assistant_message_fails() =>
         Assert.Throws<FormatException>(() => PiOutput.Parse("{\"type\":\"session\"}\nnot json\n"));
 
@@ -243,6 +264,9 @@ public sealed class StageTests : IDisposable
         public string Models { get; init; } = "claude-code claude-opus-5-5\nopenai-codex gpt-6.2-sol";
         public bool TimeOut { get; init; }
 
+        /// <summary>Pi's stdout instead of a generated answer, e.g. a fixture of a provider error.</summary>
+        public string? Stdout { get; init; }
+
         public Task<AgentResult> RunAsync(AgentCall request, CancellationToken cancellationToken)
         {
             Calls.Add(request);
@@ -260,7 +284,7 @@ public sealed class StageTests : IDisposable
                     stopReason = "stop",
                 },
             });
-            return Task.FromResult(new AgentResult(TimeOut ? 124 : 0, line + "\n", "", TimeOut, TimeSpan.FromSeconds(3)));
+            return Task.FromResult(new AgentResult(TimeOut ? 124 : 0, Stdout ?? line + "\n", "", TimeOut, TimeSpan.FromSeconds(3)));
         }
 
         public List<IReadOnlyList<string>> ListCalls { get; } = [];
@@ -352,6 +376,43 @@ public sealed class StageTests : IDisposable
         Assert.Equal(StageOutcome.NeedsHuman, result.Outcome);
         Assert.Contains("timed out", result.Error, StringComparison.Ordinal);
         Assert.Contains("timed out", OnlyEvent(events)["error"]!.GetValue<string>(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_provider_error_needs_a_human_at_once_with_the_providers_message_masked()
+    {
+        // the first planner run with the extension loaded: pi exited 0 twice with an empty answer,
+        // and the event said only "no JSON object"
+        var stdout = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "pi", "claude-error.jsonl"));
+        var fake = new FakeRunner(ValidPlan) { Stdout = stdout };
+        var (runner, events) = Runner(fake);
+
+        var result = await runner.RunAsync(Planner(), CancellationToken.None);
+
+        Assert.Equal(StageOutcome.NeedsHuman, result.Outcome);
+        Assert.Single(fake.Calls);   // no retry: asking again doesn't fix the provider
+        var e = OnlyEvent(events);
+        var error = e["error"]!.GetValue<string>();
+        Assert.StartsWith("pi's provider stopped with error: Unhandled Claude Code stop reason", error, StringComparison.Ordinal);
+        Assert.Contains("[masked]", error, StringComparison.Ordinal);
+        Assert.DoesNotContain("abcdefghijklmnopqrstuvwxyz012345", error, StringComparison.Ordinal);
+        Assert.Equal(1, e["attempt"]!.GetValue<int>());
+        Assert.Equal(0, e["tokens_in"]!.GetValue<long>());
+    }
+
+    [Fact]
+    public async Task An_answer_without_json_names_its_stop_reason_when_it_did_not_simply_stop()
+    {
+        var line = JsonSerializer.Serialize(new
+        {
+            type = "message_end",
+            message = new { role = "assistant", content = new[] { new { type = "text", text = "Here is the plan: milestone one…" } }, stopReason = "length" },
+        });
+        var (runner, events) = Runner(new FakeRunner(ValidPlan) { Stdout = line + "\n" });
+
+        await runner.RunAsync(Planner(), CancellationToken.None);
+
+        Assert.Contains("no JSON object (stop reason: length)", OnlyEvent(events)["error"]!.GetValue<string>(), StringComparison.Ordinal);
     }
 
     [Fact]

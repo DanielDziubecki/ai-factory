@@ -7,10 +7,15 @@ namespace Factory.Core.Stages;
 /// <summary>
 /// What a `pi -p --mode json` run produced: the last assistant message's text, its model and
 /// provider, token counts and Pi's own cost estimate. Pi writes one JSON event per line; the
-/// answer is the last message_end whose message has role "assistant".
+/// answer is the last message_end whose message has role "assistant". When the provider fails,
+/// Pi still exits 0: the message ends with stopReason "error" or "aborted" and an errorMessage,
+/// usually with no text and zero tokens.
 /// </summary>
-public sealed record PiOutput(string Text, string? Model, string? Provider, string? StopReason, long? InputTokens, long? OutputTokens, double? CostUsd)
+public sealed record PiOutput(string Text, string? Model, string? Provider, string? StopReason, long? InputTokens, long? OutputTokens, double? CostUsd, string? ErrorMessage = null)
 {
+    /// <summary>The provider failed: no answer to check, and asking again won't fix it.</summary>
+    public bool ProviderFailed => StopReason is "error" or "aborted";
+
     public static PiOutput Parse(string stdout)
     {
         PiOutput? last = null;
@@ -61,7 +66,7 @@ public sealed record PiOutput(string Text, string? Model, string? Provider, stri
                 }
             }
 
-            last = new PiOutput(text.ToString(), Str(message, "model"), Str(message, "provider"), Str(message, "stopReason"), input, output, cost);
+            last = new PiOutput(text.ToString(), Str(message, "model"), Str(message, "provider"), Str(message, "stopReason"), input, output, cost, Str(message, "errorMessage"));
         }
 
         return last ?? throw new FormatException("Pi's output has no assistant message");
