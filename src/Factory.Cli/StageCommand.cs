@@ -1,0 +1,76 @@
+using Factory.Core.Stages;
+using OpenTelemetry.Trace;
+
+namespace Factory.Cli;
+
+/// <summary>
+/// factory stage &lt;role&gt; --product &lt;name&gt; [--issue N] [--post] [--dry-run] [--root DIR]
+///
+/// Runs one stage of the factory for a product (ADR-017): on the VPS, outside the sandbox; the
+/// model work inside the product's sandbox. --dry-run prints the prompt and Pi's arguments and
+/// runs nothing. --post publishes the result as a GitHub issue. Exit 0 for a valid output
+/// (including a question for Daniel), 1 when a human has to look.
+/// </summary>
+public static class StageCommand
+{
+    public static async Task<int> RunAsync(string role, Dictionary<string, string> o, CancellationToken cancellationToken)
+    {
+        var paths = FactoryPaths.Discover(o.GetValueOrDefault("root", Directory.GetCurrentDirectory()));
+        var models = ModelsConfig.Load(Path.Combine(paths.Config, "models.yml"));
+        var budgets = BudgetsConfig.Load(Path.Combine(paths.Config, "budgets.yml"));
+        var product = ProductRegistration.Load(paths, Program.Require(o, "product"));
+        var (roleConfig, _, model) = models.Resolve(role);
+        var schemas = new SchemaValidator(paths.Schemas);
+
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("ai-factory-stage-executor");
+        IReadOnlyList<StageInput> inputs = roleConfig.Input switch
+        {
+            "plan" => [await new ProductSources(http).PlanAsync(product, cancellationToken)],
+            _ => throw new ArgumentException($"role {role} reads an issue; issue input arrives in Phase 2 step 3"),
+        };
+
+        if (o.ContainsKey("dry-run"))
+        {
+            var common = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, "_common.md"), cancellationToken);
+            var rolePrompt = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, roleConfig.Prompt), cancellationToken);
+            var prompt = PromptBuilder.Build(common, rolePrompt, roleConfig.Schema is null ? null : schemas.Text(roleConfig.Schema), inputs);
+            var args = PiArguments.For(models.Harness, model, tools: false, "<prompt>");
+            Console.WriteLine($"sandbox: {product.Sandbox}\nmodel:   {model}\ntimeout: {budgets.Timeout(roleConfig.Budget)}\npi {string.Join(' ', args)}\n\n{prompt}");
+            return 0;
+        }
+
+        var stateDir = Environment.GetEnvironmentVariable("FACTORY_STATE_DIR")
+            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "state", "factory");
+        var events = new EventLog(Path.Combine(stateDir, "events.jsonl"));
+        var runner = new IncusAgentRunner();
+        var issue = o.TryGetValue("issue", out var n) ? int.Parse(n, System.Globalization.CultureInfo.InvariantCulture) : 0;
+
+        using var tracing = Telemetry.Start(Console.Error);
+        var result = await new StageRunner(paths, models, budgets, schemas, runner, events)
+            .RunAsync(new StageRequest(role, product, issue, inputs), cancellationToken);
+        tracing?.ForceFlush();
+
+        Console.Error.WriteLine($"{role} for {product.Name}: {StageRunner.Label(result.Outcome)} after {result.Attempts} attempt(s), {result.LastPi}");
+        Console.Error.WriteLine($"event: {events.Path}" + (result.TraceId is null ? "" : $", trace {result.TraceId}"));
+        if (result.Output is null)
+        {
+            Console.Error.WriteLine($"needs a human: {result.Error}");
+            return 1;
+        }
+
+        var body = OutputMarkdown.Render(role, result.Output, result.TraceId);
+        if (!o.ContainsKey("post"))
+        {
+            Console.WriteLine(body);
+            return 0;
+        }
+
+        var (title, labels) = result.Outcome == StageOutcome.Escalate
+            ? ($"Question from the {role}", new[] { "status:needs-human" })
+            : ($"{role} proposal for {product.Name}", new[] { "status:proposed", "source:agent" });
+        var url = await IssuePublisher.CreateAsync(product, title, body, labels, cancellationToken);
+        Console.WriteLine(url);
+        return 0;
+    }
+}

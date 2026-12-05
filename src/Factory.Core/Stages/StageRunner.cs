@@ -1,0 +1,160 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+
+namespace Factory.Core.Stages;
+
+public enum StageOutcome
+{
+    /// <summary>A valid output.</summary>
+    Done,
+
+    /// <summary>A valid output that asks a human one question.</summary>
+    Escalate,
+
+    /// <summary>No valid output (invalid twice, timeout, Pi failed): a human has to look.</summary>
+    NeedsHuman,
+}
+
+public sealed record StageResult(StageOutcome Outcome, JsonObject? Output, int Attempts, PiOutput? LastPi, string? Error, string? TraceId)
+{
+    public bool InjectionSuspected => Output?["injection_suspected"]?.GetValue<bool>() == true;
+}
+
+/// <summary>Everything one stage run needs, resolved from the factory's config and the product.</summary>
+public sealed record StageRequest(string Role, ProductRegistration Product, int Issue, IReadOnlyList<StageInput> Inputs);
+
+/// <summary>
+/// Runs one stage: prompt, model, validation, one retry, event, trace. Generic: the role's
+/// prompt, schema, model and timeout come from config; it knows no role or product by name.
+/// </summary>
+public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, BudgetsConfig budgets, SchemaValidator schemas, IAgentRunner runner, EventLog events, TimeProvider? clock = null)
+{
+    public static readonly ActivitySource Source = new("Factory.Stage");
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
+    public async Task<StageResult> RunAsync(StageRequest request, CancellationToken cancellationToken)
+    {
+        var (role, provider, model) = models.Resolve(request.Role);
+        var timeout = budgets.Timeout(role.Budget);
+        var common = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, "_common.md"), cancellationToken);
+        var rolePrompt = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, role.Prompt), cancellationToken);
+        var schemaText = role.Schema is null ? null : schemas.Text(role.Schema);
+
+        using var stage = Source.StartActivity($"stage {request.Role}", ActivityKind.Internal);
+        stage?.SetTag("langfuse.trace.name", $"{request.Product.Name} {request.Role}");
+        stage?.SetTag("langfuse.session.id", request.Product.Name);
+        stage?.SetTag("langfuse.trace.metadata.product", request.Product.Name);
+        stage?.SetTag("langfuse.trace.metadata.role", request.Role);
+        stage?.SetTag("langfuse.trace.metadata.issue", request.Issue);
+        var traceId = stage?.TraceId.ToString();
+
+        var listed = await runner.ListModelsAsync(request.Product.Sandbox, cancellationToken);
+        if (!PiArguments.Listed(listed, model))
+        {
+            return Finish(request, provider, model, 0, null, StageOutcome.NeedsHuman, null, stage, traceId,
+                $"model {model} isn't listed by `pi --list-models` in sandbox {request.Product.Sandbox}; fix models.yml");
+        }
+
+        var prompt = PromptBuilder.Build(common, rolePrompt, schemaText, request.Inputs);
+        var attempts = 1 + Math.Max(0, budgets.Loops.OutputRetries);
+        PiOutput? pi = null;
+        string? error = null;
+        for (var attempt = 1; attempt <= attempts; attempt++)
+        {
+            var call = new AgentCall(request.Product.Sandbox, PiArguments.For(models.Harness, model, tools: false, prompt), timeout);
+            using var generation = Source.StartActivity("model", ActivityKind.Client);
+            generation?.SetTag("langfuse.observation.type", "generation");
+            generation?.SetTag("gen_ai.request.model", model);
+            generation?.SetTag("gen_ai.prompt", SecretMasker.Mask(prompt));
+            generation?.SetTag("attempt", attempt);
+
+            var result = await runner.RunAsync(call, cancellationToken);
+            if (result.TimedOut)
+            {
+                generation?.SetStatus(ActivityStatusCode.Error, "timeout");
+                return Finish(request, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId,
+                    $"timed out after {timeout.TotalMinutes} min (budgets.yml timeouts_minutes.{role.Budget})");
+            }
+
+            if (result.ExitCode != 0)
+            {
+                generation?.SetStatus(ActivityStatusCode.Error, $"exit {result.ExitCode}");
+                return Finish(request, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId,
+                    $"pi exited {result.ExitCode}: {Tail(SecretMasker.Mask(result.Stderr))}");
+            }
+
+            try
+            {
+                pi = PiOutput.Parse(result.Stdout);
+            }
+            catch (FormatException ex)
+            {
+                return Finish(request, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId, ex.Message);
+            }
+
+            generation?.SetTag("gen_ai.response.model", pi.Model);
+            generation?.SetTag("gen_ai.completion", SecretMasker.Mask(pi.Text));
+            generation?.SetTag("gen_ai.usage.input_tokens", pi.InputTokens);
+            generation?.SetTag("gen_ai.usage.output_tokens", pi.OutputTokens);
+            generation?.SetTag("gen_ai.usage.cost", pi.CostUsd);
+
+            var output = JsonOutput.Extract(pi.Text);
+            IReadOnlyList<string> errors = output is null
+                ? ["the answer contains no JSON object"]
+                : role.Schema is null ? [] : schemas.Validate(role.Schema, output);
+            if (errors.Count == 0)
+            {
+                var outcome = output!.ContainsKey("escalation") && output["escalation"] is JsonObject ? StageOutcome.Escalate : StageOutcome.Done;
+                return Finish(request, provider, model, attempt, pi, outcome, output, stage, traceId, null);
+            }
+
+            error = string.Join("; ", errors.Take(5));
+            generation?.SetStatus(ActivityStatusCode.Error, "invalid output");
+            prompt += PromptBuilder.RetryNote(errors);
+        }
+
+        return Finish(request, provider, model, attempts, pi, StageOutcome.NeedsHuman, null, stage, traceId,
+            $"no valid output after {attempts} attempts: {error}");
+    }
+
+    private StageResult Finish(StageRequest request, ProviderConfig provider, string model, int attempts, PiOutput? pi,
+        StageOutcome outcome, JsonObject? output, Activity? stage, string? traceId, string? error)
+    {
+        var result = new StageResult(outcome, output, attempts, pi, error, traceId);
+        stage?.SetTag("langfuse.trace.metadata.outcome", Label(outcome));
+        if (outcome == StageOutcome.NeedsHuman)
+        {
+            stage?.SetStatus(ActivityStatusCode.Error, error);
+        }
+
+        events.Append(new StageEvent
+        {
+            Ts = _clock.GetUtcNow(),
+            Repo = request.Product.MainRepo,
+            Issue = request.Issue,
+            Stage = request.Role,
+            Attempt = attempts == 0 ? null : attempts,
+            Actor = request.Role,
+            Family = provider.Provider,
+            Model = model,
+            Outcome = Label(outcome),
+            TokensIn = pi?.InputTokens,
+            TokensOut = pi?.OutputTokens,
+            CostUsd = pi?.CostUsd,
+            DurationMs = stage is null ? null : (long)(_clock.GetUtcNow().UtcDateTime - stage.StartTimeUtc).TotalMilliseconds,
+            TraceId = traceId,
+            InjectionSuspected = result.InjectionSuspected,
+            Error = error is null ? null : SecretMasker.Mask(error),
+        });
+        return result;
+    }
+
+    public static string Label(StageOutcome outcome) => outcome switch
+    {
+        StageOutcome.Done => "done",
+        StageOutcome.Escalate => "escalate",
+        _ => "needs_human",
+    };
+
+    private static string Tail(string text) => text.Length <= 500 ? text.Trim() : text[^500..].Trim();
+}

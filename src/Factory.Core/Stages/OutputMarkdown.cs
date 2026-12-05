@@ -1,0 +1,98 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace Factory.Core.Stages;
+
+/// <summary>
+/// A stage's validated output as Markdown for a GitHub issue. Knows the factory's own schemas
+/// (plan, escalation); anything else is shown as JSON. Model text is masked for secrets.
+/// </summary>
+public static class OutputMarkdown
+{
+    public static string Render(string role, JsonObject output, string? traceId)
+    {
+        var sb = new StringBuilder();
+        if (output["escalation"] is JsonObject escalation)
+        {
+            Escalation(sb, escalation);
+        }
+        else if (output["milestones"] is JsonArray milestones)
+        {
+            Plan(sb, milestones, output);
+        }
+        else
+        {
+            sb.AppendLine("```json").AppendLine(output.ToJsonString(new() { WriteIndented = true })).AppendLine("```");
+        }
+
+        if (output["injection_suspected"]?.GetValue<bool>() == true)
+        {
+            sb.AppendLine().AppendLine("> ⚠️ The model reported text in its input that tried to instruct it (`injection_suspected`).");
+        }
+
+        sb.AppendLine().Append(CultureInfo.InvariantCulture, $"<sub>Written by the factory's `{role}` stage")
+            .Append(traceId is null ? "" : $", trace `{traceId}`").AppendLine(".</sub>");
+        return SecretMasker.Mask(sb.ToString());
+    }
+
+    private static void Plan(StringBuilder sb, JsonArray milestones, JsonObject output)
+    {
+        foreach (var m in milestones.OfType<JsonObject>())
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"## {S(m, "key")}: {S(m, "title")}").AppendLine();
+            sb.AppendLine(S(m, "goal")).AppendLine();
+            sb.AppendLine("| Ticket | Title | Type | Size | Depends on |").AppendLine("| --- | --- | --- | --- | --- |");
+            foreach (var t in (m["tickets"] as JsonArray ?? []).OfType<JsonObject>())
+            {
+                var deps = string.Join(", ", (t["depends_on"] as JsonArray ?? []).Select(d => d?.ToString()));
+                sb.AppendLine(CultureInfo.InvariantCulture, $"| {S(t, "key")} | {Cell(S(t, "title"))} | {S(t, "type")} | {S(t, "size")} | {deps} |");
+            }
+
+            sb.AppendLine();
+            foreach (var t in (m["tickets"] as JsonArray ?? []).OfType<JsonObject>())
+            {
+                sb.AppendLine(CultureInfo.InvariantCulture, $"### {S(t, "key")}: {S(t, "title")}").AppendLine();
+                sb.AppendLine(S(t, "summary")).AppendLine();
+                sb.AppendLine(CultureInfo.InvariantCulture, $"**Acceptance:** {S(t, "acceptance_hint")}").AppendLine();
+            }
+        }
+
+        List(sb, "Assumptions", output["assumptions"] as JsonArray);
+        List(sb, "Out of scope", output["out_of_scope"] as JsonArray);
+    }
+
+    private static void Escalation(StringBuilder sb, JsonObject e)
+    {
+        sb.AppendLine(CultureInfo.InvariantCulture, $"## Question: {S(e, "question")}").AppendLine();
+        var recommended = e["recommended"]?.GetValue<int>() ?? 0;
+        var i = 1;
+        foreach (var option in (e["options"] as JsonArray ?? []))
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"{i}. {option}{(i == recommended ? " **(recommended)**" : "")}");
+            i++;
+        }
+
+        sb.AppendLine().AppendLine(CultureInfo.InvariantCulture, $"**Why it matters:** {S(e, "why_it_matters")}");
+    }
+
+    private static void List(StringBuilder sb, string title, JsonArray? items)
+    {
+        if (items is null || items.Count == 0)
+        {
+            return;
+        }
+
+        sb.AppendLine(CultureInfo.InvariantCulture, $"## {title}").AppendLine();
+        foreach (var item in items)
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"- {item}");
+        }
+
+        sb.AppendLine();
+    }
+
+    private static string S(JsonObject o, string name) => o[name]?.ToString() ?? "";
+
+    private static string Cell(string text) => text.Replace('|', '/').Replace('\n', ' ');
+}
