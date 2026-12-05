@@ -112,11 +112,12 @@ check "every incus file push sets owner root (--uid 0 --gid 0)" t_every_push_roo
 # a fake incus and inside record the calls; stat answers with the owners in $FIX/owners
 fake_push='
     incus() { echo "incus $*" >> "$FIX/calls"; }
-    inside() { echo "inside $*" >> "$FIX/calls"; case "$*" in stat*) cat "$FIX/owners" ;; esac; }
+    inside() { echo "inside $*" >> "$FIX/calls"; case "$*" in *"%a %n"*) cat "$FIX/modes" ;; stat*) cat "$FIX/owners" ;; esac; }
     NAME=shop'
 t_push_files() {
     : > "$FIX/calls"
     printf '0:0 /opt/factory\n0:0 /opt/factory/scripts/logins.sh\n' > "$FIX/owners"
+    printf '755 /opt/factory\n755 /opt/factory/scripts/logins.sh\n' > "$FIX/modes"
     sb eval "$fake_push; push_factory_files" || return 1
     # old copies removed before the new ones are pushed, and both pushes give owner root
     [ "$(grep -n 'rm -f' "$FIX/calls" | cut -d: -f1)" -lt "$(grep -n 'file push' "$FIX/calls" | head -n 1 | cut -d: -f1)" ] \
@@ -127,6 +128,7 @@ check "factory files: old copies removed, new ones pushed as root" t_push_files
 t_push_agent_owned() {
     : > "$FIX/calls"
     printf '0:0 /opt/factory\n1001:1001 /opt/factory/scripts/logins.sh\n' > "$FIX/owners"
+    printf '755 /opt/factory\n755 /opt/factory/scripts/logins.sh\n' > "$FIX/modes"
     sb eval "$fake_push; push_factory_files"
 }
 refuses "factory files: a file left owned by the agent is refused" t_push_agent_owned
@@ -134,3 +136,17 @@ check "all_root_owned: every line 0:0" sb all_root_owned $'0:0 /opt/factory\n0:0
 refuses "all_root_owned: one line owned by uid 1001" sb all_root_owned $'0:0 /opt/factory\n1001:1001 /opt/factory/scripts/logins.sh'
 refuses "all_root_owned: no output at all" sb all_root_owned ""
 refuses "all_root_owned: root user, other group" sb all_root_owned '0:1001 /opt/factory/factory/pi-packages.txt'
+
+# owned by root isn't enough: mode 666 on a root-owned file still lets the agent change it
+t_push_world_writable() {
+    : > "$FIX/calls"
+    printf '0:0 /opt/factory\n0:0 /opt/factory/scripts/logins.sh\n' > "$FIX/owners"
+    printf '755 /opt/factory\n666 /opt/factory/scripts/logins.sh\n' > "$FIX/modes"
+    sb eval "$fake_push; push_factory_files"
+}
+refuses "factory files: a root-owned file writable by others is refused" t_push_world_writable
+check "none_writable_by_others: 755 and 644 pass" sb none_writable_by_others $'755 /opt/factory\n644 /opt/factory/factory/pi-packages.txt'
+refuses "none_writable_by_others: group-writable 775 fails" sb none_writable_by_others '775 /opt/factory/scripts/logins.sh'
+refuses "none_writable_by_others: no output fails" sb none_writable_by_others ""
+t_restore_fixes() { sed -n '/^cmd_restore()/,/^}/p' "$ROOT/scripts/sandbox.sh" | grep -q 'push_factory_files'; }
+check "restore puts the factory's files right (old snapshots hold agent-owned copies)" t_restore_fixes
