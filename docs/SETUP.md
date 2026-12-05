@@ -239,7 +239,9 @@ then `provision <product>`, then `lockdown`. `status` says whether the network i
 `unlock` opens **every** running sandbox at once, to the internet and to each other (Incus 6.0
 puts the ACL on the shared network). So it refuses while more than one instance is running: stop
 the others first (`incus stop <name>`), or add `CONFIRM_UNLOCK_ALL=yes` if you mean it. After
-`restore`, run `lockdown` again: a snapshot taken before it has no proxy settings.
+`restore`, run `lockdown` again: a snapshot taken before it has no proxy settings. `restore` itself
+puts the factory's files in `/opt/factory` back to root ownership; `sudo bash scripts/sandbox.sh
+files <product>` does that alone, without network.
 
 ## Moving the existing VPS from oncall-assistant
 

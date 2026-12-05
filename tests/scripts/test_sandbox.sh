@@ -100,3 +100,13 @@ refuses "a 0 GiB pool is refused" sb pool_fits 0 200 15
 t_gib() { [ "$(sb gib 80GiB)" = "80" ]; }
 check "gib reads 80GiB as 80" t_gib
 refuses "gib refuses 80GB" sb gib 80GB
+
+# The job-radar sandbox report: incus file push kept the VPS owner's uid (dev = 1001 = agent), so
+# the agent owned the factory's files. The check after the push must catch that.
+OKSTAT="0:0 755 /opt/factory/scripts/logins.sh
+0:0 755 /opt/factory/scripts/pi-setup.sh
+0:0 644 /opt/factory/factory/pi-packages.txt"
+check "factory files owned by root with their modes pass" sb factory_files_ok "$OKSTAT"
+refuses "a factory file owned by uid 1001 (the agent) fails" sb factory_files_ok "${OKSTAT/0:0 755 \/opt\/factory\/scripts\/logins.sh/1001:1001 755 /opt/factory/scripts/logins.sh}"
+refuses "a factory file writable by others fails" sb factory_files_ok "${OKSTAT/0:0 644/0:0 666}"
+refuses "an empty stat result fails" sb factory_files_ok ""

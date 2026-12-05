@@ -5,7 +5,7 @@
 # Run as root on the VPS, from ~/src/ai-factory:
 #   sudo bash scripts/sandbox.sh <command> [product] [args]
 # For the whole VPS:  install, lockdown, denied, unlock
-# For one product:    create, provision, repos, shell, snapshot, restore, status
+# For one product:    create, provision, files, repos, shell, snapshot, restore, status
 # A new product: products/<product>/sandbox.env (see products/README.md), then install (once),
 # create, provision, the agent's logins, repos, lockdown. Every command checks before it
 # changes anything, so running it again is safe.
@@ -280,11 +280,7 @@ cmd_provision() {
     fi
     inside "id -nG $AGENT | grep -qw sudo" && fail "couldn't take sudo away from $AGENT"
     inside "systemctl restart docker"
-    say "the factory's setup files in $FACTORY_INSIDE (owned by root; the agent can read, not change)"
-    # push overwrites the files, so running provision again needs no removal
-    inside "install -d -o root -g root -m 755 $FACTORY_INSIDE $FACTORY_INSIDE/scripts $FACTORY_INSIDE/factory"
-    incus file push --mode 0755 "$HERE/logins.sh" "$HERE/pi-setup.sh" "$NAME$FACTORY_INSIDE/scripts/"
-    incus file push --mode 0644 "$ROOT/factory/pi-packages.txt" "$NAME$FACTORY_INSIDE/factory/"
+    push_factory_files
     local snapshots
     snapshots="$(incus snapshot list "$NAME" --format csv)" || fail "couldn't list $NAME's snapshots"
     if ! grep -q '^clean,' <<<"$snapshots"; then
@@ -294,6 +290,50 @@ cmd_provision() {
     say "done. Next, as $AGENT inside (sudo bash scripts/sandbox.sh shell $NAME):"
     echo "  bash $FACTORY_INSIDE/scripts/logins.sh && bash $FACTORY_INSIDE/scripts/pi-setup.sh install"
     echo "then: sudo bash scripts/sandbox.sh repos $NAME, and lockdown"
+}
+
+# The factory's setup files inside the sandbox, owned by root: the agent can run and read them,
+# not change them. Needs no network, so it also fixes a sandbox after `restore`.
+FACTORY_FILES=("scripts/logins.sh:755" "scripts/pi-setup.sh:755" "factory/pi-packages.txt:644")
+
+# True if `stat -c '%u:%g %a %n'` output ($1) shows every file owned by root:root, with the
+# expected mode, and nothing writable by group or others. One line per file.
+factory_files_ok() {
+    local owner mode name want entry
+    [ -n "$1" ] || return 1
+    while read -r owner mode name; do
+        [ "$owner" = "0:0" ] || { echo "  not owned by root: $name ($owner)"; return 1; }
+        want=""
+        for entry in "${FACTORY_FILES[@]}"; do
+            [ "$FACTORY_INSIDE/${entry%%:*}" = "$name" ] && want="${entry##*:}"
+        done
+        [ "$mode" = "$want" ] || { echo "  wrong mode on $name: $mode, not ${want:-known}"; return 1; }
+    done <<<"$1"
+}
+
+cmd_files() {
+    ours || fail "no sandbox $NAME; run create first"
+    push_factory_files
+}
+
+push_factory_files() {
+    say "the factory's setup files in $FACTORY_INSIDE (owned by root; the agent can read, not change)"
+    inside "install -d -o root -g root -m 755 $FACTORY_INSIDE $FACTORY_INSIDE/scripts $FACTORY_INSIDE/factory"
+    local entry file mode paths=() src
+    for entry in "${FACTORY_FILES[@]}"; do
+        file="${entry%%:*}" mode="${entry##*:}"
+        case "$file" in scripts/*) src="$HERE/${file#scripts/}" ;; *) src="$ROOT/$file" ;; esac
+        # --uid/--gid 0: otherwise incus keeps the VPS owner's number (dev, uid 1001), which is
+        # the agent's inside. They only apply to a new file, so chown below covers an existing one.
+        incus file push --uid 0 --gid 0 --mode "0$mode" "$src" "$NAME$FACTORY_INSIDE/$file"
+        paths+=("$FACTORY_INSIDE/$file")
+        inside "chown root:root $FACTORY_INSIDE/$file && chmod $mode $FACTORY_INSIDE/$file"
+    done
+    # prove it instead of assuming it
+    local stats
+    stats="$(inside "stat -c '%u:%g %a %n' ${paths[*]}")" || fail "couldn't read the owners in $FACTORY_INSIDE"
+    factory_files_ok "$stats" || fail "the factory's files in $NAME aren't root-owned and read-only for the agent"
+    echo "  ok    ${#paths[@]} files owned by root, not writable by the agent"
 }
 
 # The product's repos, cloned by the agent with its own GitHub login. REPOS was checked by
@@ -332,6 +372,8 @@ cmd_restore() {
     ours || fail "no sandbox $NAME"
     incus snapshot restore "$NAME" "$1"
     echo "restored $NAME to $1"
+    # a snapshot from before this fix can hold agent-owned factory files; put them right
+    push_factory_files
     if [ "$(incus network get "$BRIDGE" security.acls)" = "$ACL" ]; then
         echo "the network is locked down: run 'sudo bash scripts/sandbox.sh lockdown' to put the proxy settings back"
     fi
@@ -547,8 +589,8 @@ need_root
 command="$1"; shift
 case "$command" in
     install|lockdown|denied|unlock) "cmd_$command" "$@" ;;
-    create|provision|repos|shell|snapshot|restore|status)
+    create|provision|files|repos|shell|snapshot|restore|status)
         load_product "${1:-}"; shift
         "cmd_$command" "$@" ;;
-    *) fail "unknown command: $command (install lockdown denied unlock; create provision repos shell snapshot restore status <product>)" ;;
+    *) fail "unknown command: $command (install lockdown denied unlock; create provision files repos shell snapshot restore status <product>)" ;;
 esac
