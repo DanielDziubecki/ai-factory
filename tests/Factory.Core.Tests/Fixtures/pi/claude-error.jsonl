@@ -1,0 +1,4 @@
+{"type":"agent_start"}
+{"type":"message_start","message":{"role":"assistant","content":[],"api":"claude-code-stream-json","provider":"claude-code","model":"claude-opus-5-5","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":1795471000000}}
+{"type":"message_end","message":{"role":"assistant","content":[],"api":"claude-code-stream-json","provider":"claude-code","model":"claude-opus-5-5","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"error","errorMessage":"Unhandled Claude Code stop reason: missing (Authorization: Bearer abcdefghijklmnopqrstuvwxyz012345)","timestamp":1795471000000}}
+{"type":"agent_end","messages":[],"willRetry":false}
