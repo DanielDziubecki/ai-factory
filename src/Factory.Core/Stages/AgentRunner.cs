@@ -10,6 +10,10 @@ public interface IAgentRunner
 {
     Task<AgentResult> RunAsync(AgentCall request, CancellationToken cancellationToken);
 
-    /// <summary>The models Pi lists inside the sandbox (`pi --list-models`), one "provider model" per line.</summary>
-    Task<string> ListModelsAsync(string sandbox, CancellationToken cancellationToken);
+    /// <summary>
+    /// The models Pi lists inside the sandbox, one "provider model" per line. `piArguments` are
+    /// the run's own load flags plus `--list-models` (<see cref="PiArguments.ListModels"/>), so a
+    /// model counts as listed only if the run itself can reach it.
+    /// </summary>
+    Task<string> ListModelsAsync(string sandbox, IReadOnlyList<string> piArguments, CancellationToken cancellationToken);
 }

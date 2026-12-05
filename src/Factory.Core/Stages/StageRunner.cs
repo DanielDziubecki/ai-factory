@@ -48,11 +48,12 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
         stage?.SetTag("langfuse.trace.metadata.issue", request.Issue);
         var traceId = stage?.TraceId.ToString();
 
-        var listed = await runner.ListModelsAsync(request.Product.Sandbox, cancellationToken);
+        var listArguments = PiArguments.ListModels(models.Harness, provider);
+        var listed = await runner.ListModelsAsync(request.Product.Sandbox, listArguments, cancellationToken);
         if (!PiArguments.Listed(listed, model))
         {
             return Finish(request, provider, model, 0, null, StageOutcome.NeedsHuman, null, stage, traceId,
-                $"model {model} isn't listed by `pi --list-models` in sandbox {request.Product.Sandbox}; fix models.yml");
+                $"model {model} isn't listed by `pi {string.Join(' ', listArguments)}` in sandbox {request.Product.Sandbox}; fix the provider's model or extensions in models.yml");
         }
 
         var prompt = PromptBuilder.Build(common, rolePrompt, schemaText, request.Inputs);
@@ -61,7 +62,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
         string? error = null;
         for (var attempt = 1; attempt <= attempts; attempt++)
         {
-            var call = new AgentCall(request.Product.Sandbox, PiArguments.For(models.Harness, model, tools: false, prompt), timeout);
+            var call = new AgentCall(request.Product.Sandbox, PiArguments.For(models.Harness, provider, model, tools: false, prompt), timeout);
             using var generation = Source.StartActivity("model", ActivityKind.Client);
             generation?.SetTag("langfuse.observation.type", "generation");
             generation?.SetTag("gen_ai.request.model", model);

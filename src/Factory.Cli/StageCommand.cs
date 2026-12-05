@@ -19,7 +19,7 @@ public static class StageCommand
         var models = ModelsConfig.Load(Path.Combine(paths.Config, "models.yml"));
         var budgets = BudgetsConfig.Load(Path.Combine(paths.Config, "budgets.yml"));
         var product = ProductRegistration.Load(paths, Program.Require(o, "product"));
-        var (roleConfig, _, model) = models.Resolve(role);
+        var (roleConfig, provider, model) = models.Resolve(role);
         var schemas = new SchemaValidator(paths.Schemas);
 
         using var http = new HttpClient();
@@ -35,7 +35,7 @@ public static class StageCommand
             var common = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, "_common.md"), cancellationToken);
             var rolePrompt = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, roleConfig.Prompt), cancellationToken);
             var prompt = PromptBuilder.Build(common, rolePrompt, roleConfig.Schema is null ? null : schemas.Text(roleConfig.Schema), inputs);
-            var args = PiArguments.For(models.Harness, model, tools: false, "<prompt>");
+            var args = PiArguments.For(models.Harness, provider, model, tools: false, "<prompt>");
             Console.WriteLine($"sandbox: {product.Sandbox}\nmodel:   {model}\ntimeout: {budgets.Timeout(roleConfig.Budget)}\npi {string.Join(' ', args)}\n\n{prompt}");
             return 0;
         }

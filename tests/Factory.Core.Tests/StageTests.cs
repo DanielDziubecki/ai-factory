@@ -74,7 +74,7 @@ public sealed class StageTests : IDisposable
     {
         var models = ModelsConfig.Load(Path.Combine(Paths.Config, "models.yml"));
         var prompt = "line one\n$(rm -rf /) `id` \"quoted\"";
-        var args = PiArguments.For(models.Harness, "claude-code/m", tools: false, prompt);
+        var args = PiArguments.For(models.Harness, models.Providers["codex"], "openai-codex/m", tools: false, prompt);
 
         Assert.Equal(prompt, args[^1]);
         Assert.Equal(["-p", "--mode", "json"], args.Take(3));
@@ -83,8 +83,58 @@ public sealed class StageTests : IDisposable
             Assert.Contains(flag, args);
         }
 
+        Assert.DoesNotContain("--extension", args);   // a built-in provider loads no extension
         Assert.Contains("--no-tools", args);
-        Assert.Equal("claude-code/m", args[args.ToList().IndexOf("--model") + 1]);
+        Assert.Equal("openai-codex/m", args[args.ToList().IndexOf("--model") + 1]);
+    }
+
+    [Fact]
+    public void Pi_arguments_load_the_providers_extensions_explicitly_after_the_isolation_flags()
+    {
+        // --no-extensions hides providers that come from an extension; -e paths still load (ADR-018)
+        var harness = new HarnessConfig { Isolation = ["--no-extensions", "--no-skills"] };
+        var provider = new ProviderConfig { Provider = "claude-code", Model = "m", Extensions = ["/a/one.ts", "/b/two.ts"] };
+
+        var args = PiArguments.For(harness, provider, "claude-code/m", tools: false, "p").ToList();
+
+        var load = args.IndexOf("--no-extensions");
+        Assert.Equal(["--no-extensions", "--no-skills", "--extension", "/a/one.ts", "--extension", "/b/two.ts"], args.Skip(load).Take(6));
+        Assert.Equal("p", args[^1]);
+    }
+
+    [Fact]
+    public void The_model_list_is_read_with_the_same_load_flags_as_the_run()
+    {
+        // the first planner run passed a check made without --no-extensions, then Pi found no model
+        var models = ModelsConfig.Load(Path.Combine(Paths.Config, "models.yml"));
+        foreach (var provider in models.Providers.Values)
+        {
+            var list = PiArguments.ListModels(models.Harness, provider);
+            var run = PiArguments.For(models.Harness, provider, "x/y", tools: false, "p");
+
+            Assert.Equal("--list-models", list[^1]);
+            var load = list.Take(list.Count - 1).ToList();
+            Assert.Equal(load, run.Skip(models.Harness.Headless.Count).Take(load.Count));
+        }
+    }
+
+    [Fact]
+    public void The_claude_provider_loads_its_extension_and_codex_needs_none()
+    {
+        var models = ModelsConfig.Load(Path.Combine(Paths.Config, "models.yml"));
+        Assert.Contains(models.Harness.Isolation, f => f == "--no-extensions");
+        Assert.Contains(models.Providers["claude"].Extensions, e => e.EndsWith("/pi-claude-code/src/index.ts", StringComparison.Ordinal));
+        Assert.Empty(models.Providers["codex"].Extensions);
+    }
+
+    [Theory]
+    [InlineData("~/.pi/agent/ext.ts")]
+    [InlineData("ext/index.ts")]
+    public void An_extension_path_must_be_absolute(string path)
+    {
+        var yaml = $"providers:\n  claude:\n    provider: claude-code\n    model: m\n    extensions: [\"{path}\"]\n";
+        var ex = Assert.Throws<FormatException>(() => ModelsConfig.Parse(yaml));
+        Assert.Contains("absolute path", ex.Message, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -213,7 +263,13 @@ public sealed class StageTests : IDisposable
             return Task.FromResult(new AgentResult(TimeOut ? 124 : 0, line + "\n", "", TimeOut, TimeSpan.FromSeconds(3)));
         }
 
-        public Task<string> ListModelsAsync(string sandbox, CancellationToken cancellationToken) => Task.FromResult(Models);
+        public List<IReadOnlyList<string>> ListCalls { get; } = [];
+
+        public Task<string> ListModelsAsync(string sandbox, IReadOnlyList<string> piArguments, CancellationToken cancellationToken)
+        {
+            ListCalls.Add(piArguments);
+            return Task.FromResult(Models);
+        }
     }
 
     private (StageRunner Runner, EventLog Events) Runner(FakeRunner fake)
@@ -296,6 +352,22 @@ public sealed class StageTests : IDisposable
         Assert.Equal(StageOutcome.NeedsHuman, result.Outcome);
         Assert.Contains("timed out", result.Error, StringComparison.Ordinal);
         Assert.Contains("timed out", OnlyEvent(events)["error"]!.GetValue<string>(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_stage_checks_the_model_with_the_extensions_it_runs_with()
+    {
+        var fake = new FakeRunner(ValidPlan);
+        var (runner, _) = Runner(fake);
+
+        await runner.RunAsync(Planner(), CancellationToken.None);
+
+        var list = Assert.Single(fake.ListCalls);
+        var extension = list[list.ToList().IndexOf("--extension") + 1];
+        Assert.EndsWith("/pi-claude-code/src/index.ts", extension, StringComparison.Ordinal);
+        Assert.Contains("--no-extensions", list);
+        var run = fake.Calls[0].PiArguments.ToList();
+        Assert.Equal(extension, run[run.IndexOf("--extension") + 1]);
     }
 
     [Fact]
