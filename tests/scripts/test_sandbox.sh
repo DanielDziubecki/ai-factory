@@ -100,3 +100,37 @@ refuses "a 0 GiB pool is refused" sb pool_fits 0 200 15
 t_gib() { [ "$(sb gib 80GiB)" = "80" ]; }
 check "gib reads 80GiB as 80" t_gib
 refuses "gib refuses 80GB" sb gib 80GB
+
+# The factory's setup files were owned by the agent: incus file push kept dev's uid 1001 from the
+# VPS, which is the agent's inside. They must be root's, so the agent can't change them.
+t_every_push_root() {
+    local pushes
+    pushes="$(grep -E '^[[:space:]]*incus file push' "$ROOT/scripts/sandbox.sh")"
+    [ -n "$pushes" ] && ! grep -v -- '--uid 0 --gid 0' <<<"$pushes"
+}
+check "every incus file push sets owner root (--uid 0 --gid 0)" t_every_push_root
+# a fake incus and inside record the calls; stat answers with the owners in $FIX/owners
+fake_push='
+    incus() { echo "incus $*" >> "$FIX/calls"; }
+    inside() { echo "inside $*" >> "$FIX/calls"; case "$*" in stat*) cat "$FIX/owners" ;; esac; }
+    NAME=shop'
+t_push_files() {
+    : > "$FIX/calls"
+    printf '0:0 /opt/factory\n0:0 /opt/factory/scripts/logins.sh\n' > "$FIX/owners"
+    sb eval "$fake_push; push_factory_files" || return 1
+    # old copies removed before the new ones are pushed, and both pushes give owner root
+    [ "$(grep -n 'rm -f' "$FIX/calls" | cut -d: -f1)" -lt "$(grep -n 'file push' "$FIX/calls" | head -n 1 | cut -d: -f1)" ] \
+        && grep -q 'rm -f /opt/factory/scripts/logins.sh /opt/factory/scripts/pi-setup.sh /opt/factory/factory/pi-packages.txt' "$FIX/calls" \
+        && [ "$(grep -c 'file push --uid 0 --gid 0' "$FIX/calls")" = "2" ]
+}
+check "factory files: old copies removed, new ones pushed as root" t_push_files
+t_push_agent_owned() {
+    : > "$FIX/calls"
+    printf '0:0 /opt/factory\n1001:1001 /opt/factory/scripts/logins.sh\n' > "$FIX/owners"
+    sb eval "$fake_push; push_factory_files"
+}
+refuses "factory files: a file left owned by the agent is refused" t_push_agent_owned
+check "all_root_owned: every line 0:0" sb all_root_owned $'0:0 /opt/factory\n0:0 /opt/factory/scripts/logins.sh'
+refuses "all_root_owned: one line owned by uid 1001" sb all_root_owned $'0:0 /opt/factory\n1001:1001 /opt/factory/scripts/logins.sh'
+refuses "all_root_owned: no output at all" sb all_root_owned ""
+refuses "all_root_owned: root user, other group" sb all_root_owned '0:1001 /opt/factory/factory/pi-packages.txt'
