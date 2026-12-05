@@ -5,7 +5,7 @@
 # Run as root on the VPS, from ~/src/ai-factory:
 #   sudo bash scripts/sandbox.sh <command> [product] [args]
 # For the whole VPS:  install, lockdown, denied, unlock
-# For one product:    create, provision, repos, shell, snapshot, restore, status
+# For one product:    create, provision, files, repos, shell, snapshot, restore, status
 # A new product: products/<product>/sandbox.env (see products/README.md), then install (once),
 # create, provision, the agent's logins, repos, lockdown. Every command checks before it
 # changes anything, so running it again is safe.
@@ -310,6 +310,33 @@ push_factory_files() {
     all_root_owned "$owners" \
         || fail "files in $FACTORY_INSIDE aren't all owned by root, so the agent could change them:
 $(grep -v '^0:0 ' <<<"$owners")"
+    # owned by root isn't enough: a root-owned file with mode 666 is still the agent's to change
+    local modes
+    modes="$(inside "stat -c '%a %n' $FACTORY_INSIDE $FACTORY_INSIDE/scripts $FACTORY_INSIDE/factory $FACTORY_FILES")" \
+        || fail "couldn't check the modes of $FACTORY_INSIDE's files"
+    none_writable_by_others "$modes" \
+        || fail "files in $FACTORY_INSIDE are writable by group or others, so the agent could change them:
+$modes"
+    echo "  ok    the factory's files are root's and read-only for the agent"
+}
+
+# True if no line of `stat -c '%a %n'` output ($1) has the group or others write bit, and there
+# is one.
+none_writable_by_others() {
+    local mode name
+    [ -n "$1" ] || return 1
+    while read -r mode name; do
+        [[ "$mode" =~ ^[0-7]{3,4}$ ]] || return 1
+        (( (8#$mode & 8#022) == 0 )) || return 1
+    done <<<"$1"
+}
+
+# Puts the factory's files right in an existing sandbox, without network: after a restore, or
+# for a sandbox provisioned before they were pushed as root.
+cmd_files() {
+    ours || fail "no sandbox $NAME; run create first"
+    say "the factory's setup files in $FACTORY_INSIDE"
+    push_factory_files
 }
 
 # True if every line of `stat -c '%u:%g %n'` output ($1) is owned by root (0:0), and there is one.
@@ -351,6 +378,8 @@ cmd_restore() {
     ours || fail "no sandbox $NAME"
     incus snapshot restore "$NAME" "$1"
     echo "restored $NAME to $1"
+    # a snapshot from before the factory's files were root's brings agent-owned copies back
+    push_factory_files
     if [ "$(incus network get "$BRIDGE" security.acls)" = "$ACL" ]; then
         echo "the network is locked down: run 'sudo bash scripts/sandbox.sh lockdown' to put the proxy settings back"
     fi
@@ -566,8 +595,8 @@ need_root
 command="$1"; shift
 case "$command" in
     install|lockdown|denied|unlock) "cmd_$command" "$@" ;;
-    create|provision|repos|shell|snapshot|restore|status)
+    create|provision|files|repos|shell|snapshot|restore|status)
         load_product "${1:-}"; shift
         "cmd_$command" "$@" ;;
-    *) fail "unknown command: $command (install lockdown denied unlock; create provision repos shell snapshot restore status <product>)" ;;
+    *) fail "unknown command: $command (install lockdown denied unlock; create provision files repos shell snapshot restore status <product>)" ;;
 esac
