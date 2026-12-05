@@ -27,6 +27,16 @@ public sealed class ModelsConfig
             }
         }
 
+        foreach (var (name, provider) in config.Providers)
+        {
+            // Pi gets its arguments without a shell, so "~" or a relative path would never resolve
+            var relative = provider.Extensions.FirstOrDefault(e => !e.StartsWith('/'));
+            if (relative is not null)
+            {
+                throw new FormatException($"models.yml: provider {name} has extension '{relative}'; use an absolute path inside the sandbox");
+            }
+        }
+
         return config;
     }
 
@@ -54,12 +64,22 @@ public sealed class HarnessConfig
     public List<string> Headless { get; init; } = [];
     public List<string> Isolation { get; init; } = [];
     public string NoToolsFlag { get; init; } = "--no-tools";
+
+    /// <summary>Loads one extension file explicitly; still works with `--no-extensions` (Pi 1.8.0).</summary>
+    public string ExtensionFlag { get; init; } = "--extension";
 }
 
 public sealed class ProviderConfig
 {
     public string Provider { get; init; } = "";
     public string? Model { get; init; }
+
+    /// <summary>
+    /// Extension files Pi must load for this provider, as absolute paths inside the sandbox. The
+    /// isolation flags switch extension discovery off, so a provider that comes from an extension
+    /// (claude-code) exists in a stage run only if its file is passed explicitly (ADR-018).
+    /// </summary>
+    public List<string> Extensions { get; init; } = [];
 }
 
 public sealed class RoleConfig
