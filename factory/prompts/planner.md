@@ -19,5 +19,8 @@ Rules
    plan into `out_of_scope` — do not add it as tickets.
 7. Record assumptions you made where the plan is silent in `assumptions`.
 8. 5–15 tickets per milestone.
+9. If the plan can't be turned into a milestone without a decision only a human can make (an
+   OPEN question that blocks the next milestone, contradicting requirements), return
+   `escalation` instead of `milestones`: one question, 2–4 options, your recommendation.
 
 Output schema: `plan.schema.json`.

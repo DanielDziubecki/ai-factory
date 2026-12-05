@@ -8,7 +8,7 @@ namespace Factory.Cli;
 /// factory risk --numstat FILE|- [--deleted FILE] [--added-deps FILE] [--deps-diff FILE] [--llm-tier low|medium|high] [--rules FILE]
 /// factory deps-added --diff FILE|-
 ///
-/// Phase 2 adds: factory stage &lt;name&gt; --issue N   (see docs/BUILD_PLAN.md)
+/// factory stage &lt;role&gt; --product NAME [--issue N] [--post] [--dry-run] [--root DIR]   (ADR-017)
 /// </summary>
 public static class Program
 {
@@ -19,7 +19,7 @@ public static class Program
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
     };
 
-    public static int Main(string[] args)
+    public static async Task<int> Main(string[] args)
     {
         try
         {
@@ -27,6 +27,7 @@ public static class Program
             {
                 "risk" => Risk(ParseOptions(args.Skip(1))),
                 "deps-added" => DepsAdded(ParseOptions(args.Skip(1))),
+                "stage" when args.Length > 1 => await StageCommand.RunAsync(args[1], ParseOptions(args.Skip(2)), CancellationToken.None),
                 _ => Usage(),
             };
         }
@@ -34,6 +35,11 @@ public static class Program
         {
             Console.Error.WriteLine($"error: {ex.Message}");
             return 2;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException)
+        {
+            Console.Error.WriteLine($"error: {ex.Message}");
+            return 1;
         }
     }
 
@@ -90,6 +96,9 @@ public static class Program
         return 2;
     }
 
+    // options that take no value
+    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--post", "--dry-run" };
+
     private static Dictionary<string, string> ParseOptions(IEnumerable<string> args)
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -97,6 +106,12 @@ public static class Program
         while (e.MoveNext())
         {
             var key = e.Current;
+            if (Flags.Contains(key))
+            {
+                result[key[2..]] = "true";
+                continue;
+            }
+
             if (!key.StartsWith("--", StringComparison.Ordinal) || !e.MoveNext())
             {
                 throw new ArgumentException($"Expected '--option value', got '{key}'.");
@@ -108,7 +123,7 @@ public static class Program
         return result;
     }
 
-    private static string Require(Dictionary<string, string> o, string key) =>
+    internal static string Require(Dictionary<string, string> o, string key) =>
         o.TryGetValue(key, out var v) ? v : throw new ArgumentException($"Missing --{key}.");
 
     private static string ReadInput(string pathOrDash) =>

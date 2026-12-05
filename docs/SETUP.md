@@ -246,3 +246,50 @@ the others first (`incus stop <name>`), or add `CONFIRM_UNLOCK_ALL=yes` if you m
 Done on 2026-11-29: the VPS is `ai-factory-dev`, pulls this repo with a read-only deploy key
 (anonymous HTTPS works too, since it is public), and the old `oncall` sandbox was deleted after
 its logins were revoked at GitHub, Claude and ChatGPT.
+
+## 10. You: run a stage of the factory (Phase 2 step 1, ADR-017)
+
+The stage executor runs on the VPS as `dev`, outside every sandbox, and runs the model inside the
+product's sandbox. `dev` must be in `incus-admin` (step 8) and the product's sandbox locked down
+(step 9). From `~/src/ai-factory`, after `git pull`:
+
+```bash
+dotnet run --project src/Factory.Cli -- stage planner --product <product> --dry-run
+```
+
+That prints the sandbox, the model, the timeout, Pi's arguments and the whole prompt, and runs
+nothing. Then for real, first without publishing (the result is printed):
+
+```bash
+dotnet run --project src/Factory.Cli -- stage planner --product <product>
+```
+
+and, when it looks right, published as a GitHub issue in the product repo (labels
+`status:proposed`, or `status:needs-human` when the planner asks a question):
+
+```bash
+dotnet run --project src/Factory.Cli -- stage planner --product <product> --post
+```
+
+Every run appends one line to `~/.local/state/factory/events.jsonl`. If the model in
+`factory/config/models.yml` isn't listed by `pi --list-models` in the sandbox, the stage stops
+before running and says so.
+
+**Langfuse traces (ADR-015).** In your Langfuse project (EU region, Hobby), create an API key
+pair, then on the VPS as `dev` put it in a file only you can read. Type the keys into the file
+yourself; never paste them into a chat or a repo:
+
+```bash
+mkdir -p ~/.config/factory && install -m 600 /dev/null ~/.config/factory/langfuse.env && nano ~/.config/factory/langfuse.env
+```
+
+with these three lines:
+
+```
+LANGFUSE_HOST=https://cloud.langfuse.com
+LANGFUSE_PUBLIC_KEY=pk-lf-…
+LANGFUSE_SECRET_KEY=sk-lf-…
+```
+
+The executor refuses to start if the file is readable by anyone else. Without the file it runs
+without traces and says so.
