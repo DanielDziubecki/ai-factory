@@ -13,23 +13,29 @@ harness:
   tools_flag: "--tools"          # VERIFY: Pi's flag for the stage's tool set
   no_tools_flag: "--no-tools"    # verified on the VPS trial (Pi 1.6.0)
 
+# model: as `pi --list-models` lists it. The executor checks it against that list inside the
+# product's sandbox before every run and stops if it isn't there.
 providers:
   claude:
     provider: claude-code        # pi-claude-code extension, Claude subscription
-    model: null                  # VERIFY: model id as listed by Pi
+    model: claude-opus-5-5       # VERIFY on the VPS; claude-haiku-5-5 was seen in the Pi trial
   codex:
     provider: openai-codex       # ChatGPT login, ChatGPT subscription
-    model: null                  # VERIFY: model id as listed by Pi
+    model: gpt-6.2-sol           # seen in the Pi trial
 
+# Per role: the provider, the prompt in factory/prompts, the output schema in factory/schemas,
+# the key of its timeout in budgets.yml, and its input: `plan` (the product repo's
+# docs/PRODUCT_PLAN.md on main) or `issue` (the issue given with --issue). The executor knows
+# no role by name beyond this.
 roles:
-  planner:       {provider: claude}
-  plan_critic:   {provider: codex}
-  triage:        {provider: codex}
-  refiner:       {provider: claude}
-  spec_critic:   {provider: codex}
-  developer:     {provider: claude}     # via Locus or direct
-  reviewer:      {provider: codex}      # must differ from developer
-  prod_triage:   {provider: claude}
+  planner:       {provider: claude, prompt: planner.md,     schema: plan.schema.json,         budget: plan,          input: plan}
+  plan_critic:   {provider: codex,  prompt: plan-critic.md, schema: critique.schema.json,     budget: plan_critique, input: issue}
+  triage:        {provider: codex,  prompt: triage.md,      schema: triage.schema.json,       budget: triage, input: issue}
+  refiner:       {provider: claude, prompt: refiner.md,     schema: refined-spec.schema.json, budget: refine, input: issue}
+  spec_critic:   {provider: codex,  prompt: spec-critic.md, schema: critique.schema.json,     budget: critique, input: issue}
+  developer:     {provider: claude, prompt: developer.md,   schema: null,                     budget: develop, input: issue}   # via Locus or direct
+  reviewer:      {provider: codex,  prompt: reviewer.md,    schema: review.schema.json,       budget: review, input: issue}    # must differ from developer
+  prod_triage:   {provider: claude, prompt: prod-triage.md, schema: triage.schema.json,       budget: triage, input: issue}
 
 # Tool sets per stage, in Pi's tool names.
 tools:
