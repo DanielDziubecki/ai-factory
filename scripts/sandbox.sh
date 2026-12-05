@@ -27,6 +27,7 @@ BASE_ALLOWLIST="$ROOT/factory/sandbox/allowlist.txt"
 PRODUCTS="$ROOT/products"
 # what the agent gets of the factory: only what its own setup needs, owned by root
 FACTORY_INSIDE=/opt/factory
+FACTORY_FILES="$FACTORY_INSIDE/scripts/logins.sh $FACTORY_INSIDE/scripts/pi-setup.sh $FACTORY_INSIDE/factory/pi-packages.txt"
 ACL="sandbox-egress"
 PROXY_PORT=8888
 PROXY_CONF=/etc/tinyproxy/tinyproxy.conf
@@ -271,7 +272,7 @@ cmd_provision() {
     wait_for_internet
     say "base packages inside"
     inside 'export DEBIAN_FRONTEND=noninteractive; apt-get update -q && apt-get install -y -q git make curl ca-certificates tmux gh sudo python3'
-    incus file push "$HERE/vps-setup.sh" "$NAME/root/vps-setup.sh"
+    incus file push --uid 0 --gid 0 "$HERE/vps-setup.sh" "$NAME/root/vps-setup.sh"
     say "user, Docker and tools inside, for $AGENT"
     inside "DEV_USER=$AGENT bash /root/vps-setup.sh user docker tools"
     # vps-setup adds its user to sudo; inside the sandbox the agent gets no sudo at all
@@ -281,10 +282,7 @@ cmd_provision() {
     inside "id -nG $AGENT | grep -qw sudo" && fail "couldn't take sudo away from $AGENT"
     inside "systemctl restart docker"
     say "the factory's setup files in $FACTORY_INSIDE (owned by root; the agent can read, not change)"
-    # push overwrites the files, so running provision again needs no removal
-    inside "install -d -o root -g root -m 755 $FACTORY_INSIDE $FACTORY_INSIDE/scripts $FACTORY_INSIDE/factory"
-    incus file push --mode 0755 "$HERE/logins.sh" "$HERE/pi-setup.sh" "$NAME$FACTORY_INSIDE/scripts/"
-    incus file push --mode 0644 "$ROOT/factory/pi-packages.txt" "$NAME$FACTORY_INSIDE/factory/"
+    push_factory_files
     local snapshots
     snapshots="$(incus snapshot list "$NAME" --format csv)" || fail "couldn't list $NAME's snapshots"
     if ! grep -q '^clean,' <<<"$snapshots"; then
@@ -295,6 +293,27 @@ cmd_provision() {
     echo "  bash $FACTORY_INSIDE/scripts/logins.sh && bash $FACTORY_INSIDE/scripts/pi-setup.sh install"
     echo "then: sudo bash scripts/sandbox.sh repos $NAME, and lockdown"
 }
+
+# The factory's setup files inside, owned by root in root's folders, so the agent can read them
+# but not change them. incus file push keeps the owner number a file has on the VPS, and dev's
+# there can be the agent's inside (both 1001), so the owner is given explicitly and then checked.
+# Old copies are removed first: provision before this fix left them owned by the agent, and a new
+# file means no write handle the agent still holds on the old one reaches it.
+push_factory_files() {
+    inside "install -d -o root -g root -m 755 $FACTORY_INSIDE $FACTORY_INSIDE/scripts $FACTORY_INSIDE/factory"
+    inside "rm -f $FACTORY_FILES"
+    incus file push --uid 0 --gid 0 --mode 0755 "$HERE/logins.sh" "$HERE/pi-setup.sh" "$NAME$FACTORY_INSIDE/scripts/"
+    incus file push --uid 0 --gid 0 --mode 0644 "$ROOT/factory/pi-packages.txt" "$NAME$FACTORY_INSIDE/factory/"
+    local owners
+    owners="$(inside "stat -c '%u:%g %n' $FACTORY_INSIDE $FACTORY_INSIDE/scripts $FACTORY_INSIDE/factory $FACTORY_FILES")" \
+        || fail "couldn't check the owner of $FACTORY_INSIDE's files"
+    all_root_owned "$owners" \
+        || fail "files in $FACTORY_INSIDE aren't all owned by root, so the agent could change them:
+$(grep -v '^0:0 ' <<<"$owners")"
+}
+
+# True if every line of `stat -c '%u:%g %n'` output ($1) is owned by root (0:0), and there is one.
+all_root_owned() { [ -n "$1" ] && ! grep -qv '^0:0 ' <<<"$1"; }
 
 # The product's repos, cloned by the agent with its own GitHub login. REPOS was checked by
 # load_product, so each value is a plain owner/name.
