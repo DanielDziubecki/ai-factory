@@ -98,10 +98,23 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
             generation?.SetTag("gen_ai.usage.input_tokens", pi.InputTokens);
             generation?.SetTag("gen_ai.usage.output_tokens", pi.OutputTokens);
             generation?.SetTag("gen_ai.usage.cost", pi.CostUsd);
+            if (pi.StopReason is not null)
+            {
+                generation?.SetTag("gen_ai.response.finish_reasons", new[] { pi.StopReason });
+            }
+
+            // the provider failed (pi exits 0 anyway): report its error, don't retry an answer that never came
+            if (pi.ProviderFailed)
+            {
+                var reason = $"pi's provider stopped with {pi.StopReason}: {Tail(SecretMasker.Mask(pi.ErrorMessage ?? "no error message"))}";
+                generation?.SetTag("error.message", reason);
+                generation?.SetStatus(ActivityStatusCode.Error, "provider error");
+                return Finish(request, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId, reason);
+            }
 
             var output = JsonOutput.Extract(pi.Text);
             IReadOnlyList<string> errors = output is null
-                ? ["the answer contains no JSON object"]
+                ? [pi.StopReason is null or "stop" ? "the answer contains no JSON object" : $"the answer contains no JSON object (stop reason: {pi.StopReason})"]
                 : role.Schema is null ? [] : schemas.Validate(role.Schema, output);
             if (errors.Count == 0)
             {
