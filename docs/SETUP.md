@@ -275,8 +275,12 @@ Every run appends one line to `~/.local/state/factory/events.jsonl`. If the mode
 `factory/config/models.yml` isn't listed by `pi --list-models` in the sandbox, the stage stops
 before running and says so.
 
-**Langfuse traces (ADR-015).** In your Langfuse project (EU region, Hobby), create an API key
-pair, then on the VPS as `dev` put it in a file only you can read. Type the keys into the file
+**Langfuse traces (ADR-015, ADR-020).** In your Langfuse project `ai-factory` (EU region, Hobby),
+under Settings → API Keys, create a key with the permission **Application** (it sends traces
+and can't read them) and an expiry of one year; the read-only Viewer key comes with
+`factory diagnose`. Don't use Langfuse's "AI Gateway" setup: it routes model calls through
+Langfuse with provider API keys, and the factory uses subscriptions. Then on the VPS as `dev`
+put the key in a file only you can read. Type the keys into the file
 yourself; never paste them into a chat or a repo:
 
 ```bash
