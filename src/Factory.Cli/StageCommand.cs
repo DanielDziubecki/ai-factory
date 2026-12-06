@@ -74,7 +74,7 @@ public static class StageCommand
             .RunAsync(request, cancellationToken);
         tracing?.ForceFlush();
 
-        Console.Error.WriteLine($"{role} for {product.Name}: {StageRunner.Label(result.Outcome)} after {result.Attempts} attempt(s), {result.LastPi}");
+        Console.Error.WriteLine(result.Summary(role, product.Name));
         Console.Error.WriteLine($"event: {events.Path}" + (result.TraceId is null ? "" : $", trace {result.TraceId}"));
         if (result.Output is null)
         {
