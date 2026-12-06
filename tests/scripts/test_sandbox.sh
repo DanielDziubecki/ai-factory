@@ -150,3 +150,25 @@ refuses "none_writable_by_others: group-writable 775 fails" sb none_writable_by_
 refuses "none_writable_by_others: no output fails" sb none_writable_by_others ""
 t_restore_fixes() { sed -n '/^cmd_restore()/,/^}/p' "$ROOT/scripts/sandbox.sh" | grep -q 'push_factory_files'; }
 check "restore puts the factory's files right (old snapshots hold agent-owned copies)" t_restore_fixes
+
+# The first planner run: the pi-claude-code relay (Node https) ignored HTTPS_PROXY, connected
+# directly and got ECONNREFUSED from the ACL. Node uses *_PROXY only with NODE_USE_ENV_PROXY=1.
+t_env_rewrite() {
+    local f="$FIX/environment"
+    printf 'PATH="/usr/bin"\nhttps_proxy=http://old:1\nNODE_USE_ENV_PROXY=0\n' > "$f"
+    sb rewrite_environment "$f" http://10.0.0.1:8888 && sb rewrite_environment "$f" http://10.0.0.1:8888 || return 1
+    grep -qx 'PATH="/usr/bin"' "$f" \
+        && [ "$(grep -c '^NODE_USE_ENV_PROXY=' "$f")" = "1" ] && grep -qx 'NODE_USE_ENV_PROXY=1' "$f" \
+        && [ "$(grep -c '^HTTPS_PROXY=' "$f")" = "1" ] && grep -qx 'https_proxy=http://10.0.0.1:8888' "$f" \
+        && ! grep -q 'old:1' "$f"
+}
+check "/etc/environment: proxy and NODE_USE_ENV_PROXY=1 set once, other lines kept, run twice" t_env_rewrite
+t_env_pushed() { sed -n '/^proxy_inside()/,/^}/p' "$ROOT/scripts/sandbox.sh" | grep -q 'rewrite_environment /etc/environment'; }
+check "lockdown writes /etc/environment with rewrite_environment" t_env_pushed
+# a fake inside answers like Node in the sandbox
+fake_node='TEST_ALLOWED=api.nuget.org; inside() { case "$*" in "command -v node"*) return 0 ;; *node*) echo "$NODE_SAYS" ;; esac; }'
+check "self-test: Node through the proxy (HTTP 200) passes" sb eval "$fake_node; NODE_SAYS=200; node_check"
+refuses "self-test: Node refused by the ACL (ECONNREFUSED) fails" sb eval "$fake_node; NODE_SAYS=ECONNREFUSED; node_check"
+check "self-test: no node in the sandbox skips the check" sb eval 'inside() { return 1; }; node_check'
+t_selftest_runs_node() { sed -n '/^selftest()/,/^}/p' "$ROOT/scripts/sandbox.sh" | grep -q 'node_check'; }
+check "the lockdown self-test runs the Node check" t_selftest_runs_node
