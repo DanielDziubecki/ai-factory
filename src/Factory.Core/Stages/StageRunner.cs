@@ -18,6 +18,10 @@ public enum StageOutcome
 public sealed record StageResult(StageOutcome Outcome, JsonObject? Output, int Attempts, PiOutput? LastPi, string? Error, string? TraceId)
 {
     public bool InjectionSuspected => Output?["injection_suspected"]?.GetValue<bool>() == true;
+
+    /// <summary>The one-line summary for the terminal; Pi's model and tokens only when Pi ran.</summary>
+    public string Summary(string role, string product) =>
+        $"{role} for {product}: {StageRunner.Label(Outcome)} after {Attempts} attempt(s)" + (LastPi is null ? "" : $", {LastPi}");
 }
 
 /// <summary>Everything one stage run needs, resolved from the factory's config and the product.</summary>

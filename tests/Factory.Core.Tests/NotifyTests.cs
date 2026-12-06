@@ -188,6 +188,33 @@ public sealed class NotifyTests : IDisposable
     }
 
     [Fact]
+    public void An_event_without_an_attempt_means_no_model_ran()
+    {
+        var e = JsonNode.Parse(Line(DateTimeOffset.UtcNow, "needs_human"))!.AsObject();
+        var d = Diagnosis.FromEvent(e, []);
+        Assert.Equal(0, d.Attempts);
+        Assert.Contains("| Attempts | 0 |", d.ToMarkdown(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_event_with_an_attempt_keeps_it()
+    {
+        var e = JsonNode.Parse(Line(DateTimeOffset.UtcNow, "needs_human"))!.AsObject();
+        e["attempt"] = 2;
+        Assert.Contains("| Attempts | 2 |", Diagnosis.FromEvent(e, []).ToMarkdown(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_stage_summary_names_pi_only_when_pi_ran()
+    {
+        var pi = new PiOutput("{}", "m", "p", "stop", 10, 2, 0.01);
+        var refused = new StageResult(StageOutcome.NeedsHuman, null, 0, null, "model isn't listed", "t");
+        var ran = new StageResult(StageOutcome.Done, new JsonObject(), 1, pi, null, "t");
+        Assert.Equal("planner for shop: needs_human after 0 attempt(s)", refused.Summary("planner", "shop"));
+        Assert.Equal("planner for shop: done after 1 attempt(s), p/m in=10 out=2", ran.Summary("planner", "shop"));
+    }
+
+    [Fact]
     public void A_diagnosis_from_a_result_shows_the_answer_only_when_there_is_no_valid_output()
     {
         var request = new StageRequest("planner", new ProductRegistration("shop", ["me/shop"]), 0, []);

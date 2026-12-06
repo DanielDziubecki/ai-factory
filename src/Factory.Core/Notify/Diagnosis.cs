@@ -52,7 +52,9 @@ public sealed record Diagnosis(
             repo,
             e["stage"]?.ToString() ?? "?",
             e["outcome"]?.ToString() ?? "?",
-            e["attempt"]?.GetValue<int>(),
+            // events leave attempt out (schema minimum 1) exactly when no model ran: a refusal by
+            // the daily limit, or a model the sandbox doesn't list
+            e["attempt"]?.GetValue<int>() ?? 0,
             e["model"]?.ToString(),
             e["error"]?.ToString(),
             lastGeneration?.Output,
