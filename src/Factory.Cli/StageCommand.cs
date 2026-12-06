@@ -1,3 +1,4 @@
+using Factory.Core.Notify;
 using Factory.Core.Stages;
 using OpenTelemetry.Trace;
 
@@ -40,15 +41,37 @@ public static class StageCommand
             return 0;
         }
 
-        var stateDir = Environment.GetEnvironmentVariable("FACTORY_STATE_DIR")
-            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "state", "factory");
-        var events = new EventLog(Path.Combine(stateDir, "events.jsonl"));
+        var events = new EventLog(FactoryState.EventsPath());
         var runner = new IncusAgentRunner();
         var issue = o.TryGetValue("issue", out var n) ? int.Parse(n, System.Globalization.CultureInfo.InvariantCulture) : 0;
+        var notifier = FactoryState.Notifier(http, Console.Error);
+        var request = new StageRequest(role, product, issue, inputs);
+
+        // budgets.yml rate_limits.stage_runs_per_day: checked before any model runs (ADR-010)
+        var limit = budgets.RateLimits.StageRunsPerDay;
+        if (!new EventReader(events.Path).WithinDailyRuns(limit, DateTimeOffset.UtcNow))
+        {
+            var error = $"the daily limit of {limit} stage runs (budgets.yml rate_limits.stage_runs_per_day) is reached; the stage didn't run";
+            events.Append(new StageEvent
+            {
+                Ts = DateTimeOffset.UtcNow,
+                Repo = product.MainRepo,
+                Issue = issue,
+                Stage = role,
+                Actor = "system",
+                Model = model,
+                Outcome = "budget_exceeded",
+                Error = error,
+            });
+            Console.Error.WriteLine(error);
+            var refused = new Diagnosis(product.Name, product.MainRepo, role, "budget_exceeded", null, model, error, null, null, null, null, []);
+            await FactoryState.NotifyAsync(notifier, refused.ToNotification(null), Console.Error, cancellationToken);
+            return 1;
+        }
 
         using var tracing = Telemetry.Start(Console.Error);
         var result = await new StageRunner(paths, models, budgets, schemas, runner, events)
-            .RunAsync(new StageRequest(role, product, issue, inputs), cancellationToken);
+            .RunAsync(request, cancellationToken);
         tracing?.ForceFlush();
 
         Console.Error.WriteLine($"{role} for {product.Name}: {StageRunner.Label(result.Outcome)} after {result.Attempts} attempt(s), {result.LastPi}");
@@ -56,6 +79,9 @@ public static class StageCommand
         if (result.Output is null)
         {
             Console.Error.WriteLine($"needs a human: {result.Error}");
+            // the diagnosis comes from the executor's own result: instant, and it doesn't wait for
+            // Langfuse to ingest the trace (ADR-020); `factory diagnose --trace` reads Langfuse later
+            await FactoryState.NotifyAsync(notifier, Diagnosis.FromResult(request, result, model).ToNotification(null), Console.Error, cancellationToken);
             return 1;
         }
 
@@ -71,6 +97,11 @@ public static class StageCommand
             : ($"{role} proposal for {product.Name}", new[] { "status:proposed", "source:agent" });
         var url = await IssuePublisher.CreateAsync(product, title, body, labels, cancellationToken);
         Console.WriteLine(url);
+        if (result.Outcome == StageOutcome.Escalate && Uri.TryCreate(url.Split('\n')[^1].Trim(), UriKind.Absolute, out var link))
+        {
+            await FactoryState.NotifyAsync(notifier, Diagnosis.FromResult(request, result, model).ToNotification(link), Console.Error, cancellationToken);
+        }
+
         return 0;
     }
 }

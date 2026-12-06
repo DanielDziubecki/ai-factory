@@ -1,4 +1,5 @@
 using System.Text;
+using Factory.Core.Notify;
 using Factory.Core.Stages;
 using OpenTelemetry;
 using OpenTelemetry.Exporter;
@@ -17,27 +18,14 @@ public static class Telemetry
 {
     public static TracerProvider? Start(TextWriter log)
     {
-        var path = Environment.GetEnvironmentVariable("FACTORY_LANGFUSE_ENV")
-            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".config", "factory", "langfuse.env");
-        if (!File.Exists(path))
+        var path = SecretFile.PathFor("langfuse.env", "FACTORY_LANGFUSE_ENV");
+        var values = SecretFile.Read(path);
+        if (values is null)
         {
             log.WriteLine($"note: no {path}, so no Langfuse traces (docs/SETUP.md)");
             return null;
         }
 
-        if (!OperatingSystem.IsWindows())
-        {
-            var mode = File.GetUnixFileMode(path);
-            if ((mode & (UnixFileMode.GroupRead | UnixFileMode.OtherRead | UnixFileMode.GroupWrite | UnixFileMode.OtherWrite)) != 0)
-            {
-                throw new InvalidOperationException($"{path} is readable by others; run: chmod 600 {path}");
-            }
-        }
-
-        var values = File.ReadAllLines(path)
-            .Select(l => l.Trim())
-            .Where(l => l.Length > 0 && !l.StartsWith('#') && l.Contains('=', StringComparison.Ordinal))
-            .ToDictionary(l => l[..l.IndexOf('=', StringComparison.Ordinal)], l => l[(l.IndexOf('=', StringComparison.Ordinal) + 1)..].Trim('"'), StringComparer.Ordinal);
         var host = values.GetValueOrDefault("LANGFUSE_HOST", "https://cloud.langfuse.com").TrimEnd('/');
         if (!values.TryGetValue("LANGFUSE_PUBLIC_KEY", out var pk) || !values.TryGetValue("LANGFUSE_SECRET_KEY", out var sk))
         {
