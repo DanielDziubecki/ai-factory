@@ -134,8 +134,10 @@ step_viewer() {
   In Langfuse (project ai-factory): Settings → API Keys → Create new API key,
   permission "Viewer", expiry 1 year. Type its values here (the secret isn't shown).
 EOF
-        read -r -p "  Host [$LANGFUSE_HOST_DEFAULT]: " host; host="${host:-$LANGFUSE_HOST_DEFAULT}"
-        valid_host "$host" || fail "not an https host: $host"
+        # the same project and region as the Application key; asking for it invited pasting a key here
+        host="$(env_value "$app" LANGFUSE_HOST)"; host="${host:-$LANGFUSE_HOST_DEFAULT}"
+        valid_host "$host" || fail "LANGFUSE_HOST in langfuse.env isn't an https host"
+        printf '  Langfuse: %s (from langfuse.env)\n' "$host"
         read -r -p "  Public key (pk-lf-...): " pk
         valid_public_key "$pk" || fail "that doesn't look like a Langfuse public key"
         [ "$pk" != "$(env_value "$app" LANGFUSE_PUBLIC_KEY)" ] || fail "that's the Application key from langfuse.env; create a separate Viewer key"
@@ -168,7 +170,7 @@ step_cron() {
 
 step_end_to_end() {
     say "4. a real summary through the factory"
-    [ "$CHECK" -eq 0 ] || return 0
+    [ "$CHECK" -eq 0 ] || { printf '  skip  with --check (it would send a push)\n'; return 0; }
     command -v dotnet >/dev/null || { warn "dotnet isn't on PATH here; skipping (cron uses a login shell)"; return 0; }
     (cd "$ROOT" && dotnet run --project src/Factory.Cli -- summary --notify) || fail "factory summary --notify failed"
     ok "summary sent; check your phone"
