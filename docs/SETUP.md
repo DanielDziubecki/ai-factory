@@ -300,6 +300,17 @@ without traces and says so.
 
 ## 11. You: notifications and diagnosis (Phase 2 step 2, ADR-020, ADR-021)
 
+**The quick way:** as `dev`, from `~/src/ai-factory`, run
+
+```bash
+bash scripts/setup-notify.sh
+```
+
+It does everything below that isn't done yet: it makes the topic and shows it once, waits while
+you subscribe, sends a test push, asks for the Viewer key (the secret isn't shown) and checks it
+against Langfuse, adds the cron line and sends a real summary. Run it again any time;
+`--check` only shows what is done. The manual steps follow, for reference.
+
 **Push to your phone (ntfy).** Install the **ntfy** app (iPhone or Android). On the VPS as `dev`,
 make a random topic name and put it in a file only you can read:
 
