@@ -129,6 +129,10 @@ observable.
 - Acceptance: an issue with a planted ambiguity ends in `needs-human`, Daniel gets a push and
   answers with one comment; a stage that fails on purpose (an invalid model name) reaches him
   with a diagnosis that names the cause.
+- **Done 2026-12-06** (verified on the VPS): a planner run with an invalid model ended in
+  `needs_human`, the push reached the phone with the cause and trace id, and `diagnose --last`
+  showed the event with its Langfuse observations. Answering by comment moves to Step 3 with the
+  commands.
 
 ### Step 3 — The pipeline moves itself
 - [ ] Factory identity: GitHub App installed on the product repo; the executor mints
