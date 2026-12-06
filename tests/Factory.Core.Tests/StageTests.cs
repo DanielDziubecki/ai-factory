@@ -14,10 +14,11 @@ public sealed class StageTests : IDisposable
 
     // ---------- Pi's output ----------
 
+    // input tokens count the cached prompt too: claude.jsonl reports input 2 + cacheWrite 972
     [Theory]
-    [InlineData("claude.jsonl", "claude-code", "claude-haiku-5-5", 2L, 4L)]
-    [InlineData("openai.jsonl", "openai-codex", "gpt-6.2-sol", 372L, 5L)]
-    public void PiOutput_reads_the_last_assistant_message_of_a_real_run(string file, string provider, string model, long input, long output)
+    [InlineData("claude.jsonl", "claude-code", "claude-haiku-5-5", 974L, 4L, 0L, 972L)]
+    [InlineData("openai.jsonl", "openai-codex", "gpt-6.2-sol", 372L, 5L, 0L, 0L)]
+    public void PiOutput_reads_the_last_assistant_message_of_a_real_run(string file, string provider, string model, long input, long output, long cacheRead, long cacheWrite)
     {
         var pi = PiOutput.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "pi", file)));
         Assert.Equal("OK", pi.Text.Trim());
@@ -25,8 +26,21 @@ public sealed class StageTests : IDisposable
         Assert.Equal(model, pi.Model);
         Assert.Equal(input, pi.InputTokens);
         Assert.Equal(output, pi.OutputTokens);
+        Assert.Equal(cacheRead, pi.CacheReadTokens);
+        Assert.Equal(cacheWrite, pi.CacheWriteTokens);
         Assert.Equal("stop", pi.StopReason);
         Assert.True(pi.CostUsd > 0);
+    }
+
+    [Theory]
+    [InlineData("""{"input":2,"cacheRead":500,"cacheWrite":972,"output":1}""", 1474L)]
+    [InlineData("""{"input":10,"output":1}""", 10L)]
+    [InlineData("""{"cacheRead":7,"output":1}""", 7L)]
+    [InlineData("""{"output":1}""", null)]
+    public void Input_tokens_add_the_cache_parts_and_stay_null_if_pi_reports_none(string usage, long? expected)
+    {
+        var line = $$$"""{"type":"message_end","message":{"role":"assistant","content":[],"usage":{{{usage}}}}}""";
+        Assert.Equal(expected, PiOutput.Parse(line).InputTokens);
     }
 
     [Fact]

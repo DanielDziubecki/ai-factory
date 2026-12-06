@@ -95,7 +95,9 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
 
             generation?.SetTag("gen_ai.response.model", pi.Model);
             generation?.SetTag("gen_ai.completion", SecretMasker.Mask(pi.Text));
-            generation?.SetTag("gen_ai.usage.input_tokens", pi.InputTokens);
+            generation?.SetTag("gen_ai.usage.input_tokens", pi.InputTokens);   // cached included, as OTel counts it
+            generation?.SetTag("gen_ai.usage.cache_read.input_tokens", pi.CacheReadTokens);
+            generation?.SetTag("gen_ai.usage.cache_creation.input_tokens", pi.CacheWriteTokens);
             generation?.SetTag("gen_ai.usage.output_tokens", pi.OutputTokens);
             generation?.SetTag("gen_ai.usage.cost", pi.CostUsd);
             if (pi.StopReason is not null)

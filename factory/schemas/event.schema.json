@@ -83,6 +83,7 @@
       ]
     },
     "tokens_in": {
+      "description": "Every prompt token of the run, cached ones included (Pi's input + cacheRead + cacheWrite).",
       "type": [
         "integer",
         "null"

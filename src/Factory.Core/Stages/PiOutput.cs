@@ -10,8 +10,11 @@ namespace Factory.Core.Stages;
 /// answer is the last message_end whose message has role "assistant". When the provider fails,
 /// Pi still exits 0: the message ends with stopReason "error" or "aborted" and an errorMessage,
 /// usually with no text and zero tokens.
+/// InputTokens is the whole prompt: Pi splits it into `input`, `cacheRead` and `cacheWrite`, and
+/// the claude-code provider puts nearly all of it in the cache fields (the first planner run:
+/// input 2). The cache parts are kept too, for the trace.
 /// </summary>
-public sealed record PiOutput(string Text, string? Model, string? Provider, string? StopReason, long? InputTokens, long? OutputTokens, double? CostUsd, string? ErrorMessage = null)
+public sealed record PiOutput(string Text, string? Model, string? Provider, string? StopReason, long? InputTokens, long? OutputTokens, double? CostUsd, string? ErrorMessage = null, long? CacheReadTokens = null, long? CacheWriteTokens = null)
 {
     /// <summary>The provider failed: no answer to check, and asking again won't fix it.</summary>
     public bool ProviderFailed => StopReason is "error" or "aborted";
@@ -53,11 +56,13 @@ public sealed record PiOutput(string Text, string? Model, string? Provider, stri
                 }
             }
 
-            long? input = null, output = null;
+            long? input = null, output = null, cacheRead = null, cacheWrite = null;
             double? cost = null;
             if (message.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
             {
-                input = Long(usage, "input");
+                cacheRead = Long(usage, "cacheRead");
+                cacheWrite = Long(usage, "cacheWrite");
+                input = Sum(Long(usage, "input"), cacheRead, cacheWrite);
                 output = Long(usage, "output");
                 if (usage.TryGetProperty("cost", out var c) && c.ValueKind == JsonValueKind.Object
                     && c.TryGetProperty("total", out var total) && total.ValueKind == JsonValueKind.Number)
@@ -66,11 +71,15 @@ public sealed record PiOutput(string Text, string? Model, string? Provider, stri
                 }
             }
 
-            last = new PiOutput(text.ToString(), Str(message, "model"), Str(message, "provider"), Str(message, "stopReason"), input, output, cost, Str(message, "errorMessage"));
+            last = new PiOutput(text.ToString(), Str(message, "model"), Str(message, "provider"), Str(message, "stopReason"), input, output, cost, Str(message, "errorMessage"), cacheRead, cacheWrite);
         }
 
         return last ?? throw new FormatException("Pi's output has no assistant message");
     }
+
+    /// <summary>The sum of the parts Pi reported; null only if it reported none.</summary>
+    private static long? Sum(params long?[] parts) =>
+        parts.Any(p => p.HasValue) ? parts.Sum(p => p ?? 0) : null;
 
     private static JsonDocument? TryParse(string line)
     {
