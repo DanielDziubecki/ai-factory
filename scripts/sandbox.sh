@@ -493,13 +493,24 @@ sandboxes() {
     awk -F, '$2 != "" {print $1}' <<<"$out"
 }
 
+# Replaces the proxy settings in an /etc/environment file (run inside the sandbox; defined here so
+# it can be tested). NODE_USE_ENV_PROXY=1: Node's http/https and fetch ignore the *_PROXY
+# variables without it (Node 22.21+), so a Node tool such as the pi-claude-code relay would
+# connect directly, and the ACL refuses that. Running it again leaves one copy of each line.
+rewrite_environment() {
+    local file=$1 proxy=$2
+    sed -i -E '/^(https?_proxy|HTTPS?_PROXY|no_proxy|NO_PROXY|NODE_USE_ENV_PROXY)=/d' "$file"
+    printf '%s\n' "https_proxy=$proxy" "HTTPS_PROXY=$proxy" "http_proxy=$proxy" "HTTP_PROXY=$proxy" \
+        "no_proxy=localhost,127.0.0.1" "NO_PROXY=localhost,127.0.0.1" "NODE_USE_ENV_PROXY=1" >> "$file"
+}
+
 proxy_inside() {
     local proxy=$1
-    incus exec "$NAME" -- env PROXY="$proxy" AGENT="$AGENT" MERGE="$DOCKER_MERGE_PY" bash -s <<'INSIDE'
+    incus exec "$NAME" -- env PROXY="$proxy" AGENT="$AGENT" MERGE="$DOCKER_MERGE_PY" \
+        REWRITE="$(declare -f rewrite_environment)" bash -s <<'INSIDE'
 set -euo pipefail
-sed -i -E '/^(https?_proxy|HTTPS?_PROXY|no_proxy|NO_PROXY)=/d' /etc/environment
-printf '%s\n' "https_proxy=$PROXY" "HTTPS_PROXY=$PROXY" "http_proxy=$PROXY" "HTTP_PROXY=$PROXY" \
-    "no_proxy=localhost,127.0.0.1" "NO_PROXY=localhost,127.0.0.1" >> /etc/environment
+eval "$REWRITE"
+rewrite_environment /etc/environment "$PROXY"
 printf 'Acquire::http::Proxy "%s";\nAcquire::https::Proxy "%s";\n' "$PROXY" "$PROXY" > /etc/apt/apt.conf.d/95sandbox-proxy
 if command -v docker >/dev/null; then
     mkdir -p /etc/systemd/system/docker.service.d
@@ -543,6 +554,7 @@ selftest() {
     else
         echo "  FAIL  $TEST_DENIED failed, but not with the proxy's refusal (curl $rc: $err)"; ok=0
     fi
+    node_check || ok=0
     if inside 'command -v docker >/dev/null'; then
         local pulled
         rc=0; pulled="$(inside 'docker pull -q hello-world 2>&1')" || rc=$?
@@ -556,6 +568,20 @@ selftest() {
         fi
     fi
     [ "$ok" -eq 1 ] || fail "lockdown self-test failed"
+}
+
+# Node with the sandbox's environment and no proxy option of its own, as a Node tool (the
+# pi-claude-code relay) runs: it must reach an allowed host through the proxy. Skipped without node.
+node_check() {
+    inside 'command -v node >/dev/null' || return 0
+    local got
+    got="$(inside "NODE_NO_WARNINGS=1 node -e 'require(\"https\").get(\"https://$TEST_ALLOWED/v3/index.json\",r=>{console.log(r.statusCode);r.resume()}).on(\"error\",e=>console.log(e.code||e.message))'" 2>&1 || true)"
+    if [ "$got" = "200" ]; then
+        echo "  ok    Node uses the proxy from /etc/environment ($TEST_ALLOWED: HTTP 200)"
+    else
+        echo "  FAIL  Node didn't get $TEST_ALLOWED through the proxy ('$got'; is NODE_USE_ENV_PROXY=1 in /etc/environment?)"
+        return 1
+    fi
 }
 
 # Hosts the proxy refused, most frequent first: each is a candidate for the allowlist, or a
