@@ -7,6 +7,7 @@ namespace Factory.Core.Stages;
 public sealed class BudgetsConfig
 {
     public LoopsConfig Loops { get; init; } = new();
+    public RateLimitsConfig RateLimits { get; init; } = new();
     public Dictionary<string, int> TimeoutsMinutes { get; init; } = [];
 
     public static BudgetsConfig Load(string path) => Parse(File.ReadAllText(path));
@@ -22,6 +23,12 @@ public sealed class BudgetsConfig
         TimeoutsMinutes.TryGetValue(budgetKey, out var minutes) && minutes > 0
             ? TimeSpan.FromMinutes(minutes)
             : throw new FormatException($"budgets.yml: no timeouts_minutes.{budgetKey}");
+}
+
+public sealed class RateLimitsConfig
+{
+    /// <summary>All stage runs of all products in one UTC day; 0 means no limit.</summary>
+    public int StageRunsPerDay { get; init; }
 }
 
 public sealed class LoopsConfig
