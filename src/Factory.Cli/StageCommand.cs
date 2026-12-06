@@ -1,3 +1,4 @@
+using Factory.Core.GitHub;
 using Factory.Core.Notify;
 using Factory.Core.Stages;
 using OpenTelemetry.Trace;
@@ -46,6 +47,14 @@ public static class StageCommand
         var issue = o.TryGetValue("issue", out var n) ? int.Parse(n, System.Globalization.CultureInfo.InvariantCulture) : 0;
         var notifier = FactoryState.Notifier(http, Console.Error);
         var request = new StageRequest(role, product, issue, inputs);
+        // --post needs the factory's GitHub token (ADR-022); checked before any model runs
+        IGh? gh = null;
+        if (o.ContainsKey("post"))
+        {
+            var tokens = FactoryState.GitHub()
+                ?? throw new InvalidOperationException($"--post needs the factory's GitHub token in {FactoryState.GitHubEnvPath()} (bash scripts/setup-github.sh)");
+            gh = new GhCli(tokens);
+        }
 
         // budgets.yml rate_limits.stage_runs_per_day: checked before any model runs (ADR-010)
         var limit = budgets.RateLimits.StageRunsPerDay;
@@ -86,7 +95,7 @@ public static class StageCommand
         }
 
         var body = OutputMarkdown.Render(role, result.Output, result.TraceId);
-        if (!o.ContainsKey("post"))
+        if (gh is null)
         {
             Console.WriteLine(body);
             return 0;
@@ -95,7 +104,7 @@ public static class StageCommand
         var (title, labels) = result.Outcome == StageOutcome.Escalate
             ? ($"Question from the {role}", new[] { "status:needs-human" })
             : ($"{role} proposal for {product.Name}", new[] { "status:proposed", "source:agent" });
-        var url = await IssuePublisher.CreateAsync(product, title, body, labels, cancellationToken);
+        var url = await IssuePublisher.CreateAsync(gh, product, title, body, labels, cancellationToken);
         Console.WriteLine(url);
         if (result.Outcome == StageOutcome.Escalate && Uri.TryCreate(url.Split('\n')[^1].Trim(), UriKind.Absolute, out var link))
         {
