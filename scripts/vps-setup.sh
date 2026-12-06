@@ -54,7 +54,7 @@ section_base() {
     say "base packages"
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -q
-    apt-get install -y -q git make curl ca-certificates tmux gh ufw unattended-upgrades
+    apt-get install -y -q git make curl ca-certificates tmux gh ufw unattended-upgrades nano
     say "firewall: deny incoming by default, allow SSH"
     ufw default deny incoming
     ufw default allow outgoing
@@ -106,6 +106,11 @@ section_tools() {
         set -euo pipefail
         grep -q "HOME/.local/bin" ~/.bashrc || echo "export PATH=\"\$HOME/.local/bin:\$PATH\"" >> ~/.bashrc
         grep -q "DOTNET_ROOT" ~/.profile || printf "%s\n" "export DOTNET_ROOT=\"\$HOME/.dotnet\"" "export PATH=\"\$DOTNET_ROOT:\$PATH\"" "export DOTNET_CLI_TELEMETRY_OPTOUT=1" >> ~/.profile
+        # `ssh host cmd` starts no login shell, so ~/.profile is skipped; ~/.bashrc is read, but
+        # Ubuntu'"'"'s returns early for non-interactive shells. So the same lines go at its top.
+        if ! grep -q "ai-factory: tools on PATH" ~/.bashrc 2>/dev/null; then
+            { printf "%s\n" "# ai-factory: tools on PATH, also for non-interactive ssh (kept above the interactive guard)" "export DOTNET_ROOT=\"\$HOME/.dotnet\"" "export PATH=\"\$HOME/.local/bin:\$DOTNET_ROOT:\$PATH\"" "export DOTNET_CLI_TELEMETRY_OPTOUT=1" ""; cat ~/.bashrc 2>/dev/null; } > ~/.bashrc.new && mv ~/.bashrc.new ~/.bashrc
+        fi
         export PATH="$HOME/.local/bin:$HOME/.dotnet:$PATH"
         if ! dotnet --list-sdks 2>/dev/null | grep -q "^'"${DOTNET_CHANNEL%%.*}"'\."; then
             installer="$(mktemp)"
