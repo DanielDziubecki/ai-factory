@@ -62,7 +62,8 @@ public sealed class IncusAgentRunner : IAgentRunner
         return (uid.Stdout.Trim(), gid.Stdout.Trim());
     }
 
-    public static async Task<AgentResult> Run(string file, IEnumerable<string> args, TimeSpan timeout, CancellationToken cancellationToken, string? stdin = null)
+    public static async Task<AgentResult> Run(string file, IEnumerable<string> args, TimeSpan timeout, CancellationToken cancellationToken, string? stdin = null,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         var psi = new ProcessStartInfo(file)
         {
@@ -74,6 +75,11 @@ public sealed class IncusAgentRunner : IAgentRunner
         foreach (var a in args)
         {
             psi.ArgumentList.Add(a);
+        }
+
+        foreach (var (key, value) in environment ?? new Dictionary<string, string>())
+        {
+            psi.Environment[key] = value;
         }
 
         var watch = Stopwatch.StartNew();

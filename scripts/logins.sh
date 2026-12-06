@@ -3,8 +3,8 @@
 # agent inside each sandbox (there it is /opt/factory/scripts/logins.sh):
 #   bash scripts/logins.sh
 # A login that already works is skipped, so running it again is safe. Each one is the tool's own
-# login command; this script never reads or prints a credential. For GitHub, use an account
-# without admin rights on the repos, and approve it in a private browser window.
+# login command; this script never reads or prints a credential. There is no GitHub login: the
+# executor acts on GitHub with its own token (scripts/setup-github.sh, ADR-022).
 set -uo pipefail
 export PATH="$HOME/.local/bin:$PATH"
 
@@ -28,18 +28,16 @@ login() {
 }
 
 login "Claude Code" "claude auth status --text" claude auth login
-# dev needs no GitHub login (the factory repo is public, ADR-014); the agent in a sandbox does
-if id -nG 2>/dev/null | grep -qw sudo; then
-    printf '  skip     GitHub: not needed as %s (the factory repo is public)\n' "$USER"
+# No GitHub login here: the repos are public (ADR-014) and only the executor acts on GitHub,
+# with the token from scripts/setup-github.sh (ADR-022). A sandbox must not hold one.
+if ! id -nG 2>/dev/null | grep -qw sudo && gh auth status >/dev/null 2>&1; then
+    printf '  WARN     a GitHub login is present; the factory removes it: on the VPS, bash scripts/setup-github.sh\n'
+    failed=1
 else
-    login "GitHub" "gh auth status" gh auth login --hostname github.com --git-protocol https --web
+    printf '  skip     GitHub: no login needed (ADR-022)\n'
 fi
 login "ChatGPT in Pi" "pi auth check --provider openai-codex" pi auth login openai-codex --no-browser
 
-if gh auth status >/dev/null 2>&1; then
-    gh auth setup-git || { printf "  failed   gh auth setup-git\n"; failed=1; }
-    printf '  note     GitHub account: %s (it reaches every repo it collaborates on: only this product'"'"'s)\n' "$(gh api user --jq .login)"
-fi
 # dev needs a password for sudo; agent in a sandbox has no sudo, so no password
 if id -nG 2>/dev/null | grep -qw sudo; then
     passwd -S "$USER" 2>/dev/null | grep -q " P " \
