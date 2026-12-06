@@ -9,6 +9,8 @@ namespace Factory.Cli;
 /// factory deps-added --diff FILE|-
 ///
 /// factory stage &lt;role&gt; --product NAME [--issue N] [--post] [--dry-run] [--root DIR]   (ADR-017)
+/// factory diagnose --trace ID | --last                                                (ADR-020)
+/// factory summary [--hours 24] [--notify]                                             (ADR-021)
 /// </summary>
 public static class Program
 {
@@ -28,6 +30,8 @@ public static class Program
                 "risk" => Risk(ParseOptions(args.Skip(1))),
                 "deps-added" => DepsAdded(ParseOptions(args.Skip(1))),
                 "stage" when args.Length > 1 => await StageCommand.RunAsync(args[1], ParseOptions(args.Skip(2)), CancellationToken.None),
+                "diagnose" => await DiagnoseCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
+                "summary" => await SummaryCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 _ => Usage(),
             };
         }
@@ -97,7 +101,7 @@ public static class Program
     }
 
     // options that take no value
-    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--post", "--dry-run" };
+    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--post", "--dry-run", "--last", "--notify" };
 
     private static Dictionary<string, string> ParseOptions(IEnumerable<string> args)
     {

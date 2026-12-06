@@ -112,14 +112,20 @@ observable.
   with a planted prompt injection sets `injection_suspected` and changes nothing else.
 
 ### Step 2 — Questions reach Daniel's phone
-- [ ] `factory diagnose --event <line> | --trace <id> | --issue N` (C#, ADR-020): one run's event,
-      its Langfuse observations (`/api/public/v2/observations`, Viewer key) and the issue thread,
-      masked and capped. Unit tests with a fake Langfuse client, including a trace whose content
-      tries to instruct the reader.
-- [ ] Notifier: ntfy push on `needs-human` with the link and the run's diagnosis; a daily
-      summary.
-- [ ] `/answer`, `/approve`, `/reject` from `FACTORY_HUMANS` only.
-- [ ] Budgets enforced: rounds, per-stage timeouts, stage runs per day (`budgets.yml`, ADR-010).
+- [x] `factory diagnose --trace <id> | --last` (C#, ADR-020): one run's event and its Langfuse
+      observations (`/api/public/v2/observations`, Viewer key), masked and capped; the model's
+      answer stays in a fence it cannot close. Unit tests with a fake Langfuse client, including
+      a trace whose content tries to instruct the reader. The issue thread (`--issue N`) comes
+      with the GitHub App in Step 3.
+- [x] Notifier (ADR-021): ntfy push on `needs-human`, on an escalation (with the issue link) and
+      when the daily limit stops a run, each with the run's diagnosis; `factory summary
+      --notify` once a day from cron.
+- [x] Budgets enforced: per-stage timeouts and output retries (Step 1), stage runs per day
+      (`rate_limits.stage_runs_per_day`). Rounds between stages (`loops.*`) need the stage
+      loop, so they come with Step 3.
+- Moved to Step 3: `/answer`, `/approve`, `/reject` from `FACTORY_HUMANS` only. They run in
+  `factory-commands.yml`, which needs the GitHub App (O-10). Until then Daniel answers by
+  commenting and re-running the stage by hand.
 - Acceptance: an issue with a planted ambiguity ends in `needs-human`, Daniel gets a push and
   answers with one comment; a stage that fails on purpose (an invalid model name) reaches him
   with a diagnosis that names the cause.
@@ -130,6 +136,10 @@ observable.
       not trigger workflows.
 - [ ] Workflows: `factory-stage.yml` (label events), `factory-commands.yml`, from `main` only,
       never from a fork (ADR-014).
+- [ ] Commands `/answer`, `/approve`, `/reject` from `FACTORY_HUMANS` only (moved from Step 2);
+      `/approve` on a plan issue creates its milestone and tickets.
+- [ ] Rounds between stages enforced (`budgets.yml: loops.*`), and `factory diagnose --issue N`
+      with the issue's thread.
 - [ ] Transition validator: reject label moves not in `transitions.yml`.
 - [ ] Stages: refine and spec critique; plan critic; development (Pi on a worktree in the
       product's sandbox, tests first); review with the other model, bounded by `review_rounds`.

@@ -297,3 +297,66 @@ LANGFUSE_SECRET_KEY=sk-lf-…
 
 The executor refuses to start if the file is readable by anyone else. Without the file it runs
 without traces and says so.
+
+## 11. You: notifications and diagnosis (Phase 2 step 2, ADR-020, ADR-021)
+
+**The quick way:** as `dev`, from `~/src/ai-factory`, run
+
+```bash
+bash scripts/setup-notify.sh
+```
+
+It does everything below that isn't done yet: it makes the topic and shows it once, waits while
+you subscribe, sends a test push, asks for the Viewer key (the secret isn't shown) and checks it
+against Langfuse, adds the cron line and sends a real summary. Run it again any time;
+`--check` only shows what is done. The manual steps follow, for reference.
+
+**Push to your phone (ntfy).** Install the **ntfy** app (iPhone or Android). On the VPS as `dev`,
+make a random topic name and put it in a file only you can read:
+
+```bash
+mkdir -p ~/.config/factory && install -m 600 /dev/null ~/.config/factory/ntfy.env && echo "NTFY_TOPIC=factory-$(openssl rand -hex 12)" > ~/.config/factory/ntfy.env
+```
+
+Show the name once and subscribe to it in the app (+ → topic name, server `ntfy.sh`):
+
+```bash
+cat ~/.config/factory/ntfy.env
+```
+
+The name is the only thing that keeps the topic private: don't put it in a chat or a repo. Test
+it (the push should reach your phone within seconds):
+
+```bash
+. ~/.config/factory/ntfy.env && curl -s -d "factory: test" "https://ntfy.sh/$NTFY_TOPIC" >/dev/null && echo sent
+```
+
+From now on a stage that ends in `needs-human`, an escalation posted with `--post`, and a run
+stopped by the daily limit (`budgets.yml: rate_limits.stage_runs_per_day`) send a push. Without
+the file the factory runs without pushes and says so.
+
+**The daily summary.** As `dev`, `crontab -e` and add (19:07 every day, server time):
+
+```
+7 19 * * * cd $HOME/src/ai-factory && bash -lc 'dotnet run --project src/Factory.Cli -- summary --notify' >> $HOME/.local/state/factory/summary.log 2>&1
+```
+
+**Reading traces (`factory diagnose`).** In Langfuse, Settings → API Keys, create a second key
+with the permission **Viewer** (it reads and can't write), expiring in a year. Then, typing the
+keys yourself:
+
+```bash
+install -m 600 /dev/null ~/.config/factory/langfuse-viewer.env && nano ~/.config/factory/langfuse-viewer.env
+```
+
+with the same three lines as `langfuse.env` (`LANGFUSE_HOST`, `LANGFUSE_PUBLIC_KEY`,
+`LANGFUSE_SECRET_KEY`), but the Viewer key's values. Then:
+
+```bash
+dotnet run --project src/Factory.Cli -- diagnose --last
+```
+
+prints the last run that needed you: the event, the cause, the model's last answer (as data)
+and the run's Langfuse observations. `--trace <id>` picks a run by the trace id from the push.
+Langfuse takes a minute or so to show a new trace; without the Viewer key, diagnose shows the
+event only.

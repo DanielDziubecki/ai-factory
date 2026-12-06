@@ -1,0 +1,55 @@
+using System.Globalization;
+using System.Text;
+using Factory.Core.Notify;
+using Factory.Core.Stages;
+
+namespace Factory.Cli;
+
+/// <summary>
+/// factory summary [--hours 24] [--notify]
+/// What the factory did lately, from events.jsonl: runs per outcome, the estimated cost, and the
+/// runs that needed a human. --notify sends it as a normal-priority notification (the daily
+/// summary of ADR-021; schedule it with a systemd timer or cron, docs/SETUP.md).
+/// </summary>
+public static class SummaryCommand
+{
+    public static async Task<int> RunAsync(Dictionary<string, string> o, CancellationToken cancellationToken)
+    {
+        var hours = o.TryGetValue("hours", out var h) ? int.Parse(h, CultureInfo.InvariantCulture) : 24;
+        var since = DateTimeOffset.UtcNow.AddHours(-hours);
+        var runs = new EventReader(FactoryState.EventsPath()).Since(since);
+
+        var sb = new StringBuilder();
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Last {hours} h: {runs.Count} run(s).");
+        foreach (var group in runs.GroupBy(e => e["outcome"]?.ToString() ?? "?").OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"- {group.Key}: {group.Count()}");
+        }
+
+        var cost = runs.Sum(e => e["cost_usd"]?.GetValue<double>() ?? 0);
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Estimated cost at API prices: ${cost:0.00} (billed to the subscriptions).");
+        var attention = runs.Where(e => e["outcome"]?.ToString() is "needs_human" or "escalate" or "budget_exceeded").ToList();
+        if (attention.Count > 0)
+        {
+            sb.AppendLine("Needed a human:");
+            foreach (var e in attention.TakeLast(10))
+            {
+                var error = e["error"]?.ToString();
+                sb.AppendLine(CultureInfo.InvariantCulture,
+                    $"- {e["stage"]} {e["repo"]}: {e["outcome"]}{(error is null ? "" : " - " + HttpLangfuseReader.Cap(error, 120))}");
+            }
+        }
+
+        var text = SecretMasker.Mask(sb.ToString());
+        Console.WriteLine(text);
+        if (o.ContainsKey("notify"))
+        {
+            using var http = new HttpClient();
+            await FactoryState.NotifyAsync(FactoryState.Notifier(http, Console.Error),
+                new Notification($"Factory: {runs.Count} run(s) in {hours} h, {attention.Count} for you", text, Urgency.Normal, null, ["clipboard"]),
+                Console.Error, cancellationToken);
+        }
+
+        return 0;
+    }
+}

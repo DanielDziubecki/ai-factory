@@ -1,0 +1,64 @@
+using Factory.Core.Notify;
+
+namespace Factory.Cli;
+
+/// <summary>Where the executor keeps its state and finds its secret files on the VPS.</summary>
+public static class FactoryState
+{
+    public static string EventsPath() => Path.Combine(
+        Environment.GetEnvironmentVariable("FACTORY_STATE_DIR")
+            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "state", "factory"),
+        "events.jsonl");
+
+    /// <summary>The ntfy notifier from ~/.config/factory/ntfy.env (NTFY_TOPIC, optional NTFY_SERVER), or null.</summary>
+    public static INotifier? Notifier(HttpClient http, TextWriter log)
+    {
+        var path = SecretFile.PathFor("ntfy.env", "FACTORY_NTFY_ENV");
+        var values = SecretFile.Read(path);
+        if (values is null || !values.TryGetValue("NTFY_TOPIC", out var topic) || topic.Length < 20)
+        {
+            log.WriteLine($"note: no ntfy topic in {path} (20+ random characters), so no phone notifications (docs/SETUP.md)");
+            return null;
+        }
+
+        return new NtfyNotifier(http, values.GetValueOrDefault("NTFY_SERVER", "https://ntfy.sh"), topic);
+    }
+
+    /// <summary>The read-only Langfuse reader from ~/.config/factory/langfuse-viewer.env (ADR-020), or null.</summary>
+    public static ILangfuseReader? LangfuseViewer(HttpClient http, TextWriter log)
+    {
+        var path = SecretFile.PathFor("langfuse-viewer.env", "FACTORY_LANGFUSE_VIEWER_ENV");
+        var values = SecretFile.Read(path);
+        if (values is null)
+        {
+            log.WriteLine($"note: no {path}, so the diagnosis uses the event only (docs/SETUP.md)");
+            return null;
+        }
+
+        if (!values.TryGetValue("LANGFUSE_PUBLIC_KEY", out var pk) || !values.TryGetValue("LANGFUSE_SECRET_KEY", out var sk))
+        {
+            throw new InvalidOperationException($"{path} needs LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY (a Viewer key)");
+        }
+
+        return new HttpLangfuseReader(http, values.GetValueOrDefault("LANGFUSE_HOST", "https://cloud.langfuse.com"), pk, sk);
+    }
+
+    /// <summary>Sends, and only warns on failure: the outcome is already in the event log.</summary>
+    public static async Task NotifyAsync(INotifier? notifier, Notification notification, TextWriter log, CancellationToken cancellationToken)
+    {
+        if (notifier is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await notifier.SendAsync(notification, cancellationToken);
+            log.WriteLine("notified: " + notification.Title);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException)
+        {
+            log.WriteLine($"warning: the notification wasn't sent ({ex.Message}); the outcome is in the event log");
+        }
+    }
+}

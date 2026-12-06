@@ -335,6 +335,29 @@ Consequences: 30 requests a minute is enough to diagnose single runs, not to sca
 `factory-ops` works from `events.jsonl` first and fetches traces only for the runs it picks. The
 v2 API reads observations, not whole traces, so diagnose rebuilds a run from its observations.
 
+## ADR-021 Notifications go to ntfy.sh on a random topic, built from the run itself — accepted
+Context: Step 2 has to reach Daniel's phone when a run needs him (O-6). ntfy is a plain HTTP
+push service with an iPhone and Android app and no account; ntfy.sh is public, so anyone who
+knows a topic's name can read and post to it. Langfuse ingests traces with a delay, so a
+notification that waits for the trace arrives late or not at all.
+Decision:
+- ntfy.sh, one topic for the factory, named with 20 or more random characters; the name lives
+  in `~/.config/factory/ntfy.env` (mode 0600, refused otherwise), never in a repo. A
+  self-hosted ntfy or Telegram can replace it behind the same `INotifier` interface.
+- A notification holds the minimum: what happened, to which product and role, the cause (masked,
+  capped), the trace id and the command to see more (`factory diagnose --trace …`), and a link
+  to the issue when there is one. Never the model's answer, a prompt or product data: the topic
+  is only as private as its name.
+- It is built from what the executor has in hand when the run ends (ADR-020's diagnosis of the
+  local result), not from Langfuse. `factory diagnose` adds the Langfuse view afterwards.
+- A failed notification is a warning on stderr, never a failed run: the event log is the record.
+- Sent on `needs_human` (high priority), on an escalation posted to GitHub (high, links the
+  issue), when the daily run limit stops a run (high), and once a day as a summary of the last
+  24 hours (`factory summary --notify`, default priority, from cron).
+Consequences: no account, no server to run; the trade-off is that the topic name is a secret
+and a leak exposes only short status lines. Rotating it means a new name in `ntfy.env` and a new
+subscription in the app.
+
 ---
 
 ## Open decisions (resolve in the phase noted)
@@ -346,7 +369,7 @@ v2 API reads observations, not whole traces, so diagnose rebuilds a run from its
 | O-3 | Docker: rootless vs `docker` group for `factory` user | **Resolved by ADR-011:** an Incus sandbox per product, with its own Docker inside | 0 |
 | O-4 | Monthly token budget | Set in `budgets.yml`, alert at 80% | 0 |
 | O-5 | Locus for develop/review vs direct agent CLI calls | Locus for develop+iterate, direct CLI for refine/critique/review | 3 |
-| O-6 | Notification channel | ntfy (self-hosted or ntfy.sh with private topic) | 2 |
+| O-6 | Notification channel | **Resolved by ADR-021:** ntfy.sh on a random topic | 2 |
 | O-7 | Deploy target for products | Docker Compose on a separate VPS or the same VPS behind Caddy | 4 |
 | O-8 | Langfuse self-hosted vs cloud | **Resolved by ADR-015:** Langfuse Cloud, Hobby plan, EU region | 4 |
 | O-9 | Error tracking | GlitchTip self-hosted (Sentry-compatible SDKs) | 5 |
