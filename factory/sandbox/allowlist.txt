@@ -14,6 +14,9 @@ release-assets.githubusercontent.com
 # Claude: Pi's claude-code provider runs `claude -p`, which talks to Anthropic
 api.anthropic.com
 claude.ai
+# Claude Code's OAuth token refresh; refused 4 times by `denied` on 2026-12-06, when the planner
+# got "OAuth access token has expired" (401) after its access token ran out
+platform.claude.com
 
 # ChatGPT: Pi's openai-codex provider
 chatgpt.com
