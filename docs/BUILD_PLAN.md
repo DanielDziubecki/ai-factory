@@ -112,11 +112,17 @@ observable.
   with a planted prompt injection sets `injection_suspected` and changes nothing else.
 
 ### Step 2 — Questions reach Daniel's phone
-- [ ] Notifier: ntfy push on `needs-human` with the link; a daily summary.
+- [ ] `factory diagnose --event <line> | --trace <id> | --issue N` (C#, ADR-020): one run's event,
+      its Langfuse observations (`/api/public/v2/observations`, Viewer key) and the issue thread,
+      masked and capped. Unit tests with a fake Langfuse client, including a trace whose content
+      tries to instruct the reader.
+- [ ] Notifier: ntfy push on `needs-human` with the link and the run's diagnosis; a daily
+      summary.
 - [ ] `/answer`, `/approve`, `/reject` from `FACTORY_HUMANS` only.
 - [ ] Budgets enforced: rounds, per-stage timeouts, stage runs per day (`budgets.yml`, ADR-010).
 - Acceptance: an issue with a planted ambiguity ends in `needs-human`, Daniel gets a push and
-  answers with one comment.
+  answers with one comment; a stage that fails on purpose (an invalid model name) reaches him
+  with a diagnosis that names the cause.
 
 ### Step 3 — The pipeline moves itself
 - [ ] Factory identity: GitHub App installed on the product repo; the executor mints
@@ -147,9 +153,10 @@ observable.
 - Acceptance: no PR merged without Daniel that the answer key says needed him.
 
 ### Step 5 — The factory learns from its own logs
-- [ ] A `factory-ops` role reads `events.jsonl` and the Langfuse traces of recent runs (failures,
-      retries, escalations, cost) and proposes fixes to the factory: prompts, schemas, budgets,
-      scripts.
+- [ ] A `factory-ops` role reads `events.jsonl` and the diagnoses of recent runs (failures,
+      retries, escalations, cost; `factory diagnose`, ADR-020) and proposes fixes to the factory:
+      prompts, schemas, budgets, scripts. It holds no Langfuse key: the executor gives it the
+      evidence as untrusted data.
 - [ ] Its proposals are PRs to ai-factory, always `risk:high`: an agent changing the guard needs
       Daniel's approval, and a prompt or model change must pass the eval sets first.
 - Acceptance: one factory fix proposed from real logs, reviewed by Daniel and merged.

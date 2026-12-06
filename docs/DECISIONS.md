@@ -201,7 +201,8 @@ whose sandboxes take most of it. Since ADR-014 the repos are public, so traces o
 diffs expose far less than they would have.
 Decision:
 - Langfuse Cloud, Hobby plan, EU region, for LLM-level traces (ADR-007).
-- The Langfuse keys never enter a sandbox. Stage runs inside a sandbox send OpenTelemetry to a
+- The Langfuse keys never enter a sandbox (two keys since ADR-020: Application to send, Viewer
+  to read). Stage runs inside a sandbox send OpenTelemetry to a
   collector on the VPS, on the sandbox bridge, which holds the keys and forwards to Langfuse. The
   collector's port joins the ACL and ufw rules when it is built (Phase 2). Jobs on GitHub-hosted
   runners (the Jev labeler) take the keys from the `main`-only Environment, like the OpenRouter key.
@@ -302,6 +303,37 @@ that Node with that environment reaches an allowed host through the proxy.
 Consequences: existing sandboxes get it only when `sudo bash scripts/sandbox.sh lockdown` runs
 again. Node calls its env-proxy agent experimental and warns on stderr; if a Node release drops
 or renames the variable, the self-test fails at the next lockdown.
+
+## ADR-020 The factory diagnoses its own runs from Langfuse, with a read-only key outside the sandbox — accepted
+Context: when a stage ends in `needs_human`, the event line says what failed, but not why; the
+why is in the run's trace (prompt, answer, tokens, errors). Daniel wants a tool that pulls traces
+and logs so an agent can see what went wrong and propose a fix. Checked in Langfuse's docs on
+2026-12-06: project API keys take permissions at creation (Full access, Application: send traces
+and fetch prompts, Viewer: read only), optionally with an expiry; traces are read through
+`GET /api/public/v2/observations` (filters on `traceId`, `sessionId`, `level`, a bounded time
+range), the old `/traces` endpoints were removed from Langfuse Cloud on 2026-11-16; an official
+remote MCP server reads and, by default, writes traces, scores, prompts and datasets; the Hobby
+plan allows 30 API requests a minute.
+Decision:
+- Two keys, one job each. The executor sends traces with an **Application** key (it can't read);
+  diagnosis reads with a **Viewer** key (it can't write). Both expire after a year and live in
+  files only the factory's user can read, outside every sandbox. Amends ADR-015's single key.
+- `factory diagnose` (code, not a model) gathers one run's evidence on the VPS: its line in
+  `events.jsonl`, its observations from Langfuse by trace id, and the issue's thread; secrets
+  masked, size capped. Code gathers, the model judges.
+- No agent holds a Langfuse key, and no Langfuse MCP server runs inside a sandbox: an agent
+  gets the evidence as untrusted data. Traces hold earlier prompts and model answers, so they
+  can carry injected instructions; and a write-capable key in the sandbox would let an agent
+  edit the record of its own runs.
+- From Step 2 on, every `needs-human` notification carries the diagnosis: what failed, at which
+  attempt, and the error or the invalid output, with the trace's link.
+- In Step 5, the `factory-ops` role reads diagnoses of recent runs and proposes fixes as PRs to
+  ai-factory, always `risk:high`; a prompt or model change must pass the eval sets first.
+- For Daniel himself, a Langfuse MCP server in his own Claude Code with a Viewer key, on his
+  computer, to ask about runs. Optional, and never on the VPS or in a sandbox.
+Consequences: 30 requests a minute is enough to diagnose single runs, not to scan everything;
+`factory-ops` works from `events.jsonl` first and fetches traces only for the runs it picks. The
+v2 API reads observations, not whole traces, so diagnose rebuilds a run from its observations.
 
 ---
 
