@@ -276,14 +276,20 @@ Every run appends one line to `~/.local/state/factory/events.jsonl`. If the mode
 `factory/config/models.yml` isn't listed by `pi --list-models` in the sandbox, the stage stops
 before running and says so.
 
-**The refiner on a ticket.** Until the scheduler exists, move a ticket to `refining` yourself
-(with your own `gh`, on your machine):
+**The scheduler.** It moves the tickets of approved plans from `planned` to `refining`, in plan
+order, once their dependencies are merged, up to `wip_refining` at once. First see what it would
+do, then let it:
 
 ```bash
-gh issue edit <n> --repo <owner/repo> --remove-label status:planned --add-label status:refining
+dotnet run --project src/Factory.Cli -- schedule --product <product>
 ```
 
-then on the VPS, first without publishing (prints the spec and the move it would make):
+```bash
+dotnet run --project src/Factory.Cli -- schedule --product <product> --apply
+```
+
+**The refiner on a ticket** in `refining`, first without publishing (prints the spec and the
+move it would make):
 
 ```bash
 dotnet run --project src/Factory.Cli -- stage refiner --product <product> --issue <n>

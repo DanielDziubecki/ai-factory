@@ -1,0 +1,272 @@
+using System.Text.Json.Nodes;
+using Factory.Core.GitHub;
+using Factory.Core.Plans;
+using Factory.Core.Stages;
+using Factory.Core.Transitions;
+using Xunit;
+
+namespace Factory.Core.Tests;
+
+// Tests for the scheduler (planned → refining) and the milestone context a stage gets. The plan is
+// PlanTests' fixture: M1-T1, M1-T2 (depends on T1), M1-T3 (depends on T1 and T2), created as #100-#102.
+
+public sealed class SchedulerTests : IDisposable
+{
+    private static readonly FactoryPaths Paths = FactoryPaths.Discover(AppContext.BaseDirectory);
+    private static readonly TransitionRules Rules = TransitionRules.Load(Paths);
+    private readonly string _tmp = Directory.CreateTempSubdirectory("factory-scheduler-").FullName;
+
+    public void Dispose() => Directory.Delete(_tmp, recursive: true);
+
+    private PlanStore Store => new(Path.Combine(_tmp, "plans"));
+
+    private EventLog Events => new(Path.Combine(_tmp, "events.jsonl"));
+
+    /// <summary>A plan for o/shop recorded as approved: its tickets created as #100, #101, ...</summary>
+    private void Approved(JsonObject? plan = null, int issue = 5, string repo = "o/shop", params string[] skip)
+    {
+        var record = Store.Create(repo, issue, plan ?? Plans.Valid());
+        var n = 100;
+        foreach (var t in ApprovablePlan.Parse(record.Plan).Milestones.SelectMany(m => m.Tickets))
+        {
+            if (!skip.Contains(t.Key))
+            {
+                record.Tickets[t.Key] = n;
+            }
+
+            n++;
+        }
+
+        Store.Save(record);
+    }
+
+    /// <summary>Answers `issue list` with the given issues ("number:status" or "number:status:closed"); records edits.</summary>
+    private sealed class Gh(params string[] issues) : IGh
+    {
+        public List<IReadOnlyList<string>> Calls { get; } = [];
+        public bool FailList { get; init; }
+        public int FailEditOf { get; init; }
+
+        public Task<AgentResult> RunAsync(string repo, IReadOnlyList<string> args, string? stdin, CancellationToken cancellationToken)
+        {
+            Calls.Add(args);
+            if (args[1] == "list")
+            {
+                var list = new JsonArray(issues.Select(i =>
+                {
+                    var p = i.Split(':');
+                    return (JsonNode)new JsonObject
+                    {
+                        ["number"] = int.Parse(p[0], System.Globalization.CultureInfo.InvariantCulture),
+                        ["state"] = p.Length > 2 ? "CLOSED" : "OPEN",
+                        ["labels"] = new JsonArray(new JsonObject { ["name"] = "status:" + p[1] }, new JsonObject { ["name"] = "type:feature" }),
+                    };
+                }).ToArray());
+                return Task.FromResult(FailList
+                    ? new AgentResult(1, "", "HTTP 401 ghp_0123456789abcdefghijABCDEFGHIJ012345", false, TimeSpan.Zero)
+                    : new AgentResult(0, list.ToJsonString(), "", false, TimeSpan.Zero));
+            }
+
+            var failed = args[1] == "edit" && args[2] == FailEditOf.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return Task.FromResult(new AgentResult(failed ? 1 : 0, "", failed ? "HTTP 502 ghp_0123456789abcdefghijABCDEFGHIJ012345" : "", false, TimeSpan.Zero));
+        }
+
+        public List<IReadOnlyList<string>> Edits => Calls.Where(c => c[1] == "edit").ToList();
+    }
+
+    private async Task<IReadOnlyList<ScheduleDecision>> Run(Gh gh, int wip = 3, bool apply = true) =>
+        await new Scheduler(Rules, Store, gh, Events, wip).RunAsync("o/shop", apply, CancellationToken.None);
+
+    private List<JsonObject> Logged() =>
+        File.Exists(Events.Path) ? File.ReadAllLines(Events.Path).Select(l => JsonNode.Parse(l)!.AsObject()).ToList() : [];
+
+    [Fact]
+    public async Task Only_a_ticket_whose_dependencies_are_done_is_picked()
+    {
+        Approved();
+        var gh = new Gh("100:planned", "101:planned", "102:planned");
+
+        var d = await Run(gh);
+
+        Assert.Equal([(100, true), (101, false), (102, false)], d.Select(x => (x.Issue, x.Picked)));
+        Assert.Equal("waits for #100 (M1-T1)", d[1].Reason);
+        Assert.Equal("waits for #100 (M1-T1), #101 (M1-T2)", d[2].Reason);
+        Assert.Equal(["issue", "edit", "100", "--repo", "o/shop", "--remove-label", "status:planned", "--add-label", "status:refining"], gh.Edits.Single());
+    }
+
+    [Theory]
+    [InlineData("merged", true)]
+    [InlineData("deployed", true)]
+    [InlineData("in-review", false)]
+    [InlineData("rejected", false)]      // a rejected dependency is Daniel's call, not the scheduler's
+    public async Task A_dependency_counts_as_done_when_merged_or_deployed(string status, bool picked)
+    {
+        Approved();
+
+        var d = await Run(new Gh($"100:{status}", "101:planned", "102:planned"));
+
+        Assert.Equal(picked, d.Single(x => x.Issue == 101).Picked);
+        Assert.False(d.Single(x => x.Issue == 102).Picked);   // still waits for T2
+    }
+
+    [Fact]
+    public async Task The_spec_loop_limit_counts_refining_critique_and_its_own_picks()
+    {
+        Approved(Plans.Mutate(p =>
+        {
+            Plans.Ticket(p, 1)["depends_on"] = new JsonArray();
+            Plans.Ticket(p, 2)["depends_on"] = new JsonArray();
+        }));
+        var gh = new Gh("7:critique", "100:planned", "101:planned", "102:planned", "8:refining:closed");
+
+        var d = await Run(gh, wip: 3);
+
+        Assert.Equal([true, true, false], d.Select(x => x.Picked));   // 1 in critique + 2 picked = 3; a closed one doesn't count
+        Assert.Equal("the spec loop is full (3 of 3, budgets.yml wip_refining)", d[2].Reason);
+        Assert.Equal(2, gh.Edits.Count);
+    }
+
+    [Fact]
+    public async Task A_limit_of_zero_picks_nothing()
+    {
+        Approved();
+
+        var d = await Run(new Gh("100:planned"), wip: 0);
+
+        Assert.False(Assert.Single(d).Picked);
+    }
+
+    [Fact]
+    public async Task A_move_is_recorded_as_the_systems_pick()
+    {
+        Approved();
+
+        await Run(new Gh("100:planned"));
+
+        var e = Assert.Single(Logged());
+        Assert.Equal("schedule", e["stage"]!.GetValue<string>());
+        Assert.Equal("system", e["actor"]!.GetValue<string>());
+        Assert.Equal("picked", e["outcome"]!.GetValue<string>());
+        Assert.Equal("planned", e["from_status"]!.GetValue<string>());
+        Assert.Equal("refining", e["to_status"]!.GetValue<string>());
+        Assert.Equal(100, e["issue"]!.GetValue<int>());
+        Assert.Empty(new SchemaValidator(Paths.Schemas).Validate("event.schema.json", e));
+    }
+
+    [Fact]
+    public async Task Without_apply_it_decides_and_changes_nothing()
+    {
+        Approved();
+        var gh = new Gh("100:planned");
+
+        var d = await Run(gh, apply: false);
+
+        Assert.True(Assert.Single(d).Picked);
+        Assert.Empty(gh.Edits);
+        Assert.Empty(Logged());
+    }
+
+    [Fact]
+    public async Task Tickets_not_waiting_in_planned_are_left_alone()
+    {
+        Approved();
+
+        var d = await Run(new Gh("100:refining", "101:planned:closed", "102:planned"));
+
+        Assert.Equal([102], d.Select(x => x.Issue));   // #100 is in work, #101 is closed
+    }
+
+    [Fact]
+    public async Task A_dependency_that_was_never_created_blocks()
+    {
+        Approved(skip: "M1-T1");
+
+        var d = await Run(new Gh("101:planned"));
+
+        Assert.Equal("waits for M1-T1 (not created)", Assert.Single(d).Reason);
+    }
+
+    [Fact]
+    public async Task Issues_outside_the_factorys_plans_are_never_moved()
+    {
+        Approved();
+        var gh = new Gh("3:planned", "100:merged");
+
+        var d = await Run(gh);
+
+        Assert.Empty(d);
+        Assert.Empty(gh.Edits);
+    }
+
+    [Fact]
+    public async Task Another_repos_plans_are_not_this_repos()
+    {
+        Approved(repo: "o/other");
+
+        Assert.Empty(await Run(new Gh("100:planned")));
+    }
+
+    [Fact]
+    public async Task A_failed_move_stops_and_keeps_what_was_recorded()
+    {
+        Approved(Plans.Mutate(p =>
+        {
+            Plans.Ticket(p, 1)["depends_on"] = new JsonArray();
+            Plans.Ticket(p, 2)["depends_on"] = new JsonArray();
+        }));
+        var gh = new Gh("100:planned", "101:planned", "102:planned") { FailEditOf = 101 };
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(gh));
+
+        Assert.Contains("#101", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("ghp_", ex.Message, StringComparison.Ordinal);
+        Assert.Equal([100], Logged().Select(e => e["issue"]!.GetValue<int>()));
+    }
+
+    [Fact]
+    public async Task A_failed_issue_list_moves_nothing()
+    {
+        Approved();
+        var gh = new Gh() { FailList = true };
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => Run(gh));
+
+        Assert.DoesNotContain("ghp_", ex.Message, StringComparison.Ordinal);
+        Assert.Empty(gh.Edits);
+    }
+
+    [Fact]
+    public void The_budget_for_the_spec_loop_is_read() =>
+        Assert.True(BudgetsConfig.Load(Path.Combine(Paths.Config, "budgets.yml")).RateLimits.WipRefining > 0);
+
+    [Fact]
+    public void Plans_are_listed_oldest_first_and_a_ticket_is_found_by_its_number()
+    {
+        Approved(issue: 9);
+        var second = Store.Load("o/shop", 9)!;
+        Approved(issue: 5);
+
+        Assert.Equal([5, 9], Store.All("o/shop").Select(r => r.Issue));
+        Assert.Equal("M1-T2", Store.TicketOf("o/shop", 101)!.Value.Key);
+        Assert.Null(Store.TicketOf("o/shop", 7));
+        Assert.Empty(new PlanStore(Path.Combine(_tmp, "none")).All("o/shop"));
+        Assert.NotNull(second);
+    }
+
+    [Fact]
+    public void A_stage_sees_its_milestone_and_the_other_tickets()
+    {
+        Approved();
+
+        var input = MilestoneContext.For(Store, "o/shop", 101)!;
+
+        Assert.Equal("o/shop milestone M1 from plan #5 (the factory's record)", input.Source);
+        var text = input.Text.Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.Contains("This issue is ticket M1-T2 of milestone M1: Offers in one list.", text, StringComparison.Ordinal);
+        Assert.Contains("Milestone goal: See offers from two boards in one list.", text, StringComparison.Ordinal);
+        Assert.Contains("- #100 M1-T1: Walking skeleton\n", text, StringComparison.Ordinal);
+        Assert.Contains("- #101 M1-T2 (this one): Read board A (depends on M1-T1)", text, StringComparison.Ordinal);
+        Assert.Contains("- #102 M1-T3: Spike: board B's API (depends on M1-T1, M1-T2)", text, StringComparison.Ordinal);
+        Assert.Null(MilestoneContext.For(Store, "o/shop", 7));
+    }
+}
