@@ -7,12 +7,12 @@
 #
 # What it does:
 #  1. ~/.config/factory/github.env (mode 600): asks for the agent account's classic token (not
-#     shown) and checks it: scope `repo` only, not your own account, write but not admin on every
+#     shown) and checks it: scope `public_repo` (or `repo`) only, not your own account, write but not admin on every
 #     registered product repo; shows when it expires
 #  2. every product's sandbox (products/*/sandbox.env): logs the agent out of GitHub and removes
 #     git's credential helper, so nothing in a sandbox can act on GitHub
 # Create the token as the agent account (ddagents-ai): Settings → Developer settings → Personal
-# access tokens → Tokens (classic), scope `repo` only, 90 days. Type it here only.
+# access tokens → Tokens (classic), scope `public_repo` only (under `repo`), 90 days. Type it here only.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -30,9 +30,10 @@ fail() { echo "  FAIL  $*" >&2; exit 1; }
 valid_classic_token() { [[ "$1" =~ ^ghp_[A-Za-z0-9]{36,}$ ]]; }
 valid_login() { [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$ ]]; }
 
-# Scopes from GitHub's X-OAuth-Scopes header are fine when they are exactly "repo": no
-# workflow (it could change CI), no admin, no delete_repo, no user or gist.
-scopes_ok() { [ "$(tr -d ' \r' <<<"$1")" = "repo" ]; }
+# Scopes from GitHub's X-OAuth-Scopes header are fine when they are exactly "public_repo"
+# (preferred: public repos only, so no private repo is reachable even by mistake) or "repo"
+# (for private product repos later): no workflow (it could change CI), no admin, no delete_repo.
+scopes_ok() { case "$(tr -d ' \r' <<<"$1")" in public_repo|repo) return 0 ;; *) return 1 ;; esac; }
 
 # A header's value from `curl -D` output (case-insensitive name).
 header_value() { tr -d '\r' <<<"$1" | awk -v n="$(tr '[:upper:]' '[:lower:]' <<<"$2")" -F': ' 'tolower($1) == n {print $2; exit}'; }
@@ -79,7 +80,7 @@ check_token() {
     scopes="$(header_value "$head" x-oauth-scopes)"
     expiry="$(header_value "$head" github-authentication-token-expiration)"
     [ -n "$login" ] || fail "GitHub didn't say whose token this is"
-    scopes_ok "$scopes" || fail "the token's scopes are '${scopes:-none}'; make a classic token with only 'repo'"
+    scopes_ok "$scopes" || fail "the token's scopes are '${scopes:-none}'; make a classic token with only 'public_repo'"
     while read -r repo; do
         [ -n "$repo" ] || continue
         owner="${repo%%/*}"
@@ -90,7 +91,7 @@ check_token() {
         [ "${perms##* }" = "false" ] || fail "$login is admin on $repo: give it write only"
         ok "$login: write, not admin, on $repo"
     done < <(product_repos)
-    ok "token of $login, scope repo${expiry:+, expires $expiry}"
+    ok "token of $login, scope $(tr -d ' \r' <<<"$scopes")${expiry:+, expires $expiry}"
     LOGIN="$login"
 }
 
