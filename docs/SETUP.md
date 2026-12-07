@@ -378,3 +378,31 @@ own account's, and it has write but not admin on every product repo; stores it i
 `~/.config/factory/github.env` (mode 600); shows its expiry date; and logs the agent out of
 GitHub in every sandbox. `--check` only reports. When the token nears its expiry, make a new one
 and run the script again after deleting `github.env`.
+
+
+## 13. You: commands from comments (Phase 2 step 3)
+
+The product repo's `factory-commands.yml` turns your `/approve`, `/reject`, `/answer` and `/pick`
+comments into label moves (docs/ARCHITECTURE.md §4). It runs on a self-hosted runner labelled
+`factory`, on the VPS as `dev`, outside every sandbox (ADR-017).
+
+1. On GitHub, open the product repo → Settings → Actions → Runners → **New self-hosted runner**.
+   Keep the page open: you need only the value after `--token` (valid for one hour).
+2. On the VPS as `dev`, from `~/src/ai-factory` on `main`:
+
+```bash
+bash scripts/setup-runner.sh job-radar
+```
+
+It downloads the pinned runner and refuses it unless its SHA256 matches the pin, asks for the
+token (not shown), registers the runner as `factory-job-radar` with the label `factory`, and
+prints the line that installs and starts the service. Run that line yourself (it needs `sudo`),
+then `bash scripts/setup-runner.sh job-radar --check` shows every step done.
+3. With your own `gh` login (on your machine), set who may decide; the script prints this line:
+
+```bash
+gh variable set FACTORY_HUMANS --repo DanielDziubecki/job-radar --body '["DanielDziubecki"]'
+```
+
+4. Add `.github/workflows/factory-commands.yml` from `templates/product-repo` to the product repo
+   by PR. Repos made by `bootstrap-product.sh` from now on have it already.
