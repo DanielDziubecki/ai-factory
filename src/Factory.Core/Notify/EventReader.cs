@@ -61,8 +61,10 @@ public sealed class EventReader(string path)
 
     /// <summary>
     /// True if fewer than <paramref name="limit"/> stage runs started since midnight UTC
-    /// (budgets.yml rate_limits.stage_runs_per_day; a budget refusal isn't a run).
+    /// (budgets.yml rate_limits.stage_runs_per_day). A run's event names its model; a budget
+    /// refusal isn't a run, and neither are label moves and human commands, which name none.
     /// </summary>
     public bool WithinDailyRuns(int limit, DateTimeOffset now) =>
-        limit <= 0 || Since(new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero)).Count(e => e["outcome"]?.ToString() != "budget_exceeded") < limit;
+        limit <= 0 || Since(new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero))
+            .Count(e => e["model"] is JsonValue && e["outcome"]?.ToString() != "budget_exceeded") < limit;
 }

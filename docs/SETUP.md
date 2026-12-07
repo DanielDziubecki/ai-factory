@@ -276,6 +276,23 @@ Every run appends one line to `~/.local/state/factory/events.jsonl`. If the mode
 `factory/config/models.yml` isn't listed by `pi --list-models` in the sandbox, the stage stops
 before running and says so.
 
+**The refiner on a ticket.** Until the scheduler exists, move a ticket to `refining` yourself
+(with your own `gh`, on your machine):
+
+```bash
+gh issue edit <n> --repo <owner/repo> --remove-label status:planned --add-label status:refining
+```
+
+then on the VPS, first without publishing (prints the spec and the move it would make):
+
+```bash
+dotnet run --project src/Factory.Cli -- stage refiner --product <product> --issue <n>
+```
+
+and with `--post` it comments the spec on the issue and moves it to `status:critique`, or to
+`status:needs-human` when it has open questions (answer them with `/answer`, which returns the
+issue to `refining`).
+
 **Langfuse traces (ADR-015, ADR-020).** In your Langfuse project `ai-factory` (EU region, Hobby),
 under Settings → API Keys, create a key with the permission **Application** (it sends traces
 and can't read them) and an expiry of one year; the read-only Viewer key comes with

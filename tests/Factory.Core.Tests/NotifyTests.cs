@@ -61,7 +61,11 @@ public sealed class NotifyTests : IDisposable
     }
 
     private static string Line(DateTimeOffset ts, string outcome, string trace = "t") =>
-        new JsonObject { ["ts"] = ts.ToString("O"), ["repo"] = "me/shop", ["issue"] = 0, ["stage"] = "planner", ["actor"] = "planner", ["outcome"] = outcome, ["trace_id"] = trace }.ToJsonString();
+        new JsonObject { ["ts"] = ts.ToString("O"), ["repo"] = "me/shop", ["issue"] = 0, ["stage"] = "planner", ["actor"] = "planner", ["model"] = "claude-opus-5-5", ["outcome"] = outcome, ["trace_id"] = trace }.ToJsonString();
+
+    /// <summary>A label move or a human command: no model ran.</summary>
+    private static string Move(DateTimeOffset ts, string stage) =>
+        new JsonObject { ["ts"] = ts.ToString("O"), ["repo"] = "me/shop", ["issue"] = 7, ["stage"] = stage, ["actor"] = "daniel", ["outcome"] = "answer", ["from_status"] = "needs-human", ["to_status"] = "refining" }.ToJsonString();
 
     [Fact]
     public void The_daily_run_limit_counts_todays_runs_only_and_not_refusals()
@@ -72,7 +76,9 @@ public sealed class NotifyTests : IDisposable
             Line(now.AddHours(-2), "done"),
             "not json at all",                           // a broken line is skipped
             Line(now.AddHours(-1), "needs_human"),
-            Line(now.AddMinutes(-1), "budget_exceeded")); // a refusal isn't a run
+            Line(now.AddMinutes(-1), "budget_exceeded"),  // a refusal isn't a run
+            Move(now.AddMinutes(-3), "command"),          // nor is a human command
+            Move(now.AddMinutes(-2), "refiner"));         // nor a label move
         var events = new EventReader(path);
 
         Assert.True(events.WithinDailyRuns(3, now));
