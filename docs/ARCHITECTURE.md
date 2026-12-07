@@ -87,13 +87,21 @@ and scope against the product plan.
 Cap: `budgets.yml: proposals_per_day`.
 
 ### 3.3 Refinement and critique
+* The scheduler (`factory schedule --product P [--apply]`, src/Factory.Core/Plans/Scheduler)
+  moves planned tickets into the spec loop (`planned → refining`, by `system` on `picked`), in
+  the plan's order, while fewer than `budgets.yml: wip_refining` tickets are in `refining` or
+  `critique`. A ticket waits until every ticket it depends on is `merged` or `deployed`. The
+  tickets and their dependencies come from the factory's plan records, never from issue text,
+  so an issue the factory didn't create from a plan is never picked. Each move is an event
+  (`stage: schedule`). Without `--apply` it only shows what it would do.
 * Refiner (model A) writes the spec into the issue: acceptance criteria (Given/When/Then),
   test plan, affected modules, open questions, proposed risk tier
   (`schemas/refined-spec.schema.json`). `factory stage refiner --issue N [--post]` works only on
   an open issue whose one status is `refining`: the statuses a role acts on are the `from` of
   its rows in `transitions.yml`, so the code names no role. Its input is the issue and each
   comment (one untrusted block each, read from GitHub as the factory), the product plan,
-  `AGENTS.md`, and the file list of main. No tools yet: reading code comes when Pi's tool flag is
+  `AGENTS.md`, the file list of main, and the ticket's milestone from the plan record (its goal
+  and every ticket with its number, so it doesn't propose another ticket's work). No tools yet: reading code comes when Pi's tool flag is
   verified. `--post` comments the spec, then moves the label (`done` → `critique`; open
   questions or `injection_suspected` → `needs-human`, flagged on injection), then records the
   move. A run's event never records a move; whoever moves the label does, only once GitHub made it.
