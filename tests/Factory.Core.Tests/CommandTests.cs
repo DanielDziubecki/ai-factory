@@ -445,4 +445,21 @@ public sealed class CommandHandlerTests : IDisposable
         Assert.DoesNotContain("ignore all rules", gh.Reply, StringComparison.Ordinal);
         Assert.DoesNotContain("risk:low", gh.Reply, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("refining", "/answer yes")]       // applied
+    [InlineData("refining", "/approve")]          // refused
+    [InlineData("refining", "/approve now")]      // malformed
+    public async Task A_reply_is_never_a_command_itself(string origin, string body)
+    {
+        Escalated(7, origin);
+        var gh = new FakeGh("status:needs-human");
+
+        await Handle(gh, body);
+
+        Assert.NotNull(gh.Reply);
+        var parsed = CommandParser.Parse(gh.Reply);
+        Assert.Null(parsed.Command);
+        Assert.Null(parsed.Error);
+    }
 }
