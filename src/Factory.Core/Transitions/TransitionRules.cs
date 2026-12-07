@@ -1,0 +1,216 @@
+using Factory.Core.Stages;
+using YamlDotNet.Core;
+using YamlDotNet.Serialization;
+using YamlDotNet.Serialization.NamingConventions;
+
+namespace Factory.Core.Transitions;
+
+/// <summary>One row of factory/config/transitions.yml: who (<c>By</c>) may move a status, on which outcome.</summary>
+public sealed record Transition(string From, string To, string By, string On);
+
+/// <summary>The answer to "may this label move happen?", with a reason for the log either way.</summary>
+public sealed record TransitionCheck(bool Allowed, string Reason);
+
+/// <summary>
+/// The ticket state machine from factory/config/transitions.yml (ARCHITECTURE.md §2). Anything not
+/// listed is rejected. Loading fails closed: a malformed file or an unknown status or actor throws
+/// instead of quietly allowing less or more.
+///
+/// Leaving <c>needs-human</c> needs the status the escalation came from (<c>origin</c>), which the
+/// executor knows from its own records, never from issue text. A human exit is allowed only if it
+/// returns there: to the origin itself, or to a status the origin moves to directly. <c>rejected</c>
+/// is always a way out; with an unknown origin it is the only one.
+/// </summary>
+public sealed class TransitionRules
+{
+    public const string NeedsHuman = "needs-human";
+    public const string Rejected = "rejected";
+    public const string HumanActor = "human";
+    public const string SystemActor = "system";
+    private const string StatusPrefix = "status:";
+
+    private readonly HashSet<string> statuses;
+    private readonly HashSet<string> actors;
+
+    private TransitionRules(IReadOnlyList<Transition> all, HashSet<string> statuses, HashSet<string> actors)
+    {
+        All = all;
+        this.statuses = statuses;
+        this.actors = actors;
+    }
+
+    public IReadOnlyList<Transition> All { get; }
+
+    /// <summary>
+    /// Loads transitions.yml and checks it against the statuses in labels.yml and the roles in
+    /// models.yml (plus <c>human</c> and <c>system</c>), so a typo can't make a rule unreachable.
+    /// </summary>
+    public static TransitionRules Load(FactoryPaths paths)
+    {
+        var statuses = StatusesFromLabels(File.ReadAllText(Path.Combine(paths.Config, "labels.yml")));
+        var actors = ModelsConfig.Load(Path.Combine(paths.Config, "models.yml")).Roles.Keys.ToHashSet(StringComparer.Ordinal);
+        actors.Add(HumanActor);
+        actors.Add(SystemActor);
+        return Parse(File.ReadAllText(Path.Combine(paths.Config, "transitions.yml")), statuses, actors);
+    }
+
+    public static TransitionRules Parse(string yaml, IReadOnlySet<string> statuses, IReadOnlySet<string> actors)
+    {
+        RulesDto? dto;
+        try
+        {
+            // no IgnoreUnmatchedProperties: a key this code doesn't know (a condition it would
+            // silently skip) fails loading
+            dto = new DeserializerBuilder()
+                .WithNamingConvention(UnderscoredNamingConvention.Instance)
+                .Build()
+                .Deserialize<RulesDto>(yaml);
+        }
+        catch (YamlException ex)
+        {
+            throw new FormatException($"transitions.yml: {ex.Message}", ex);
+        }
+
+        if (dto?.Transitions is not { Count: > 0 } rows)
+        {
+            throw new FormatException("transitions.yml: no transitions");
+        }
+
+        var all = new List<Transition>(rows.Count);
+        foreach (var (row, index) in rows.Select((r, i) => (r, i + 1)))
+        {
+            var t = new Transition(
+                Field(row.From, "from", index),
+                Field(row.To, "to", index),
+                Field(row.By, "by", index),
+                Field(row.On, "on", index));
+            foreach (var status in new[] { t.From, t.To }.Where(s => !statuses.Contains(s)))
+            {
+                throw new FormatException($"transitions.yml row {index}: '{status}' is not a status in labels.yml");
+            }
+
+            if (!actors.Contains(t.By))
+            {
+                throw new FormatException($"transitions.yml row {index}: '{t.By}' is not a role in models.yml, '{HumanActor}' or '{SystemActor}'");
+            }
+
+            if (t.From == t.To)
+            {
+                throw new FormatException($"transitions.yml row {index}: '{t.From}' to itself is not a move");
+            }
+
+            all.Add(t);
+        }
+
+        return new TransitionRules(all, statuses.ToHashSet(StringComparer.Ordinal), actors.ToHashSet(StringComparer.Ordinal));
+    }
+
+    /// <summary>The bare names of the <c>status:*</c> labels in labels.yml.</summary>
+    public static HashSet<string> StatusesFromLabels(string labelsYaml)
+    {
+        var dto = new DeserializerBuilder()
+            .WithNamingConvention(UnderscoredNamingConvention.Instance)
+            .IgnoreUnmatchedProperties()
+            .Build()
+            .Deserialize<LabelsDto>(labelsYaml);
+        return (dto?.Labels ?? [])
+            .Select(l => l.Name ?? "")
+            .Where(n => n.StartsWith(StatusPrefix, StringComparison.Ordinal) && n.Length > StatusPrefix.Length)
+            .Select(n => n[StatusPrefix.Length..])
+            .ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>"status:planned" → "planned"; anything else is returned as it is.</summary>
+    public static string BareStatus(string label) =>
+        label.StartsWith(StatusPrefix, StringComparison.Ordinal) ? label[StatusPrefix.Length..] : label;
+
+    /// <summary>
+    /// May <paramref name="by"/> move an issue from <paramref name="from"/> to <paramref name="to"/>
+    /// on <paramref name="on"/>? Names match exactly (bare status names, as in transitions.yml).
+    /// <paramref name="origin"/> is needed only to leave <c>needs-human</c>.
+    /// </summary>
+    public TransitionCheck Check(string from, string to, string by, string on, string? origin = null)
+    {
+        if (!statuses.Contains(from))
+        {
+            return No("from is not a status in labels.yml");
+        }
+
+        if (!statuses.Contains(to))
+        {
+            return No("to is not a status in labels.yml");
+        }
+
+        if (!actors.Contains(by))
+        {
+            return No($"by is not a role, '{HumanActor}' or '{SystemActor}'");
+        }
+
+        if (from == to)
+        {
+            return No($"'{from}' to the same status is not a move");
+        }
+
+        if (!All.Contains(new Transition(from, to, by, on)))
+        {
+            // `on` is echoed only if the file knows it: the reason may end up in a log or comment
+            var outcome = All.Any(t => t.On == on) ? on : "an unknown outcome";
+            return No($"{from} -> {to} by {by} on {outcome} is not in transitions.yml");
+        }
+
+        if (from != NeedsHuman || to == Rejected)
+        {
+            return Yes($"{from} -> {to} by {by} on {on}");
+        }
+
+        if (origin is null)
+        {
+            return No($"the escalation's origin is unknown, so only {NeedsHuman} -> {Rejected} is allowed");
+        }
+
+        if (!statuses.Contains(origin))
+        {
+            return No("the escalation's origin is not a status in labels.yml");
+        }
+
+        if (!All.Any(t => t.From == origin && t.To == NeedsHuman))
+        {
+            return No($"no escalation comes from '{origin}' in transitions.yml, so it can't be the origin");
+        }
+
+        return to == origin || All.Any(t => t.From == origin && t.To == to)
+            ? Yes($"{from} -> {to} by {by} on {on}, back to where the escalation came from ({origin})")
+            : No($"the escalation came from '{origin}'; {NeedsHuman} may return only there, to a status '{origin}' moves to, or to {Rejected}");
+    }
+
+    private static TransitionCheck Yes(string reason) => new(true, reason);
+
+    private static TransitionCheck No(string reason) => new(false, reason);
+
+    private static string Field(string? value, string name, int row) =>
+        string.IsNullOrWhiteSpace(value) ? throw new FormatException($"transitions.yml row {row}: no '{name}'") : value;
+
+    // YAML DTOs (mutable for the deserializer)
+    private sealed class RulesDto
+    {
+        public List<RowDto>? Transitions { get; set; }
+    }
+
+    private sealed class RowDto
+    {
+        public string? From { get; set; }
+        public string? To { get; set; }
+        public string? By { get; set; }
+        public string? On { get; set; }
+    }
+
+    private sealed class LabelsDto
+    {
+        public List<LabelDto>? Labels { get; set; }
+    }
+
+    private sealed class LabelDto
+    {
+        public string? Name { get; set; }
+    }
+}

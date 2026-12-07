@@ -11,6 +11,7 @@ namespace Factory.Cli;
 /// factory stage &lt;role&gt; --product NAME [--issue N] [--post] [--dry-run] [--root DIR]   (ADR-017)
 /// factory diagnose --trace ID | --last                                                (ADR-020)
 /// factory summary [--hours 24] [--notify]                                             (ADR-021)
+/// factory transition --from S --to S --by ACTOR --on OUTCOME [--origin S] [--root DIR]  (transitions.yml)
 /// </summary>
 public static class Program
 {
@@ -32,6 +33,7 @@ public static class Program
                 "stage" when args.Length > 1 => await StageCommand.RunAsync(args[1], ParseOptions(args.Skip(2)), CancellationToken.None),
                 "diagnose" => await DiagnoseCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "summary" => await SummaryCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
+                "transition" => TransitionCommand.Run(ParseOptions(args.Skip(1))),
                 _ => Usage(),
             };
         }
@@ -96,6 +98,7 @@ public static class Program
               factory risk --numstat FILE|- [--deleted FILE] [--added-deps FILE] [--deps-diff FILE]
                            [--llm-tier low|medium|high] [--rules FILE]
               factory deps-added --diff FILE|-
+              factory transition --from STATUS --to STATUS --by ACTOR --on OUTCOME [--origin STATUS] [--root DIR]
             """);
         return 2;
     }
