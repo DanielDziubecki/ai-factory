@@ -141,8 +141,10 @@ observable.
       not trigger workflows.
 - [ ] Workflows: `factory-stage.yml` (label events), `factory-commands.yml`, from `main` only,
       never from a fork (ADR-014).
-- [ ] Commands `/answer`, `/approve`, `/reject` from `FACTORY_HUMANS` only (moved from Step 2);
-      `/approve` on a plan issue creates its milestone and tickets.
+- [x] Commands `/answer`, `/approve`, `/reject`, `/pick` from `FACTORY_HUMANS` only (moved from
+      Step 2): `factory command`, with escalations logging their origin (`from_status`).
+      `factory-commands.yml` still has to call it.
+- [ ] `/approve` on a plan issue creates its milestone and tickets.
 - [ ] Rounds between stages enforced (`budgets.yml: loops.*`), and `factory diagnose --issue N`
       with the issue's thread.
 - [x] Transition validator: reject label moves not in `transitions.yml` (`factory transition`,

@@ -42,6 +42,20 @@ public sealed class EventReader(string path)
     public JsonObject? LastWithOutcome(params string[] outcomes) =>
         All().LastOrDefault(e => outcomes.Contains(e["outcome"]?.ToString(), StringComparer.Ordinal));
 
+    /// <summary>
+    /// The status an issue's open escalation came from: <c>from_status</c> of the issue's last
+    /// recorded status move, if that move went into needs-human. Null if the last move left
+    /// needs-human, or none was recorded: an unknown origin allows only <c>rejected</c>.
+    /// </summary>
+    public string? OriginOf(string repo, int issue)
+    {
+        var last = All().LastOrDefault(e =>
+            e["repo"]?.ToString() == repo
+            && e["issue"] is JsonValue n && n.TryGetValue<int>(out var number) && number == issue
+            && e["to_status"] is JsonValue);
+        return last?["to_status"]?.ToString() == "needs-human" ? last["from_status"]?.ToString() : null;
+    }
+
     public IReadOnlyList<JsonObject> Since(DateTimeOffset from) =>
         All().Where(e => DateTimeOffset.TryParse(e["ts"]?.ToString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var ts) && ts >= from).ToList();
 
