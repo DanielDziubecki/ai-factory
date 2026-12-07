@@ -121,6 +121,19 @@ Human answers by commenting on the issue (from the GitHub mobile app):
 * `/approve`, `/reject <reason>`, `/answer <text>`, `/pick <n>`.
 Only comments from users listed in the repo variable `FACTORY_HUMANS` are accepted.
 
+`factory command` (src/Factory.Core/Commands) applies them, in this order:
+* A command is the first non-blank line of the comment, from its first column. A quoted, indented
+  or mid-text command isn't one. `/approve` takes no text: an approval with conditions is an
+  `/answer`. `/reject` needs a reason, `/pick` an option number (1–4).
+* Comments from anyone not in `FACTORY_HUMANS` are ignored without a reply or a log line.
+* The issue's labels are read from GitHub at that moment: exactly one, `status:needs-human`.
+* The target comes from `transitions.yml` and the escalation's origin. The origin is the
+  `from_status` the factory logged when the issue went into needs-human. Without an origin, only
+  `/reject` works.
+* Only then the label moves, an event (`stage: command`, the author, from/to status) is appended,
+  and a short reply names the move. Replies never quote the comment. Neither does the log: the
+  answer stays on the issue for the next stage to read.
+
 ## 5. Visibility
 
 | Question | Where |
