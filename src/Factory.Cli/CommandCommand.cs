@@ -3,6 +3,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Factory.Core.Commands;
 using Factory.Core.GitHub;
+using Factory.Core.Plans;
 using Factory.Core.Stages;
 using Factory.Core.Transitions;
 
@@ -50,7 +51,7 @@ public static class CommandCommand
         // the factory's GitHub token (ADR-022); a dry run reads the labels with it too
         var tokens = FactoryState.GitHub()
             ?? throw new InvalidOperationException($"commands need the factory's GitHub token in {FactoryState.GitHubEnvPath()} (bash scripts/setup-github.sh)");
-        var handler = new CommandHandler(rules, humans, new EventLog(FactoryState.EventsPath()), new GhCli(tokens));
+        var handler = new CommandHandler(rules, humans, new EventLog(FactoryState.EventsPath()), new GhCli(tokens), plans: new PlanStore(FactoryState.PlansPath()));
         var d = await handler.HandleAsync(new CommandRequest(product.MainRepo, issue, author, body), apply, cancellationToken);
 
         Console.WriteLine(JsonSerializer.Serialize(new

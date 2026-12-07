@@ -260,12 +260,17 @@ nothing. Then for real, first without publishing (the result is printed):
 dotnet run --project src/Factory.Cli -- stage planner --product <product>
 ```
 
-and, when it looks right, published as a GitHub issue in the product repo (labels
-`status:proposed`, or `status:needs-human` when the planner asks a question):
+and, when it looks right, published as a GitHub issue in the product repo. A plan is labelled
+`status:needs-human` and recorded for `/approve` (§13), a question from the planner is
+`status:needs-human` too, and a plan `/approve` couldn't build is `status:proposed`:
 
 ```bash
 dotnet run --project src/Factory.Cli -- stage planner --product <product> --post
 ```
+
+On the plan issue, `/approve` creates the milestone and its tickets (`status:planned`) and closes
+the plan; `/reject <reason>` ends it. A plan posted before this record existed can't be approved:
+close it and post the plan again.
 
 Every run appends one line to `~/.local/state/factory/events.jsonl`. If the model in
 `factory/config/models.yml` isn't listed by `pi --list-models` in the sandbox, the stage stops

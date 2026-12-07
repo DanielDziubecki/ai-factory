@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Text.Json;
 using Factory.Core.GitHub;
 using Factory.Core.Notify;
+using Factory.Core.Plans;
 using Factory.Core.Stages;
 using Factory.Core.Transitions;
 
@@ -30,10 +32,11 @@ public sealed record CommandDecision(CommandStatus Status, string? Command, stri
 /// Applies a human's comment command to an issue, as the factory (ADR-022). The order is the
 /// safety: the author against FACTORY_HUMANS, the command's form, the issue's one status label
 /// read from GitHub, the escalation's origin from the factory's own event log, the move against
-/// transitions.yml. Only then the label moves and the event is appended. Nobody else gets a
+/// transitions.yml (or, for a plan the factory posted, its record: /approve builds the plan).
+/// Only then the label moves and the event is appended. Nobody else gets a
 /// reply, so a stranger's comments cost one parse and nothing more.
 /// </summary>
-public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> humans, EventLog events, IGh gh, TimeProvider? clock = null)
+public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> humans, EventLog events, IGh gh, TimeProvider? clock = null, PlanStore? plans = null)
 {
     private const string StatusPrefix = "status:";
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
@@ -68,6 +71,18 @@ public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> h
         {
             return await RejectAsync(request, command, null,
                 $"the issue isn't waiting for a human (status:{TransitionRules.NeedsHuman})", apply, cancellationToken);
+        }
+
+        // a plan the factory posted: /approve builds it, /reject ends it like any other issue
+        if (plans?.Load(request.Repo, request.Issue) is { } plan)
+        {
+            switch (command.Kind)
+            {
+                case CommandKind.Approve:
+                    return await ApprovePlanAsync(request, command, plan, apply, cancellationToken);
+                case CommandKind.Answer or CommandKind.Pick:
+                    return await RejectAsync(request, command, from, "a plan takes /approve, or /reject with a reason", apply, cancellationToken);
+            }
         }
 
         var origin = new EventReader(events.Path).OriginOf(request.Repo, request.Issue);
@@ -105,6 +120,73 @@ public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> h
         var replied = await ReplyAsync(request, $"Applied {command.Name} from {request.Author}: status:{from} → status:{to}.", cancellationToken);
         return new(CommandStatus.Applied, command.Name, from, to, target.Reason + (replied ? "" : " (the reply wasn't posted)"));
     }
+
+    /// <summary>
+    /// Creates the plan's milestones and tickets from the factory's own record, then closes the
+    /// plan issue without a status label: it isn't a ticket. An approval that stops halfway says
+    /// so, and the next /approve continues it.
+    /// </summary>
+    private async Task<CommandDecision> ApprovePlanAsync(CommandRequest request, HumanCommand command, PlanRecord record, bool apply, CancellationToken cancellationToken)
+    {
+        var from = TransitionRules.NeedsHuman;
+        var plan = ApprovablePlan.Parse(record.Plan);
+        if (plan.InjectionSuspected)
+        {
+            return await RejectAsync(request, command, from,
+                "the planner reported text in its input that tried to instruct it; check the product plan and run the planner again", apply, cancellationToken);
+        }
+
+        var what = $"{Count(plan.Milestones.Count, "milestone")} and {Count(plan.TicketCount, "ticket")}";
+        if (!apply)
+        {
+            return new(CommandStatus.Accepted, command.Name, from, null, $"creates {what} from the plan, then closes it");
+        }
+
+        try
+        {
+            await new PlanApproval(gh, plans!).ApplyAsync(record, plan, cancellationToken);
+        }
+        catch (PlanApprovalException ex)
+        {
+            await ReplyAsync(request,
+                $"Not finished {command.Name}: {ex.Created.ToString(CultureInfo.InvariantCulture)} of {ex.Total.ToString(CultureInfo.InvariantCulture)} tickets created. Post {command.Name} again to create the rest; nothing is created twice.",
+                cancellationToken);
+            return new(CommandStatus.Rejected, command.Name, from, null, ex.Message);
+        }
+
+        // close first: if that fails the issue still waits, and /approve again finishes the job
+        await RequireAsync(request, ["issue", "close", Number(request), "--repo", request.Repo, "--reason", "completed"], "gh issue close", cancellationToken);
+        await RequireAsync(request, ["issue", "edit", Number(request), "--repo", request.Repo, "--remove-label", StatusPrefix + from], "gh issue edit", cancellationToken);
+        events.Append(new StageEvent
+        {
+            Ts = _clock.GetUtcNow(),
+            Repo = request.Repo,
+            Issue = request.Issue,
+            Stage = "command",
+            Actor = request.Author,
+            Outcome = command.On,
+            FromStatus = from,
+        });
+
+        // keys and numbers only: the titles are on the tickets themselves
+        var milestones = string.Join(", ", plan.Milestones.Select(m => $"{m.Key} (milestone {record.Milestones[m.Key].ToString(CultureInfo.InvariantCulture)})"));
+        var tickets = string.Join(", ", plan.Milestones.SelectMany(m => m.Tickets).Select(t => $"#{record.Tickets[t.Key].ToString(CultureInfo.InvariantCulture)} {t.Key}"));
+        var replied = await ReplyAsync(request,
+            $"Applied {command.Name} from {request.Author}: created {milestones} with {Count(plan.TicketCount, "ticket")} in status:planned: {tickets}. This plan is closed.",
+            cancellationToken);
+        return new(CommandStatus.Applied, command.Name, from, null, $"created {what}" + (replied ? "" : " (the reply wasn't posted)"));
+    }
+
+    private async Task RequireAsync(CommandRequest request, IReadOnlyList<string> args, string what, CancellationToken cancellationToken)
+    {
+        var result = await gh.RunAsync(request.Repo, args, null, cancellationToken);
+        if (result.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"{what} failed: {SecretMasker.Mask(result.Stderr.Trim())}");
+        }
+    }
+
+    private static string Count(int n, string noun) => $"{n.ToString(CultureInfo.InvariantCulture)} {noun}{(n == 1 ? "" : "s")}";
 
     private async Task<CommandDecision> RejectAsync(CommandRequest request, HumanCommand? command, string? from, string reason, bool apply, CancellationToken cancellationToken)
     {
