@@ -1,5 +1,6 @@
 using Factory.Core.GitHub;
 using Factory.Core.Notify;
+using Factory.Core.Plans;
 using Factory.Core.Stages;
 using OpenTelemetry.Trace;
 
@@ -101,11 +102,38 @@ public static class StageCommand
             return 0;
         }
 
+        // a plan waits for /approve, which builds it from the factory's record (src/Factory.Core/Plans);
+        // one /approve couldn't build is posted as a plain proposal instead
+        ApprovablePlan? plan = null;
+        if (result.Outcome != StageOutcome.Escalate && ApprovablePlan.IsPlan(result.Output))
+        {
+            try
+            {
+                plan = ApprovablePlan.Parse(result.Output);
+            }
+            catch (FormatException ex)
+            {
+                Console.Error.WriteLine($"warning: the plan can't be approved ({ex.Message}), so it is posted as a proposal");
+            }
+        }
+
         var (title, labels) = result.Outcome == StageOutcome.Escalate
             ? ($"Question from the {role}", new[] { "status:needs-human" })
-            : ($"{role} proposal for {product.Name}", new[] { "status:proposed", "source:agent" });
+            : plan is not null
+                ? ($"Plan for {product.Name}: {string.Join(", ", plan.Milestones.Select(m => m.Key))}",
+                    plan.InjectionSuspected
+                        ? new[] { "status:needs-human", "source:agent", "flag:injection-suspected" }
+                        : new[] { "status:needs-human", "source:agent" })
+                : ($"{role} proposal for {product.Name}", new[] { "status:proposed", "source:agent" });
         var url = await IssuePublisher.CreateAsync(gh, product, title, body, labels, cancellationToken);
         Console.WriteLine(url);
+        if (plan is not null)
+        {
+            var number = PlanApproval.IssueNumber(url)
+                ?? throw new InvalidOperationException("the plan was posted, but gh's answer had no issue number, so /approve can't build it");
+            new PlanStore(FactoryState.PlansPath()).Create(product.MainRepo, number, result.Output);
+            Console.Error.WriteLine($"plan recorded: /approve on issue {number} creates its {plan.TicketCount} tickets");
+        }
         if (result.Outcome == StageOutcome.Escalate && Uri.TryCreate(url.Split('\n')[^1].Trim(), UriKind.Absolute, out var link))
         {
             await FactoryState.NotifyAsync(notifier, Diagnosis.FromResult(request, result, model).ToNotification(link), Console.Error, cancellationToken);
