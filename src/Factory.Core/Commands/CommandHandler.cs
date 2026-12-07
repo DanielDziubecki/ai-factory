@@ -102,7 +102,7 @@ public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> h
             ToStatus = to,
         });
 
-        var replied = await ReplyAsync(request, $"{command.Name} from {request.Author}: status:{from} → status:{to}.", cancellationToken);
+        var replied = await ReplyAsync(request, $"Applied {command.Name} from {request.Author}: status:{from} → status:{to}.", cancellationToken);
         return new(CommandStatus.Applied, command.Name, from, to, target.Reason + (replied ? "" : " (the reply wasn't posted)"));
     }
 
@@ -140,7 +140,10 @@ public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> h
         }
     }
 
-    /// <summary>A reply is a courtesy: if it fails, the move (or refusal) stands and is reported.</summary>
+    /// <summary>
+    /// A reply is a courtesy: if it fails, the move (or refusal) stands and is reported. A reply
+    /// never starts with a command, so the factory's own comments can't be read as one.
+    /// </summary>
     private async Task<bool> ReplyAsync(CommandRequest request, string text, CancellationToken cancellationToken)
     {
         var result = await gh.RunAsync(request.Repo, ["issue", "comment", Number(request), "--repo", request.Repo, "--body-file", "-"], text, cancellationToken);
