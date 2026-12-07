@@ -552,6 +552,9 @@ public sealed class StageTests : IDisposable
         Assert.Equal("me/shop", product.MainRepo);
         Assert.Equal("shop", product.RepoFolder);
         Assert.Equal("shop", product.Sandbox);
+        Assert.True(product.IsMainRepo("Me/Shop"));
+        Assert.False(product.IsMainRepo("me/shop-docs"));
+        Assert.False(product.IsMainRepo("other/shop"));
 
         File.WriteAllText(Path.Combine(root, "products", "shop", "sandbox.env"), "REPOS=x/y;touch /tmp/pwned\n");
         Assert.Throws<FormatException>(() => ProductRegistration.Load(FactoryPaths.Discover(root), "shop"));

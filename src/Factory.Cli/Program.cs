@@ -12,7 +12,7 @@ namespace Factory.Cli;
 /// factory diagnose --trace ID | --last                                                (ADR-020)
 /// factory summary [--hours 24] [--notify]                                             (ADR-021)
 /// factory transition --from S --to S --by ACTOR --on OUTCOME [--origin S] [--root DIR]  (transitions.yml)
-/// factory command --product NAME --issue N --author LOGIN [--body FILE|-] [--dry-run]    (ARCHITECTURE §4)
+/// factory command --product NAME --issue N --author LOGIN [--repo R] [--body FILE|-] [--dry-run]    (ARCHITECTURE §4)
 /// </summary>
 public static class Program
 {
@@ -101,7 +101,7 @@ public static class Program
                            [--llm-tier low|medium|high] [--rules FILE]
               factory deps-added --diff FILE|-
               factory transition --from STATUS --to STATUS --by ACTOR --on OUTCOME [--origin STATUS] [--root DIR]
-              factory command --product NAME --issue N --author LOGIN [--body FILE|-] [--dry-run] [--root DIR]
+              factory command --product NAME --issue N --author LOGIN [--repo OWNER/NAME] [--body FILE|-] [--dry-run] [--root DIR]
             """);
         return 2;
     }

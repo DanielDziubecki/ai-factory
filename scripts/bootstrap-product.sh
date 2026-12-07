@@ -26,9 +26,10 @@ TEMPLATE="$ROOT/templates/product-repo"
 RULESET_NAME="main protection"
 REQUIRED_CHECKS=(check secrets)
 # workflows in the template that aren't ready: factory-risk runs a PR's own workflow on the VPS
-# runner (spoofable, and fork code on the server), the others are Phase 2 skeletons. They come
-# back, rebuilt on pull_request_target, when the factory builds them.
-SKIPPED_WORKFLOWS=(factory-risk.yml factory-stage.yml factory-commands.yml)
+# runner (spoofable, and fork code on the server), factory-stage is a Phase 2 skeleton. They come
+# back, rebuilt, when the factory builds them. factory-commands is ready: it does nothing until
+# the repo has FACTORY_HUMANS and a `factory` runner.
+SKIPPED_WORKFLOWS=(factory-risk.yml factory-stage.yml)
 
 APPLY=0
 say() { printf '\n== %s\n' "$*"; }

@@ -65,11 +65,12 @@ Tasks
       steps 8 and 9.
 - [ ] Every job on the self-hosted runner refuses fork PRs (ADR-014), proven with a test PR
       from a fork.
-- [ ] Register a self-hosted runner with label `factory`, repo-scoped, inside the product's
-      sandbox as `agent`, as a systemd service (GitHub → repo Settings → Actions → Runners → New;
-      ADR-011). Add the hosts it needs to the product's allowlist from `sandbox.sh denied`.
-- [ ] Repository variables: `FACTORY_BIN` (path to the published CLI), `FACTORY_ACTORS` and
-      `FACTORY_HUMANS` (JSON arrays of logins).
+- [ ] Register a self-hosted runner with label `factory`, repo-scoped, on the VPS as the
+      factory's user (`dev`), outside every sandbox (ADR-017 supersedes "inside the sandbox as
+      `agent`"), as a systemd service (GitHub → repo Settings → Actions → Runners → New).
+- [ ] Repository variables: `FACTORY_HUMANS` and `FACTORY_ACTORS` (JSON arrays of logins);
+      `FACTORY_ROOT` only if ai-factory isn't at `~/src/ai-factory` on the VPS, `FACTORY_PRODUCT`
+      only if the product's name isn't the repo's.
 - [ ] After `dotnet new` in a product repo run `dotnet format` once: templates ship CRLF/style
       differences that the format gate rejects (verified).
 - [ ] Manual cross-model review: a workflow_dispatch job that runs the reviewer prompt
@@ -142,8 +143,9 @@ observable.
 - [ ] Workflows: `factory-stage.yml` (label events), `factory-commands.yml`, from `main` only,
       never from a fork (ADR-014).
 - [x] Commands `/answer`, `/approve`, `/reject`, `/pick` from `FACTORY_HUMANS` only (moved from
-      Step 2): `factory command`, with escalations logging their origin (`from_status`).
-      `factory-commands.yml` still has to call it.
+      Step 2): `factory command`, with escalations logging their origin (`from_status`), called
+      by the product template's `factory-commands.yml`. Running it needs the `factory` runner
+      and the variables above, and Job Radar's repo needs the workflow by its own PR.
 - [ ] `/approve` on a plan issue creates its milestone and tickets.
 - [ ] Rounds between stages enforced (`budgets.yml: loops.*`), and `factory diagnose --issue N`
       with the issue's thread.
