@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
+using Factory.Core.Transitions;
 
 namespace Factory.Core.Stages;
 
@@ -24,8 +25,12 @@ public sealed record StageResult(StageOutcome Outcome, JsonObject? Output, int A
         $"{role} for {product}: {StageRunner.Label(Outcome)} after {Attempts} attempt(s)" + (LastPi is null ? "" : $", {LastPi}");
 }
 
-/// <summary>Everything one stage run needs, resolved from the factory's config and the product.</summary>
-public sealed record StageRequest(string Role, ProductRegistration Product, int Issue, IReadOnlyList<StageInput> Inputs);
+/// <summary>
+/// Everything one stage run needs, resolved from the factory's config and the product.
+/// <c>Status</c> is the issue's bare status when the run started, if it has one: an escalation
+/// records it as its origin, the only way back out of needs-human (transitions.yml).
+/// </summary>
+public sealed record StageRequest(string Role, ProductRegistration Product, int Issue, IReadOnlyList<StageInput> Inputs, string? Status = null);
 
 /// <summary>
 /// Runs one stage: prompt, model, validation, one retry, event, trace. Generic: the role's
@@ -158,6 +163,9 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
             Family = provider.Provider,
             Model = model,
             Outcome = Label(outcome),
+            // only an escalation moves the status here; other moves are decided by transitions.yml callers
+            FromStatus = outcome == StageOutcome.Escalate ? request.Status : null,
+            ToStatus = outcome == StageOutcome.Escalate && request.Status is not null ? TransitionRules.NeedsHuman : null,
             TokensIn = pi?.InputTokens,
             TokensOut = pi?.OutputTokens,
             CostUsd = pi?.CostUsd,

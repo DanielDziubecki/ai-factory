@@ -16,6 +16,9 @@ public sealed record StageEvent
     public string? Family { get; init; }
     public string? Model { get; init; }
     public required string Outcome { get; init; }
+    /// <summary>The status the issue left; with <see cref="ToStatus"/>, the move this event recorded.</summary>
+    public string? FromStatus { get; init; }
+    public string? ToStatus { get; init; }
     public long? TokensIn { get; init; }
     public long? TokensOut { get; init; }
     public double? CostUsd { get; init; }

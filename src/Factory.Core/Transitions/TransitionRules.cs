@@ -11,6 +11,9 @@ public sealed record Transition(string From, string To, string By, string On);
 /// <summary>The answer to "may this label move happen?", with a reason for the log either way.</summary>
 public sealed record TransitionCheck(bool Allowed, string Reason);
 
+/// <summary>The one status a move goes to (<c>To</c>), or null with the reason there is none.</summary>
+public sealed record TransitionResolution(string? To, string Reason);
+
 /// <summary>
 /// The ticket state machine from factory/config/transitions.yml (ARCHITECTURE.md §2). Anything not
 /// listed is rejected. Loading fails closed: a malformed file or an unknown status or actor throws
@@ -181,6 +184,37 @@ public sealed class TransitionRules
         return to == origin || All.Any(t => t.From == origin && t.To == to)
             ? Yes($"{from} -> {to} by {by} on {on}, back to where the escalation came from ({origin})")
             : No($"the escalation came from '{origin}'; {NeedsHuman} may return only there, to a status '{origin}' moves to, or to {Rejected}");
+    }
+
+    /// <summary>
+    /// Where may <paramref name="by"/> move an issue from <paramref name="from"/> on
+    /// <paramref name="on"/>? For a human command, which names an outcome but no target. The
+    /// target is the one listed move that <see cref="Check"/> allows; none, or more than one, is no
+    /// target.
+    /// </summary>
+    public TransitionResolution Resolve(string from, string by, string on, string? origin = null)
+    {
+        if (!statuses.Contains(from))
+        {
+            return new(null, "the issue's status is not a status in labels.yml");
+        }
+
+        var candidates = All.Where(t => t.From == from && t.By == by && t.On == on).Select(t => t.To).Distinct().ToList();
+        if (candidates.Count == 0)
+        {
+            var outcome = All.Any(t => t.On == on) ? on : "an unknown outcome";
+            var actor = actors.Contains(by) ? by : "an unknown actor";
+            return new(null, $"transitions.yml has no move from {from} by {actor} on {outcome}");
+        }
+
+        var checks = candidates.Select(to => (To: to, Check: Check(from, to, by, on, origin))).ToList();
+        var allowed = checks.Where(c => c.Check.Allowed).ToList();
+        return allowed.Count switch
+        {
+            1 => new(allowed[0].To, allowed[0].Check.Reason),
+            0 => new(null, checks[0].Check.Reason),
+            _ => new(null, $"{from} on {on} could go to {string.Join(" or ", allowed.Select(a => a.To))}; transitions.yml must make it one"),
+        };
     }
 
     private static TransitionCheck Yes(string reason) => new(true, reason);
