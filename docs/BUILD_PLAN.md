@@ -67,7 +67,7 @@ Tasks
       from a fork.
 - [ ] Register a self-hosted runner with label `factory`, repo-scoped, on the VPS as the
       factory's user (`dev`), outside every sandbox (ADR-017 supersedes "inside the sandbox as
-      `agent`"), as a systemd service (GitHub → repo Settings → Actions → Runners → New).
+      `agent`"), as a systemd service: `scripts/setup-runner.sh <product>` (docs/SETUP.md §13).
 - [ ] Repository variables: `FACTORY_HUMANS` and `FACTORY_ACTORS` (JSON arrays of logins);
       `FACTORY_ROOT` only if ai-factory isn't at `~/src/ai-factory` on the VPS, `FACTORY_PRODUCT`
       only if the product's name isn't the repo's.
