@@ -6,10 +6,14 @@ namespace Factory.Cli;
 /// <summary>Where the executor keeps its state and finds its secret files on the VPS.</summary>
 public static class FactoryState
 {
-    public static string EventsPath() => Path.Combine(
+    public static string EventsPath() => Path.Combine(StateDir(), "events.jsonl");
+
+    /// <summary>The plans the factory posted, for /approve (src/Factory.Core/Plans).</summary>
+    public static string PlansPath() => Path.Combine(StateDir(), "plans");
+
+    private static string StateDir() =>
         Environment.GetEnvironmentVariable("FACTORY_STATE_DIR")
-            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "state", "factory"),
-        "events.jsonl");
+            ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "state", "factory");
 
     public static string GitHubEnvPath() => SecretFile.PathFor("github.env", "FACTORY_GITHUB_ENV");
 

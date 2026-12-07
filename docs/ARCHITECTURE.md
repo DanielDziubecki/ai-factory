@@ -19,7 +19,9 @@
 ## 2. Ticket state machine
 
 State lives in exactly one `status:*` label per issue. Transitions are defined in
-`factory/config/transitions.yml`; any transition not listed there is rejected.
+`factory/config/transitions.yml`; any transition not listed there is rejected. The one
+exception is a plan issue (§3.1): it isn't a ticket, so an approved plan is closed without a
+status label.
 
 ```
                   ┌──────────────────────────── needs-human ◄──────────────────────┐
@@ -57,10 +59,23 @@ Input: `docs/PRODUCT_PLAN.md` in the product repo.
    (`schemas/plan.schema.json`).
 2. Plan critic (model B) reviews coverage, sizing, ordering and scope creep
    (`schemas/critique.schema.json`).
-3. Up to 2 rounds, then the plan is posted as one issue `Plan: <milestone>` with
-   `status:needs-human`. **Human approves once per milestone** with `/approve`.
-4. On approval the stage executor creates the issues (`status:planned`, `source:plan`),
-   a milestone, and adds them to the Project board.
+3. Up to 2 rounds (the critic is still to build), then the plan is posted as one issue
+   `Plan for <product>: <milestone keys>` with `status:needs-human` and `source:agent`
+   (`factory stage planner --post`). The executor records the validated plan on the VPS
+   (`~/.local/state/factory/plans/`, src/Factory.Core/Plans). `/approve` builds the plan from
+   this record, never from the issue's text, which anyone who can edit the issue could change.
+   A plan that `/approve` couldn't build (bad keys or types, dependencies that aren't ticket
+   keys) is posted as a plain `status:proposed` proposal instead. **Human approves once per
+   milestone** with `/approve`, or ends the plan with `/reject <reason>`.
+4. `/approve` creates each milestone (`M1: <title>`, its goal as the description), then each
+   ticket in the plan's order as an issue with `status:planned`, `source:plan`, its `type:*`
+   label and the milestone. The body holds the summary, the acceptance hint, the dependencies
+   as issue links, and the ticket's key. Every created object is recorded at once, so an
+   approval that stops halfway says so, and the next `/approve` continues without creating a
+   ticket twice. Then the plan issue is closed and loses its status label, and the reply lists
+   the tickets by number and key. A plan whose planner reported an injection attempt
+   (`injection_suspected`, also labelled `flag:injection-suspected`) can't be approved. Adding
+   the tickets to the Project board comes with the board.
 
 ### 3.2 Discovered work (agent proposals)
 Any agent may output `proposals[]`. Each becomes an issue with `status:proposed`,
@@ -127,7 +142,9 @@ Only comments from users listed in the repo variable `FACTORY_HUMANS` are accept
   `/answer`. `/reject` needs a reason, `/pick` an option number (1–4).
 * Comments from anyone not in `FACTORY_HUMANS` are ignored without a reply or a log line.
 * The issue's labels are read from GitHub at that moment: exactly one, `status:needs-human`.
-* The target comes from `transitions.yml` and the escalation's origin. The origin is the
+* A plan the factory posted (its record exists) takes `/approve`, which builds it (§3.1), or
+  `/reject`; `/answer` and `/pick` are refused there.
+* Otherwise the target comes from `transitions.yml` and the escalation's origin. The origin is the
   `from_status` the factory logged when the issue went into needs-human. Without an origin, only
   `/reject` works.
 * Only then the label moves, an event (`stage: command`, the author, from/to status) is appended,

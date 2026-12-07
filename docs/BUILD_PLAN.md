@@ -146,7 +146,9 @@ observable.
       Step 2): `factory command`, with escalations logging their origin (`from_status`), called
       by the product template's `factory-commands.yml`. Running it needs the `factory` runner
       and the variables above, and Job Radar's repo needs the workflow by its own PR.
-- [ ] `/approve` on a plan issue creates its milestone and tickets.
+- [x] `/approve` on a plan issue creates its milestone and tickets, from the plan the executor
+      recorded when it posted it (src/Factory.Core/Plans); a stopped approval continues. Adding
+      them to the Project board comes with the board.
 - [ ] Rounds between stages enforced (`budgets.yml: loops.*`), and `factory diagnose --issue N`
       with the issue's thread.
 - [x] Transition validator: reject label moves not in `transitions.yml` (`factory transition`,
