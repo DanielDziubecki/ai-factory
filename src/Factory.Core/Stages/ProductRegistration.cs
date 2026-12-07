@@ -13,6 +13,9 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
     public string MainRepo => Repos.Count > 0 ? Repos[0] : throw new FormatException($"products/{Name}/sandbox.env lists no REPOS");
     public string RepoFolder => MainRepo[(MainRepo.IndexOf('/', StringComparison.Ordinal) + 1)..];
 
+    /// <summary>Whether owner/name is this product's main repo. GitHub names ignore case.</summary>
+    public bool IsMainRepo(string repo) => string.Equals(MainRepo, repo, StringComparison.OrdinalIgnoreCase);
+
     public static ProductRegistration Load(FactoryPaths paths, string name)
     {
         if (!ProductName().IsMatch(name))

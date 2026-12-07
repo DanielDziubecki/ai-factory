@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Sourced by run.sh. Static checks of the workflows: GitHub text must never reach a `run:` script
+# through ${{ }} (AGENTS.md rule 5), and factory-commands.yml keeps its brakes (ADR-014).
+# shellcheck disable=SC2329,SC2016  # t_* run by name through check/refuses; awk code is single-quoted
+
+# no_expression_in_run <file...>: fails, naming the line, when a run: script holds ${{
+no_expression_in_run() {
+    awk '
+        FNR == 1 { inrun = 0 }
+        /^[[:space:]]*(- )?run:/ {
+            ind = match($0, /[^ -]/); inrun = 1
+            if ($0 ~ /\$\{\{/) { print FILENAME ":" FNR; bad = 1 }
+            next
+        }
+        inrun {
+            if ($0 ~ /^[[:space:]]*$/) next
+            if (match($0, /[^ ]/) <= ind) inrun = 0
+            else if ($0 ~ /\$\{\{/) { print FILENAME ":" FNR; bad = 1 }
+        }
+        END { exit bad }' "$@"
+}
+
+WF_TMP="$TMP/wf"; mkdir -p "$WF_TMP"
+printf 'jobs:\n  a:\n    steps:\n      - run: |\n          echo "${{ github.event.comment.body }}"\n' > "$WF_TMP/bad.yml"
+printf 'jobs:\n  a:\n    steps:\n      - name: x\n        env:\n          B: ${{ github.event.comment.body }}\n        run: |\n          echo "$B"\n' > "$WF_TMP/good.yml"
+refuses "an expression inside a run: script is found" no_expression_in_run "$WF_TMP/bad.yml"
+check "an expression in env: is fine" no_expression_in_run "$WF_TMP/good.yml"
+
+t_all_workflows() {
+    no_expression_in_run "$ROOT"/.github/workflows/*.yml "$ROOT"/templates/product-repo/.github/workflows/*.yml
+}
+check "no workflow puts \${{ }} inside a run: script" t_all_workflows
+
+CMD_WF="$ROOT/templates/product-repo/.github/workflows/factory-commands.yml"
+t_cmd_created_only() { grep -qx '    types: \[created\]' "$CMD_WF" && ! grep -q 'edited' "$CMD_WF"; }
+check "factory-commands runs on new comments only, never edits" t_cmd_created_only
+t_cmd_no_token() { grep -qx 'permissions: {}' "$CMD_WF"; }
+check "factory-commands gives the job no GITHUB_TOKEN rights" t_cmd_no_token
+t_cmd_no_checkout() { ! grep -q 'actions/checkout' "$CMD_WF" && ! grep -q 'uses:' "$CMD_WF"; }
+check "factory-commands checks nothing out and uses no action" t_cmd_no_checkout
+t_cmd_guards() {
+    grep -q "github.ref == 'refs/heads/main'" "$CMD_WF" \
+        && grep -q "contains(fromJSON(vars.FACTORY_HUMANS || '\[\]'), github.event.comment.user.login)" "$CMD_WF" \
+        && grep -q 'group: issue-\${{ github.event.issue.number }}' "$CMD_WF" \
+        && grep -q 'cancel-in-progress: false' "$CMD_WF"
+}
+check "factory-commands: main only, FACTORY_HUMANS only, one run per issue" t_cmd_guards
+t_cmd_body_on_stdin() { grep -q '"\$BODY" | dotnet run' "$CMD_WF" && grep -q -- '--body -' "$CMD_WF" && grep -q -- '--repo "\$REPO"' "$CMD_WF"; }
+check "factory-commands passes the comment on stdin and names the repo" t_cmd_body_on_stdin

@@ -134,6 +134,13 @@ Only comments from users listed in the repo variable `FACTORY_HUMANS` are accept
   and a short reply names the move. Replies never quote the comment. Neither does the log: the
   answer stays on the issue for the next stage to read.
 
+The product repo's `factory-commands.yml` (from `templates/product-repo`) calls it on the
+`factory` runner for new comments (`created` only) whose author is in `FACTORY_HUMANS`. It
+checks nothing out, has no `GITHUB_TOKEN` rights, passes the comment on stdin, and names the
+event's repo with `--repo`: the CLI refuses a repo that isn't the product's main repo. Runs for
+one issue wait for each other, but GitHub keeps only one waiting run per issue, so a third
+command posted while one runs and another waits cancels the waiting one.
+
 ## 5. Visibility
 
 | Question | Where |
