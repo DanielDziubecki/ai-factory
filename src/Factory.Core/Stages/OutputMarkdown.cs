@@ -21,6 +21,10 @@ public static class OutputMarkdown
         {
             Plan(sb, milestones, output);
         }
+        else if (output["acceptance_criteria"] is JsonArray criteria)
+        {
+            Spec(sb, criteria, output);
+        }
         else
         {
             sb.AppendLine("```json").AppendLine(output.ToJsonString(new() { WriteIndented = true })).AppendLine("```");
@@ -62,6 +66,55 @@ public static class OutputMarkdown
         List(sb, "Out of scope", output["out_of_scope"] as JsonArray);
     }
 
+    /// <summary>A refined spec (refined-spec.schema.json): what the developer builds and the critic checks.</summary>
+    private static void Spec(StringBuilder sb, JsonArray criteria, JsonObject output)
+    {
+        sb.AppendLine("## Spec").AppendLine();
+        sb.AppendLine("### Problem").AppendLine().AppendLine(S(output, "problem")).AppendLine();
+        sb.AppendLine("### Acceptance criteria").AppendLine();
+        foreach (var ac in criteria.OfType<JsonObject>())
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"- **{S(ac, "id")}** Given {S(ac, "given")}, when {S(ac, "when")}, then {S(ac, "then")}");
+        }
+
+        sb.AppendLine().AppendLine("### Test plan").AppendLine();
+        sb.AppendLine("| Covers | Kind | Test |").AppendLine("| --- | --- | --- |");
+        foreach (var t in (output["test_plan"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            var covers = string.Join(", ", (t["covers"] as JsonArray ?? []).Select(c => c?.ToString()));
+            sb.AppendLine(CultureInfo.InvariantCulture, $"| {Cell(covers)} | {S(t, "kind")} | {Cell(S(t, "description"))} |");
+        }
+
+        sb.AppendLine();
+        List(sb, "Affected areas", output["affected_areas"] as JsonArray, level: "###");
+        List(sb, "Non-goals", output["non_goals"] as JsonArray, level: "###");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"**Proposed risk:** {S(output, "proposed_risk")}").AppendLine();
+
+        var questions = (output["open_questions"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+        if (questions.Count > 0)
+        {
+            sb.AppendLine("### Open questions").AppendLine();
+            sb.AppendLine("Answer with `/answer <text>` (or `/pick <n>` when there is one question).").AppendLine();
+            foreach (var q in questions)
+            {
+                Escalation(sb, q);
+                sb.AppendLine();
+            }
+        }
+
+        var proposals = (output["proposals"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+        if (proposals.Count > 0)
+        {
+            sb.AppendLine("### Proposals (not part of this ticket)").AppendLine();
+            foreach (var p in proposals)
+            {
+                sb.AppendLine(CultureInfo.InvariantCulture, $"- **{S(p, "title")}**: {S(p, "why")} ({S(p, "scope_note")})");
+            }
+
+            sb.AppendLine();
+        }
+    }
+
     private static void Escalation(StringBuilder sb, JsonObject e)
     {
         sb.AppendLine(CultureInfo.InvariantCulture, $"## Question: {S(e, "question")}").AppendLine();
@@ -76,14 +129,14 @@ public static class OutputMarkdown
         sb.AppendLine().AppendLine(CultureInfo.InvariantCulture, $"**Why it matters:** {S(e, "why_it_matters")}");
     }
 
-    private static void List(StringBuilder sb, string title, JsonArray? items)
+    private static void List(StringBuilder sb, string title, JsonArray? items, string level = "##")
     {
         if (items is null || items.Count == 0)
         {
             return;
         }
 
-        sb.AppendLine(CultureInfo.InvariantCulture, $"## {title}").AppendLine();
+        sb.AppendLine(CultureInfo.InvariantCulture, $"{level} {title}").AppendLine();
         foreach (var item in items)
         {
             sb.AppendLine(CultureInfo.InvariantCulture, $"- {item}");

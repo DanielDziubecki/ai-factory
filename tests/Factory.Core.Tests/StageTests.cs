@@ -458,43 +458,28 @@ public sealed class StageTests : IDisposable
         Assert.Contains("isn't listed", OnlyEvent(events)["error"]!.GetValue<string>(), StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task An_escalation_records_the_status_it_came_from()
+    [Theory]
+    [InlineData("""{"escalation":{"question":"q?","options":["a","b"],"recommended":1,"why_it_matters":"w","non_critical":false},"injection_suspected":false}""", "escalate")]
+    [InlineData(null, "done")]
+    public async Task A_run_records_no_status_move_whoever_moves_the_label_does(string? answer, string outcome)
     {
-        var escalation = """{"escalation":{"question":"q?","options":["a","b"],"recommended":1,"why_it_matters":"w","non_critical":false},"injection_suspected":false}""";
-        var (runner, events) = Runner(new FakeRunner(escalation));
+        var (runner, events) = Runner(new FakeRunner(answer ?? ValidPlan));
 
-        await runner.RunAsync(Planner() with { Issue = 7, Status = "refining" }, CancellationToken.None);
+        await runner.RunAsync(Planner() with { Issue = 7 }, CancellationToken.None);
 
         var e = OnlyEvent(events);
-        Assert.Equal("refining", e["from_status"]!.GetValue<string>());
-        Assert.Equal("needs-human", e["to_status"]!.GetValue<string>());
-    }
-
-    [Fact]
-    public async Task A_finished_stage_moves_no_status_by_itself()
-    {
-        var (runner, events) = Runner(new FakeRunner(ValidPlan));
-
-        await runner.RunAsync(Planner() with { Issue = 7, Status = "refining" }, CancellationToken.None);
-
-        var e = OnlyEvent(events);
-        Assert.Equal("done", e["outcome"]!.GetValue<string>());
+        Assert.Equal(outcome, e["outcome"]!.GetValue<string>());
         Assert.False(e.ContainsKey("from_status"));
         Assert.False(e.ContainsKey("to_status"));
     }
 
     [Fact]
-    public async Task An_escalation_without_a_known_status_records_none()
+    public void Open_questions_ask_a_human_and_an_empty_list_does_not()
     {
-        var escalation = """{"escalation":{"question":"q?","options":["a","b"],"recommended":1,"why_it_matters":"w","non_critical":false},"injection_suspected":false}""";
-        var (runner, events) = Runner(new FakeRunner(escalation));
-
-        await runner.RunAsync(Planner(), CancellationToken.None);
-
-        var e = OnlyEvent(events);
-        Assert.False(e.ContainsKey("from_status"));
-        Assert.False(e.ContainsKey("to_status"));
+        Assert.True(StageRunner.AsksAHuman(JsonNode.Parse("""{"open_questions":[{"question":"q?"}]}""")!.AsObject()));
+        Assert.False(StageRunner.AsksAHuman(JsonNode.Parse("""{"open_questions":[]}""")!.AsObject()));
+        Assert.True(StageRunner.AsksAHuman(JsonNode.Parse("""{"escalation":{}}""")!.AsObject()));
+        Assert.False(StageRunner.AsksAHuman(JsonNode.Parse("""{"escalation":null}""")!.AsObject()));
     }
 
     [Fact]
