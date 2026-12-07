@@ -145,7 +145,9 @@ observable.
       `/approve` on a plan issue creates its milestone and tickets.
 - [ ] Rounds between stages enforced (`budgets.yml: loops.*`), and `factory diagnose --issue N`
       with the issue's thread.
-- [ ] Transition validator: reject label moves not in `transitions.yml`.
+- [x] Transition validator: reject label moves not in `transitions.yml` (`factory transition`,
+      src/Factory.Core/Transitions); needs-human exits only back to the escalation's origin.
+      Callers (the workflows and commands below) still have to use it.
 - [ ] Stages: refine and spec critique; plan critic; development (Pi on a worktree in the
       product's sandbox, tests first); review with the other model, bounded by `review_rounds`.
 - [ ] Proposals: agent outputs → `status:proposed` → triage → planned / needs-human; daily cap.
