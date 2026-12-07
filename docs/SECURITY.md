@@ -21,7 +21,7 @@ ignore malicious instructions.
 
 ### Identity and tokens
 - The factory acts on GitHub only from the executor on the VPS, as the agent account with a
-  classic `repo` token (ADR-022); sandboxes hold no GitHub login. A GitHub App with one-hour
+  classic `public_repo` token (ADR-022); sandboxes hold no GitHub login. A GitHub App with one-hour
   per-repo tokens replaces the token from the second product on.
 - Per stage permissions:
 

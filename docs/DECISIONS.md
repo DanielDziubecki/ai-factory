@@ -367,13 +367,14 @@ have changed labels or PRs itself. GitHub allows one free machine account per pe
 account for the factory is not an option.
 Decision:
 - The executor on the VPS is the only holder of a GitHub credential: a classic token of the agent
-  account, scope `repo` only (no `workflow`, so it can't change CI), 90 days, in
+  account, scope `public_repo` only (no private repo reachable; no `workflow`, so it can't change
+  CI; `repo` only once a product repo is private), 90 days, in
   `~/.config/factory/github.env` (mode 600). `gh` runs on the VPS with it in `GH_TOKEN` for that
   process, with its own config dir; Daniel's own `gh` login is never used.
 - Sandboxes hold no GitHub login and no git credential helper. They clone the public product
   repos anonymously; the model works on a local branch and the executor pushes it and opens the
   PR. Even a fully injected model can't move a label, comment or merge.
-- `scripts/setup-github.sh` installs the token after checking it: scope exactly `repo`, not the
+- `scripts/setup-github.sh` installs the token after checking it: scope exactly `public_repo` (or `repo`), not the
   repo owner's, write but not admin on every registered product repo; and logs every sandbox out.
 - The token source is one interface (`IGitHubTokenSource`). A GitHub App replaces it when the
   factory serves a second product: then a run gets a one-hour token for its own repo only, while
