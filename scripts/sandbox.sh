@@ -347,13 +347,12 @@ all_root_owned() { [ -n "$1" ] && ! grep -qv '^0:0 ' <<<"$1"; }
 cmd_repos() {
     ours || fail "no sandbox $NAME; run create and provision"
     [ "${#REPOS[@]}" -gt 0 ] || { say "products/$NAME/sandbox.env lists no REPOS"; return; }
-    incus exec "$NAME" -- su -l "$AGENT" -c 'gh auth status --hostname github.com >/dev/null 2>&1' \
-        || fail "$AGENT has no GitHub login for github.com; inside: bash $FACTORY_INSIDE/scripts/logins.sh"
+    # public repos, cloned without credentials: the sandbox has no GitHub login (ADR-022)
     local repo
     for repo in "${REPOS[@]}"; do
         say "$repo"
         incus exec "$NAME" -- su -l "$AGENT" -c \
-            "set -a; . /etc/environment; set +a; mkdir -p ~/src && { [ -d ~/src/${repo#*/}/.git ] || gh repo clone '$repo' ~/src/'${repo#*/}'; }"
+            "set -a; . /etc/environment; set +a; mkdir -p ~/src && { [ -d ~/src/${repo#*/}/.git ] || git clone -q 'https://github.com/$repo.git' ~/src/'${repo#*/}'; }"
     done
 }
 

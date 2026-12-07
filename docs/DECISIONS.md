@@ -358,6 +358,32 @@ Consequences: no account, no server to run; the trade-off is that the topic name
 and a leak exposes only short status lines. Rotating it means a new name in `ntfy.env` and a new
 subscription in the app.
 
+## ADR-022 The factory acts on GitHub as the agent account, from the executor only; sandboxes hold no GitHub login — accepted
+Context: Step 3 moves labels and opens PRs, so the factory needs a GitHub identity other than
+`GITHUB_TOKEN` (its label changes don't trigger workflows) and other than Daniel's (his `/approve`
+must not be forgeable by the factory's own comments). O-10 proposed a GitHub App. Until now the
+agent account `ddagents-ai` was logged in inside the sandbox, so the model doing the work could
+have changed labels or PRs itself. GitHub allows one free machine account per person, so a second
+account for the factory is not an option.
+Decision:
+- The executor on the VPS is the only holder of a GitHub credential: a classic token of the agent
+  account, scope `repo` only (no `workflow`, so it can't change CI), 90 days, in
+  `~/.config/factory/github.env` (mode 600). `gh` runs on the VPS with it in `GH_TOKEN` for that
+  process, with its own config dir; Daniel's own `gh` login is never used.
+- Sandboxes hold no GitHub login and no git credential helper. They clone the public product
+  repos anonymously; the model works on a local branch and the executor pushes it and opens the
+  PR. Even a fully injected model can't move a label, comment or merge.
+- `scripts/setup-github.sh` installs the token after checking it: scope exactly `repo`, not the
+  repo owner's, write but not admin on every registered product repo; and logs every sandbox out.
+- The token source is one interface (`IGitHubTokenSource`). A GitHub App replaces it when the
+  factory serves a second product: then a run gets a one-hour token for its own repo only, while
+  a classic token reaches every repo the account collaborates on.
+- Private product repos stay possible: the sandbox would read through a read-only deploy key per
+  repo, and rulesets on private repos need a paid plan (check the price at that time).
+Consequences: resolves O-10 for one product. The token expires every 90 days (setup-github.sh
+shows the date; renewing is the same script). The agent account must stay a collaborator with
+write, never admin, and only on product repos.
+
 ---
 
 ## Open decisions (resolve in the phase noted)
@@ -373,4 +399,4 @@ subscription in the app.
 | O-7 | Deploy target for products | Docker Compose on a separate VPS or the same VPS behind Caddy | 4 |
 | O-8 | Langfuse self-hosted vs cloud | **Resolved by ADR-015:** Langfuse Cloud, Hobby plan, EU region | 4 |
 | O-9 | Error tracking | GlitchTip self-hosted (Sentry-compatible SDKs) | 5 |
-| O-10 | GitHub App vs fine-grained PATs for the factory identity | GitHub App (per-repo, short-lived tokens, distinct bot actor; also for the agent's pushes, since fine-grained PATs can't push to repos where the account is only a collaborator). A token other than `GITHUB_TOKEN` is required anyway: `GITHUB_TOKEN` label changes do not trigger workflows | 2 |
+| O-10 | GitHub App vs tokens for the factory identity | **Resolved by ADR-022:** the agent account's classic token, executor only; a GitHub App from the second product | 2 |

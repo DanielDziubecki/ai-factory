@@ -187,12 +187,8 @@ sudo bash scripts/sandbox.sh shell <product>
 bash /opt/factory/scripts/logins.sh && bash /opt/factory/scripts/pi-setup.sh install && bash /opt/factory/scripts/pi-setup.sh check
 ```
 
-For GitHub use the agent's own account (`ddagents-ai`), approved in a private browser window. Its
-login reaches every repo the account collaborates on, so make it a collaborator only on this
-product's repos, never on ai-factory or ai-factory-evals. With more than one product, they share
-it until the factory's GitHub App (O-10) gives each run a one-hour token for one repo
-(fine-grained tokens can't push to repos where the account is only a collaborator). Leave with
-`exit`, then:
+There is no GitHub login inside a sandbox: only the executor acts on GitHub (ADR-022, step 12).
+Leave with `exit`, then:
 
 ```bash
 sudo bash scripts/sandbox.sh repos <product>
@@ -360,3 +356,23 @@ prints the last run that needed you: the event, the cause, the model's last answ
 and the run's Langfuse observations. `--trace <id>` picks a run by the trace id from the push.
 Langfuse takes a minute or so to show a new trace; without the Viewer key, diagnose shows the
 event only.
+
+## 12. You: the factory's GitHub identity (Phase 2 step 3, ADR-022)
+
+The factory acts on GitHub (issues, labels, PRs) only from the executor on the VPS, as the agent
+account; no sandbox holds a GitHub login.
+
+1. In a private browser window, log in to GitHub as the agent account (`ddagents-ai`). Settings →
+   Developer settings → Personal access tokens → **Tokens (classic)** → Generate new token
+   (classic): note `factory-vps`, expiration 90 days, scope **`repo` only**. Copy it.
+2. On the VPS as `dev`, from `~/src/ai-factory`:
+
+```bash
+bash scripts/setup-github.sh
+```
+
+It asks for the token (not shown), refuses it unless the scope is exactly `repo`, it isn't your
+own account's, and it has write but not admin on every product repo; stores it in
+`~/.config/factory/github.env` (mode 600); shows its expiry date; and logs the agent out of
+GitHub in every sandbox. `--check` only reports. When the token nears its expiry, make a new one
+and run the script again after deleting `github.env`.
