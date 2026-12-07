@@ -87,9 +87,16 @@ and scope against the product plan.
 Cap: `budgets.yml: proposals_per_day`.
 
 ### 3.3 Refinement and critique
-* Refiner (model A, read-only repo access) writes the spec into the issue:
-  acceptance criteria (Given/When/Then), test plan, affected modules, open questions,
-  proposed risk tier (`schemas/refined-spec.schema.json`).
+* Refiner (model A) writes the spec into the issue: acceptance criteria (Given/When/Then),
+  test plan, affected modules, open questions, proposed risk tier
+  (`schemas/refined-spec.schema.json`). `factory stage refiner --issue N [--post]` works only on
+  an open issue whose one status is `refining`: the statuses a role acts on are the `from` of
+  its rows in `transitions.yml`, so the code names no role. Its input is the issue and each
+  comment (one untrusted block each, read from GitHub as the factory), the product plan,
+  `AGENTS.md`, and the file list of main. No tools yet: reading code comes when Pi's tool flag is
+  verified. `--post` comments the spec, then moves the label (`done` → `critique`; open
+  questions or `injection_suspected` → `needs-human`, flagged on injection), then records the
+  move. A run's event never records a move; whoever moves the label does, only once GitHub made it.
 * Spec critic (model B) returns `approve | changes | escalate` with reasons.
 * Non-empty `open_questions` that the critic cannot resolve → `needs-human`.
 

@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
-using Factory.Core.Transitions;
 
 namespace Factory.Core.Stages;
 
@@ -26,11 +25,11 @@ public sealed record StageResult(StageOutcome Outcome, JsonObject? Output, int A
 }
 
 /// <summary>
-/// Everything one stage run needs, resolved from the factory's config and the product.
-/// <c>Status</c> is the issue's bare status when the run started, if it has one: an escalation
-/// records it as its origin, the only way back out of needs-human (transitions.yml).
+/// Everything one stage run needs, resolved from the factory's config and the product. A run
+/// moves no status: whoever moves the label records the move (IssueStage, CommandHandler), so the
+/// log never claims a move GitHub didn't make.
 /// </summary>
-public sealed record StageRequest(string Role, ProductRegistration Product, int Issue, IReadOnlyList<StageInput> Inputs, string? Status = null);
+public sealed record StageRequest(string Role, ProductRegistration Product, int Issue, IReadOnlyList<StageInput> Inputs);
 
 /// <summary>
 /// Runs one stage: prompt, model, validation, one retry, event, trace. Generic: the role's
@@ -129,7 +128,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
                 : role.Schema is null ? [] : schemas.Validate(role.Schema, output);
             if (errors.Count == 0)
             {
-                var outcome = output!.ContainsKey("escalation") && output["escalation"] is JsonObject ? StageOutcome.Escalate : StageOutcome.Done;
+                var outcome = AsksAHuman(output!) ? StageOutcome.Escalate : StageOutcome.Done;
                 return Finish(request, provider, model, attempt, pi, outcome, output, stage, traceId, null);
             }
 
@@ -163,9 +162,6 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
             Family = provider.Provider,
             Model = model,
             Outcome = Label(outcome),
-            // only an escalation moves the status here; other moves are decided by transitions.yml callers
-            FromStatus = outcome == StageOutcome.Escalate ? request.Status : null,
-            ToStatus = outcome == StageOutcome.Escalate && request.Status is not null ? TransitionRules.NeedsHuman : null,
             TokensIn = pi?.InputTokens,
             TokensOut = pi?.OutputTokens,
             CostUsd = pi?.CostUsd,
@@ -176,6 +172,13 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
         });
         return result;
     }
+
+    /// <summary>
+    /// An output asks a human when it holds an `escalation` (the common path, _common.md) or a
+    /// non-empty `open_questions` (the refined spec's questions).
+    /// </summary>
+    public static bool AsksAHuman(JsonObject output) =>
+        output["escalation"] is JsonObject || output["open_questions"] is JsonArray { Count: > 0 };
 
     public static string Label(StageOutcome outcome) => outcome switch
     {

@@ -1,7 +1,9 @@
+using System.Globalization;
 using Factory.Core.GitHub;
 using Factory.Core.Notify;
 using Factory.Core.Plans;
 using Factory.Core.Stages;
+using Factory.Core.Transitions;
 using OpenTelemetry.Trace;
 
 namespace Factory.Cli;
@@ -11,8 +13,11 @@ namespace Factory.Cli;
 ///
 /// Runs one stage of the factory for a product (ADR-017): on the VPS, outside the sandbox; the
 /// model work inside the product's sandbox. --dry-run prints the prompt and Pi's arguments and
-/// runs nothing. --post publishes the result as a GitHub issue. Exit 0 for a valid output
-/// (including a question for Daniel), 1 when a human has to look.
+/// runs nothing. A role with `input: plan` reads the product plan, and --post publishes its
+/// result as a GitHub issue. A role with `input: issue` works on --issue N, only while the issue
+/// is in a status the role moves from (transitions.yml); --post comments the result there and
+/// moves the label. Exit 0 for a valid output (including a question for Daniel), 1 when a human
+/// has to look.
 /// </summary>
 public static class StageCommand
 {
@@ -24,14 +29,54 @@ public static class StageCommand
         var product = ProductRegistration.Load(paths, Program.Require(o, "product"));
         var (roleConfig, provider, model) = models.Resolve(role);
         var schemas = new SchemaValidator(paths.Schemas);
+        var issue = o.TryGetValue("issue", out var n)
+            ? int.TryParse(n, NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0
+                ? number
+                : throw new ArgumentException("--issue must be a positive issue number")
+            : 0;
+        var events = new EventLog(FactoryState.EventsPath());
 
         using var http = new HttpClient();
         http.DefaultRequestHeaders.UserAgent.ParseAdd("ai-factory-stage-executor");
-        IReadOnlyList<StageInput> inputs = roleConfig.Input switch
+        var sources = new ProductSources(http);
+
+        // the factory's GitHub token (ADR-022): to read an issue, and for --post; checked before any model runs
+        IGh? gh = null;
+        if (o.ContainsKey("post") || roleConfig.Input == "issue")
         {
-            "plan" => [await new ProductSources(http).PlanAsync(product, cancellationToken)],
-            _ => throw new ArgumentException($"role {role} reads an issue; issue input arrives in Phase 2 step 3"),
-        };
+            var tokens = FactoryState.GitHub()
+                ?? throw new InvalidOperationException($"this needs the factory's GitHub token in {FactoryState.GitHubEnvPath()} (bash scripts/setup-github.sh)");
+            gh = new GhCli(tokens);
+        }
+
+        IssueStage? issueStage = null;
+        string? status = null;
+        List<StageInput> inputs;
+        switch (roleConfig.Input)
+        {
+            case "plan":
+                inputs = [await sources.PlanAsync(product, cancellationToken)];
+                break;
+            case "issue":
+                if (issue == 0)
+                {
+                    throw new ArgumentException($"the {role} works on an issue: give --issue N");
+                }
+
+                issueStage = new IssueStage(TransitionRules.Load(paths), gh!, events);
+                var snapshot = await issueStage.ReadAsync(product.MainRepo, issue, cancellationToken);
+                status = issueStage.RequireStatus(snapshot, role);
+                inputs = [.. IssueStage.Inputs(product.MainRepo, issue, snapshot), await sources.PlanAsync(product, cancellationToken)];
+                if (await sources.FileAsync(product, ProductSources.AgentsPath, cancellationToken) is { } agents)
+                {
+                    inputs.Add(agents);
+                }
+
+                inputs.Add(await sources.FileListAsync(product, cancellationToken));
+                break;
+            default:
+                throw new FormatException($"models.yml: role {role} has unknown input '{roleConfig.Input}' (plan or issue)");
+        }
 
         if (o.ContainsKey("dry-run"))
         {
@@ -43,19 +88,9 @@ public static class StageCommand
             return 0;
         }
 
-        var events = new EventLog(FactoryState.EventsPath());
         var runner = new IncusAgentRunner();
-        var issue = o.TryGetValue("issue", out var n) ? int.Parse(n, System.Globalization.CultureInfo.InvariantCulture) : 0;
         var notifier = FactoryState.Notifier(http, Console.Error);
         var request = new StageRequest(role, product, issue, inputs);
-        // --post needs the factory's GitHub token (ADR-022); checked before any model runs
-        IGh? gh = null;
-        if (o.ContainsKey("post"))
-        {
-            var tokens = FactoryState.GitHub()
-                ?? throw new InvalidOperationException($"--post needs the factory's GitHub token in {FactoryState.GitHubEnvPath()} (bash scripts/setup-github.sh)");
-            gh = new GhCli(tokens);
-        }
 
         // budgets.yml rate_limits.stage_runs_per_day: checked before any model runs (ADR-010)
         var limit = budgets.RateLimits.StageRunsPerDay;
@@ -96,6 +131,11 @@ public static class StageCommand
         }
 
         var body = OutputMarkdown.Render(role, result.Output, result.TraceId);
+        if (issueStage is not null)
+        {
+            return await FinishIssueAsync(issueStage, request, result, status!, body, o.ContainsKey("post"), notifier, model, cancellationToken);
+        }
+
         if (gh is null)
         {
             Console.WriteLine(body);
@@ -122,20 +162,54 @@ public static class StageCommand
             : plan is not null
                 ? ($"Plan for {product.Name}: {string.Join(", ", plan.Milestones.Select(m => m.Key))}",
                     plan.InjectionSuspected
-                        ? new[] { "status:needs-human", "source:agent", "flag:injection-suspected" }
+                        ? new[] { "status:needs-human", "source:agent", IssueStage.InjectionLabel }
                         : new[] { "status:needs-human", "source:agent" })
                 : ($"{role} proposal for {product.Name}", new[] { "status:proposed", "source:agent" });
         var url = await IssuePublisher.CreateAsync(gh, product, title, body, labels, cancellationToken);
         Console.WriteLine(url);
         if (plan is not null)
         {
-            var number = PlanApproval.IssueNumber(url)
+            var planIssue = PlanApproval.IssueNumber(url)
                 ?? throw new InvalidOperationException("the plan was posted, but gh's answer had no issue number, so /approve can't build it");
-            new PlanStore(FactoryState.PlansPath()).Create(product.MainRepo, number, result.Output);
-            Console.Error.WriteLine($"plan recorded: /approve on issue {number} creates its {plan.TicketCount} tickets");
+            new PlanStore(FactoryState.PlansPath()).Create(product.MainRepo, planIssue, result.Output);
+            Console.Error.WriteLine($"plan recorded: /approve on issue {planIssue} creates its {plan.TicketCount} tickets");
         }
+
         if (result.Outcome == StageOutcome.Escalate && Uri.TryCreate(url.Split('\n')[^1].Trim(), UriKind.Absolute, out var link))
         {
+            await FactoryState.NotifyAsync(notifier, Diagnosis.FromResult(request, result, model).ToNotification(link), Console.Error, cancellationToken);
+        }
+
+        return 0;
+    }
+
+    /// <summary>
+    /// An issue stage's result: shown (without --post), or commented on the issue with its label
+    /// moved the way transitions.yml says, and a push when it now waits for a human.
+    /// </summary>
+    private static async Task<int> FinishIssueAsync(IssueStage stage, StageRequest request, StageResult result, string from, string body,
+        bool post, INotifier? notifier, string model, CancellationToken cancellationToken)
+    {
+        var repo = request.Product.MainRepo;
+        var decision = stage.Decide(from, request.Role, result);
+        var on = IssueStage.On(result)!;
+        if (decision.To is not { } to)
+        {
+            throw new InvalidOperationException($"transitions.yml has no move for this result: {decision.Reason}");
+        }
+
+        if (!post)
+        {
+            Console.WriteLine(body);
+            Console.Error.WriteLine($"with --post: comment on {repo}#{request.Issue}, status:{from} → status:{to}");
+            return 0;
+        }
+
+        await stage.ApplyAsync(repo, request.Issue, request.Role, on, from, to, body, result.InjectionSuspected, cancellationToken);
+        Console.Error.WriteLine($"{repo}#{request.Issue}: commented, status:{from} → status:{to}");
+        if (to == TransitionRules.NeedsHuman)
+        {
+            var link = new Uri($"https://github.com/{repo}/issues/{request.Issue.ToString(CultureInfo.InvariantCulture)}");
             await FactoryState.NotifyAsync(notifier, Diagnosis.FromResult(request, result, model).ToNotification(link), Console.Error, cancellationToken);
         }
 
