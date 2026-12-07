@@ -1,3 +1,4 @@
+using Factory.Core.GitHub;
 using Factory.Core.Notify;
 
 namespace Factory.Cli;
@@ -9,6 +10,11 @@ public static class FactoryState
         Environment.GetEnvironmentVariable("FACTORY_STATE_DIR")
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "state", "factory"),
         "events.jsonl");
+
+    public static string GitHubEnvPath() => SecretFile.PathFor("github.env", "FACTORY_GITHUB_ENV");
+
+    /// <summary>The factory's GitHub token from ~/.config/factory/github.env (ADR-022), or null.</summary>
+    public static IGitHubTokenSource? GitHub() => FileTokenSource.Load(GitHubEnvPath());
 
     /// <summary>The ntfy notifier from ~/.config/factory/ntfy.env (NTFY_TOPIC, optional NTFY_SERVER), or null.</summary>
     public static INotifier? Notifier(HttpClient http, TextWriter log)

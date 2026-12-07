@@ -20,7 +20,9 @@ ignore malicious instructions.
 ## Controls
 
 ### Identity and tokens
-- Factory acts as a GitHub App (O-10) with per-repo installation, short-lived tokens.
+- The factory acts on GitHub only from the executor on the VPS, as the agent account with a
+  classic `repo` token (ADR-022); sandboxes hold no GitHub login. A GitHub App with one-hour
+  per-repo tokens replaces the token from the second product on.
 - Per stage permissions:
 
 | Stage | Repo contents | Issues/PRs | Network egress | Secrets |
@@ -72,10 +74,9 @@ ignore malicious instructions.
   no direct or force pushes, no bypass. Runner repo-scoped, not org-wide, and it never runs code
   from forks. Answer keys live in a private repo no agent can read.
 - The agent's GitHub account reaches every repo it collaborates on, so it collaborates only on
-  product repos, never on ai-factory or ai-factory-evals. Per-repo, per-run tokens come with the
-  factory's GitHub App (O-10); fine-grained tokens can't push to repos where the account is only
-  a collaborator.
-- Workflows check `github.actor` against `FACTORY_HUMANS` or the factory App.
+  product repos (write, never admin), never on ai-factory or ai-factory-evals. Fine-grained
+  tokens can't reach repos where the account is only a collaborator, hence a classic token.
+- Workflows check `github.actor` against `FACTORY_HUMANS` or the factory's account.
 - Never interpolate `${{ github.event.issue.body }}` (or any user text) into `run:`;
   pass via `env:` and treat as data.
 - `permissions:` set explicitly per job, default `contents: read`.

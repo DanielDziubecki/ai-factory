@@ -116,7 +116,7 @@ observable.
       observations (`/api/public/v2/observations`, Viewer key), masked and capped; the model's
       answer stays in a fence it cannot close. Unit tests with a fake Langfuse client, including
       a trace whose content tries to instruct the reader. The issue thread (`--issue N`) comes
-      with the GitHub App in Step 3.
+      with the factory's GitHub identity in Step 3.
 - [x] Notifier (ADR-021): ntfy push on `needs-human`, on an escalation (with the issue link) and
       when the daily limit stops a run, each with the run's diagnosis; `factory summary
       --notify` once a day from cron.
@@ -124,7 +124,7 @@ observable.
       (`rate_limits.stage_runs_per_day`). Rounds between stages (`loops.*`) need the stage
       loop, so they come with Step 3.
 - Moved to Step 3: `/answer`, `/approve`, `/reject` from `FACTORY_HUMANS` only. They run in
-  `factory-commands.yml`, which needs the GitHub App (O-10). Until then Daniel answers by
+  `factory-commands.yml`, which needs the factory's own GitHub identity (ADR-022). Until then Daniel answers by
   commenting and re-running the stage by hand.
 - Acceptance: an issue with a planted ambiguity ends in `needs-human`, Daniel gets a push and
   answers with one comment; a stage that fails on purpose (an invalid model name) reaches him
@@ -135,8 +135,9 @@ observable.
   commands.
 
 ### Step 3 — The pipeline moves itself
-- [ ] Factory identity: GitHub App installed on the product repo; the executor mints
-      installation tokens (O-10). Required, because label changes made with `GITHUB_TOKEN` do
+- [x] Factory identity (ADR-022): the agent account's classic token, executor only
+      (`scripts/setup-github.sh`); sandboxes without a GitHub login. A GitHub App from the second
+      product. Required, because label changes made with `GITHUB_TOKEN` do
       not trigger workflows.
 - [ ] Workflows: `factory-stage.yml` (label events), `factory-commands.yml`, from `main` only,
       never from a fork (ADR-014).
