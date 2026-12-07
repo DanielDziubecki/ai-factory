@@ -1,28 +1,30 @@
-# Allowed status transitions. Anything not listed is rejected by the stage executor.
-# `by`: who may perform it — a stage name, `human`, or `system` (deterministic code, no LLM).
+# Allowed status transitions. Anything not listed is rejected (`factory transition`,
+# src/Factory.Core/Transitions). Loading fails closed: every status must be a `status:*` label in
+# labels.yml and every `by` a role in models.yml, `human` or `system`.
+# `by`: who may perform it — a role from models.yml, `human`, or `system` (deterministic code, no LLM).
 # `on`: the outcome value that triggers it (from the stage's structured output).
 
 transitions:
   # triage of proposals
-  - {from: proposed,  to: planned,     by: triage,   on: accept}
-  - {from: proposed,  to: rejected,    by: triage,   on: duplicate}
-  - {from: proposed,  to: needs-human, by: triage,   on: escalate}
+  - {from: proposed,  to: planned,     by: triage,      on: accept}
+  - {from: proposed,  to: rejected,    by: triage,      on: duplicate}
+  - {from: proposed,  to: needs-human, by: triage,      on: escalate}
 
   # spec loop
-  - {from: planned,   to: refining,    by: system,   on: picked}       # scheduler picks next ticket (deps met, WIP limit)
-  - {from: refining,  to: critique,    by: refine,   on: done}
-  - {from: refining,  to: needs-human, by: refine,   on: escalate}
-  - {from: critique,  to: ready,       by: critique, on: approve}
-  - {from: critique,  to: refining,    by: critique, on: changes}      # bounded by budgets.spec_rounds
-  - {from: critique,  to: needs-human, by: critique, on: escalate}
+  - {from: planned,   to: refining,    by: system,      on: picked}       # scheduler picks next ticket (deps met, WIP limit)
+  - {from: refining,  to: critique,    by: refiner,     on: done}
+  - {from: refining,  to: needs-human, by: refiner,     on: escalate}
+  - {from: critique,  to: ready,       by: spec_critic, on: approve}
+  - {from: critique,  to: refining,    by: spec_critic, on: changes}      # bounded by budgets.spec_rounds
+  - {from: critique,  to: needs-human, by: spec_critic, on: escalate}
 
   # implementation loop
-  - {from: ready,     to: in-dev,      by: system,   on: picked}
-  - {from: in-dev,    to: in-review,   by: develop,  on: pr_opened}
-  - {from: in-dev,    to: needs-human, by: develop,  on: escalate}
-  - {from: in-review, to: in-dev,      by: review,   on: changes}      # bounded by budgets.review_rounds
-  - {from: in-review, to: ready-to-merge, by: system, on: checks_green_and_approved}
-  - {from: in-review, to: needs-human, by: review,   on: escalate}
+  - {from: ready,     to: in-dev,      by: system,      on: picked}
+  - {from: in-dev,    to: in-review,   by: developer,   on: pr_opened}
+  - {from: in-dev,    to: needs-human, by: developer,   on: escalate}
+  - {from: in-review, to: in-dev,      by: reviewer,    on: changes}      # bounded by budgets.review_rounds
+  - {from: in-review, to: ready-to-merge, by: system,   on: checks_green_and_approved}
+  - {from: in-review, to: needs-human, by: reviewer,    on: escalate}
 
   # merge and deploy (no LLM decides these)
   - {from: ready-to-merge, to: merged,      by: system, on: auto_merge}      # risk:low|medium and Jev's gate (ADR-013, attention.yml)
@@ -32,11 +34,14 @@ transitions:
   - {from: merged,         to: needs-human, by: system, on: rollback_failed}
 
   # human decisions (comment commands from FACTORY_HUMANS)
-  - {from: needs-human, to: planned,  by: human, on: approve}   # e.g. proposal or plan approved
+  - {from: needs-human, to: planned,  by: human, on: approve}   # e.g. proposal approved
   - {from: needs-human, to: refining, by: human, on: answer}    # answer resolves a spec question
   - {from: needs-human, to: in-dev,   by: human, on: answer}    # answer resolves a dev question
   - {from: needs-human, to: merged,   by: human, on: approve}   # high-risk merge approved
   - {from: needs-human, to: rejected, by: human, on: reject}
 
-# The executor remembers where an escalation came from (in the event log) and only allows
-# the needs-human exit that returns to that stage, or `rejected`.
+# Leaving needs-human also needs the escalation's origin: the status the issue was in when it
+# escalated, from the executor's own records (never from issue text). A human exit must return
+# there: to the origin itself, or to a status the origin moves to directly above (critique →
+# refining, in-review → in-dev, proposed → planned, ready-to-merge → merged). `rejected` is always
+# allowed; with an unknown origin it is the only exit.

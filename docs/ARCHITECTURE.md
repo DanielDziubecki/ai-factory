@@ -37,7 +37,14 @@ proposed ─► planned ─► refining ─► critique ─► ready ─► in-d
 * `in-dev` / `in-review`: implementation loop, bounded by `review_rounds`.
 * `ready-to-merge`: all required checks green, review approved.
 * `merged` / `deployed`: closed out by deploy pipeline and health checks.
-* `needs-human`: an escalation is open; the issue holds one question with a default.
+* `needs-human`: an escalation is open; the issue holds one question with a default. A human
+  exit must return to where the escalation came from (its origin, from the executor's records):
+  the origin itself or a status it moves to directly; `rejected` is always allowed, and is the
+  only exit when the origin is unknown.
+
+`factory transition --from --to --by --on [--origin]` checks one move (exit 0 allowed, 1
+rejected, 2 config error). Loading fails closed: every status must be a `status:*` label in
+`labels.yml` and every actor a role in `models.yml`, `human` or `system`.
 
 Other label families: `risk:low|medium|high`, `source:plan|agent|production|human`,
 `type:feature|bug|chore|spike`.
