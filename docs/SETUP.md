@@ -364,14 +364,16 @@ account; no sandbox holds a GitHub login.
 
 1. In a private browser window, log in to GitHub as the agent account (`ddagents-ai`). Settings →
    Developer settings → Personal access tokens → **Tokens (classic)** → Generate new token
-   (classic): note `factory-vps`, expiration 90 days, scope **`repo` only**. Copy it.
+   (classic). Not "Fine-grained tokens": those can't reach a repo the account only collaborates
+   on. Note `factory-vps`, expiration 90 days, and tick only **`public_repo`** (inside the `repo`
+   group; leave `repo` itself and everything else unticked). Copy it.
 2. On the VPS as `dev`, from `~/src/ai-factory`:
 
 ```bash
 bash scripts/setup-github.sh
 ```
 
-It asks for the token (not shown), refuses it unless the scope is exactly `repo`, it isn't your
+It asks for the token (not shown), refuses it unless the scope is exactly `public_repo` (or `repo`), it isn't your
 own account's, and it has write but not admin on every product repo; stores it in
 `~/.config/factory/github.env` (mode 600); shows its expiry date; and logs the agent out of
 GitHub in every sandbox. `--check` only reports. When the token nears its expiry, make a new one

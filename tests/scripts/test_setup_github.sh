@@ -11,7 +11,9 @@ sg() { (
 check "a classic token is recognised" sg valid_classic_token ghp_0123456789abcdefghijABCDEFGHIJ012345
 refuses "a fine-grained token is refused (it can't reach a collaborator's repo)" sg valid_classic_token github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz
 refuses "a token with a quote is refused (it goes into curl's config)" sg valid_classic_token 'ghp_0123456789abcdefghijABCDEFGHIJ0123"5'
-check "scope repo alone is accepted" sg scopes_ok "repo"
+check "scope public_repo alone is accepted" sg scopes_ok "public_repo"
+check "scope repo alone is accepted (private repos later)" sg scopes_ok "repo"
+refuses "public_repo plus workflow is refused" sg scopes_ok "public_repo, workflow"
 refuses "repo plus workflow is refused (it could change CI)" sg scopes_ok "repo, workflow"
 refuses "admin scopes are refused" sg scopes_ok "admin:org, repo"
 refuses "no scopes are refused" sg scopes_ok ""
