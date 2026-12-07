@@ -20,11 +20,11 @@ check "the runner's repo is the product's first REPOS entry" t_repo
 refuses "an unregistered product has no repo" sr product_repo no-such-product
 
 t_repo_not_run() {
-    local root="$TMP/runner-root"; mkdir -p "$root/products/evil" "$root/scripts"
-    cp "$ROOT/scripts/setup-runner.sh" "$root/scripts/"
-    printf 'REPOS="$(touch %s/pwned) x/y"\n' "$TMP" > "$root/products/evil/sandbox.env"
+    local fake="$TMP/runner-root"; mkdir -p "$fake/products/evil" "$fake/scripts"
+    cp "$ROOT/scripts/setup-runner.sh" "$fake/scripts/"
+    printf 'REPOS="$(touch %s/pwned) x/y"\n' "$TMP" > "$fake/products/evil/sandbox.env"
     # shellcheck source=/dev/null
-    ! ( source "$root/scripts/setup-runner.sh"; product_repo evil ) && [ ! -e "$TMP/pwned" ]
+    ! ( source "$fake/scripts/setup-runner.sh"; product_repo evil ) && [ ! -e "$TMP/pwned" ]
 }
 check "sandbox.env is read as data: a command in REPOS is refused, never run" t_repo_not_run
 
