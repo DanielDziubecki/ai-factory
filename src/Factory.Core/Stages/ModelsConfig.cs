@@ -91,4 +91,7 @@ public sealed class RoleConfig
 
     /// <summary>`plan` or `issue`: what the stage reads.</summary>
     public string Input { get; init; } = "issue";
+
+    /// <summary>`factory tick` runs this role on every issue in a status it moves from (ADR-023); off unless set.</summary>
+    public bool Tick { get; init; }
 }

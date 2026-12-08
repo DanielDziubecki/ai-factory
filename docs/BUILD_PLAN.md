@@ -140,8 +140,10 @@ observable.
       (`scripts/setup-github.sh`); sandboxes without a GitHub login. A GitHub App from the second
       product. Required, because label changes made with `GITHUB_TOKEN` do
       not trigger workflows.
-- [ ] Workflows: `factory-stage.yml` (label events), `factory-commands.yml`, from `main` only,
-      never from a fork (ADR-014).
+- [x] Workflows from `main` only, never from a fork (ADR-014): `factory-commands.yml` (comments) and
+      `factory-tick.yml` (every 15 minutes, `factory tick --apply`: scheduler, then refiner and
+      spec critic on the issues waiting for them; ADR-023 replaces the label-event
+      `factory-stage.yml`).
 - [x] Commands `/answer`, `/approve`, `/reject`, `/pick` from `FACTORY_HUMANS` only (moved from
       Step 2): `factory command`, with escalations logging their origin (`from_status`), called
       by the product template's `factory-commands.yml`. Running it needs the `factory` runner
@@ -157,11 +159,11 @@ observable.
       src/Factory.Core/Transitions); needs-human exits only back to the escalation's origin.
       Callers (the workflows and commands below) still have to use it.
 - [x] Scheduler: `factory schedule --product P --apply` moves planned tickets to `refining` in plan
-      order, dependencies merged, within `wip_refining` (by hand until a workflow or timer calls it).
-- [ ] Stages: refine (by hand: `factory stage refiner --issue N --post`, from `refining`, with its
-      milestone's tickets as context; the workflow still has to call it, and it reads no code until Pi's tool
-      flag is verified) and spec critique (by hand: `factory stage spec_critic --issue N --post`, from
-      `critique`, its verdict moves the issue, bounded by `spec_rounds`); plan critic; development (Pi on a worktree in the
+      order, dependencies merged, within `wip_refining` (`factory tick` calls it).
+- [ ] Stages: refine (`factory stage refiner --issue N --post`, from `refining`, with its
+      milestone's tickets as context; it reads no code until Pi's tool flag is verified) and spec
+      critique (`factory stage spec_critic --issue N --post`, from `critique`, its verdict moves the
+      issue, bounded by `spec_rounds`), both run by `factory tick`; plan critic; development (Pi on a worktree in the
       product's sandbox, tests first); review with the other model, bounded by `review_rounds`.
 - [ ] Proposals: agent outputs → `status:proposed` → triage → planned / needs-human; daily cap.
 - [ ] GitHub Projects board with a column per status.
