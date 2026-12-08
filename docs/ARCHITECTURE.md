@@ -109,9 +109,10 @@ Cap: `budgets.yml: proposals_per_day`.
   verified. `--post` comments the spec, then moves the label (`done` → `critique`; open
   questions → `needs-human`), then records the
   move. A run's event never records a move; whoever moves the label does, only once GitHub made it.
-* The injection gate (ADR-024) runs before every issue stage's model: Jev reads everything the
-  model would read and answers one typed question (attention.yml `stage_input.injection`). Only
-  a clear, confident no lets the model run; anything else moves the issue to `needs-human` by
+* The injection gate (ADR-024, ADR-025) runs before every issue stage's model: Jev reads
+  everything the model would read and answers one typed question (attention.yml
+  `stage_input.injection`, a `noul` or a `choice`). Only a clear no (and a confident one, when
+  Jev gives a confidence) lets the model run; anything else moves the issue to `needs-human` by
   `system`, flagged `flag:injection-suspected`, and no model sees the input. Jev unreachable:
   nothing runs, nothing moves. A model's own `injection_suspected` is shown as a warning only.
 * Spec critic (model B, `factory stage spec_critic --issue N [--post]`) works on an issue in
