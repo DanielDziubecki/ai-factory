@@ -136,6 +136,7 @@ public class TransitionResolveTests
     [Theory]
     [InlineData("refining", "answer", "refining")]
     [InlineData("critique", "answer", "refining")]
+    [InlineData("critique", "approve", "ready")]     // the spec approved over the critic's escalation
     [InlineData("in-dev", "answer", "in-dev")]
     [InlineData("in-review", "answer", "in-dev")]
     [InlineData("proposed", "approve", "planned")]
@@ -153,6 +154,7 @@ public class TransitionResolveTests
     [InlineData("refining", "approve")]     // a spec question needs an answer, not an approval
     [InlineData("in-dev", "approve")]
     [InlineData("proposed", "answer")]
+    [InlineData("in-review", "approve")]  // a reviewer's question can't approve the spec or merge
     [InlineData("ready-to-merge", "answer")]
     [InlineData(null, "approve")]          // unknown origin: only reject
     [InlineData(null, "answer")]

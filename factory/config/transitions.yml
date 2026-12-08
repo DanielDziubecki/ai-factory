@@ -38,6 +38,7 @@ transitions:
 
   # human decisions (comment commands from FACTORY_HUMANS)
   - {from: needs-human, to: planned,  by: human, on: approve}   # e.g. proposal approved
+  - {from: needs-human, to: ready,    by: human, on: approve}   # a spec approved after the critic escalated
   - {from: needs-human, to: refining, by: human, on: answer}    # answer resolves a spec question
   - {from: needs-human, to: in-dev,   by: human, on: answer}    # answer resolves a dev question
   - {from: needs-human, to: merged,   by: human, on: approve}   # high-risk merge approved
@@ -46,5 +47,5 @@ transitions:
 # Leaving needs-human also needs the escalation's origin: the status the issue was in when it
 # escalated, from the executor's own records (never from issue text). A human exit must return
 # there: to the origin itself, or to a status the origin moves to directly above (critique →
-# refining, in-review → in-dev, proposed → planned, ready-to-merge → merged). `rejected` is always
+# refining or ready, in-review → in-dev, proposed → planned, ready-to-merge → merged). `rejected` is always
 # allowed; with an unknown origin it is the only exit.
