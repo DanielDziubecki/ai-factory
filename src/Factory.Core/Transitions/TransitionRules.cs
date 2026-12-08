@@ -35,18 +35,28 @@ public sealed class TransitionRules
     private readonly HashSet<string> statuses;
     private readonly HashSet<string> actors;
 
-    private TransitionRules(IReadOnlyList<Transition> all, HashSet<string> statuses, HashSet<string> actors)
+    private readonly Dictionary<Transition, string> bounds;
+
+    private TransitionRules(IReadOnlyList<Transition> all, Dictionary<Transition, string> bounds, HashSet<string> statuses, HashSet<string> actors)
     {
         All = all;
+        this.bounds = bounds;
         this.statuses = statuses;
         this.actors = actors;
     }
 
     public IReadOnlyList<Transition> All { get; }
 
+    /// <summary>The budgets.yml <c>loops</c> key that bounds how often a move may repeat, or null if nothing bounds it.</summary>
+    public string? BoundOf(Transition t) => bounds.GetValueOrDefault(t);
+
+    /// <summary>Every <c>bound</c> named in transitions.yml.</summary>
+    public IReadOnlyCollection<string> Bounds => bounds.Values.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+
     /// <summary>
     /// Loads transitions.yml and checks it against the statuses in labels.yml and the roles in
-    /// models.yml (plus <c>human</c> and <c>system</c>), so a typo can't make a rule unreachable.
+    /// models.yml (plus <c>human</c> and <c>system</c>), so a typo can't make a rule unreachable,
+    /// and every <c>bound</c> against the loops in budgets.yml, so a typo can't make a loop endless.
     /// </summary>
     public static TransitionRules Load(FactoryPaths paths)
     {
@@ -54,7 +64,14 @@ public sealed class TransitionRules
         var actors = ModelsConfig.Load(Path.Combine(paths.Config, "models.yml")).Roles.Keys.ToHashSet(StringComparer.Ordinal);
         actors.Add(HumanActor);
         actors.Add(SystemActor);
-        return Parse(File.ReadAllText(Path.Combine(paths.Config, "transitions.yml")), statuses, actors);
+        var rules = Parse(File.ReadAllText(Path.Combine(paths.Config, "transitions.yml")), statuses, actors);
+        var loops = BudgetsConfig.Load(Path.Combine(paths.Config, "budgets.yml")).Loops;
+        foreach (var bound in rules.Bounds)
+        {
+            _ = loops.Rounds(bound);
+        }
+
+        return rules;
     }
 
     public static TransitionRules Parse(string yaml, IReadOnlySet<string> statuses, IReadOnlySet<string> actors)
@@ -80,6 +97,7 @@ public sealed class TransitionRules
         }
 
         var all = new List<Transition>(rows.Count);
+        var bounds = new Dictionary<Transition, string>();
         foreach (var (row, index) in rows.Select((r, i) => (r, i + 1)))
         {
             var t = new Transition(
@@ -102,10 +120,29 @@ public sealed class TransitionRules
                 throw new FormatException($"transitions.yml row {index}: '{t.From}' to itself is not a move");
             }
 
+            if (row.Bound is { } bound)
+            {
+                if (string.IsNullOrWhiteSpace(bound))
+                {
+                    throw new FormatException($"transitions.yml row {index}: an empty 'bound'");
+                }
+
+                bounds[t] = bound;
+            }
+
             all.Add(t);
         }
 
-        return new TransitionRules(all, statuses.ToHashSet(StringComparer.Ordinal), actors.ToHashSet(StringComparer.Ordinal));
+        // a bound on one copy of a row bounds every copy: a duplicate without it can't unbind the move
+        foreach (var (row, index) in rows.Select((r, i) => (r, i + 1)))
+        {
+            if (row.Bound is { } b && bounds[new Transition(row.From!, row.To!, row.By!, row.On!)] != b)
+            {
+                throw new FormatException($"transitions.yml row {index}: the same move has two different bounds");
+            }
+        }
+
+        return new TransitionRules(all, bounds, statuses.ToHashSet(StringComparer.Ordinal), actors.ToHashSet(StringComparer.Ordinal));
     }
 
     /// <summary>The bare names of the <c>status:*</c> labels in labels.yml.</summary>
@@ -236,6 +273,7 @@ public sealed class TransitionRules
         public string? To { get; set; }
         public string? By { get; set; }
         public string? On { get; set; }
+        public string? Bound { get; set; }
     }
 
     private sealed class LabelsDto

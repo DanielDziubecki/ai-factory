@@ -6,14 +6,18 @@ namespace Factory.Core.Stages;
 
 /// <summary>
 /// A stage's validated output as Markdown for a GitHub issue. Knows the factory's own schemas
-/// (plan, escalation); anything else is shown as JSON. Model text is masked for secrets.
+/// (plan, spec, critique, escalation); anything else is shown as JSON. Model text is masked for secrets.
 /// </summary>
 public static class OutputMarkdown
 {
     public static string Render(string role, JsonObject output, string? traceId)
     {
         var sb = new StringBuilder();
-        if (output["escalation"] is JsonObject escalation)
+        if (output["verdict"] is JsonValue && output["findings"] is JsonArray findings)
+        {
+            Critique(sb, findings, output);
+        }
+        else if (output["escalation"] is JsonObject escalation)
         {
             Escalation(sb, escalation);
         }
@@ -115,7 +119,51 @@ public static class OutputMarkdown
         }
     }
 
+    private static readonly string[] Severities = ["blocker", "major", "minor"];
+
+    /// <summary>A critic's verdict (critique.schema.json): its findings, worst first, and the one question when it escalates.</summary>
+    private static void Critique(StringBuilder sb, JsonArray findings, JsonObject output)
+    {
+        var verdict = S(output, "verdict") switch
+        {
+            "approve" => "approved",
+            "changes" => "changes requested",
+            "escalate" => "a human decides",
+            var other => other,
+        };
+        sb.AppendLine(CultureInfo.InvariantCulture, $"## Critique: {verdict}").AppendLine();
+        var all = findings.OfType<JsonObject>()
+            .OrderBy(f => Array.IndexOf(Severities, S(f, "severity")) is var i and >= 0 ? i : Severities.Length)
+            .ToList();
+        if (all.Count == 0)
+        {
+            sb.AppendLine("No findings.").AppendLine();
+        }
+        else
+        {
+            sb.AppendLine("| Severity | Finding | Suggestion |").AppendLine("| --- | --- | --- |");
+            foreach (var f in all)
+            {
+                sb.AppendLine(CultureInfo.InvariantCulture, $"| {Cell(S(f, "severity"))} | {Cell(S(f, "issue"))} | {Cell(S(f, "suggestion"))} |");
+            }
+
+            sb.AppendLine();
+        }
+
+        if (output["risk_raise"] is JsonValue)
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"**Risk raised to:** {S(output, "risk_raise")}").AppendLine();
+        }
+
+        if (output["escalation"] is JsonObject escalation)
+        {
+            sb.AppendLine("Answer with `/answer <text>` (or `/pick <n>`).").AppendLine();
+            Escalation(sb, escalation);
+        }
+    }
+
     private static void Escalation(StringBuilder sb, JsonObject e)
+
     {
         sb.AppendLine(CultureInfo.InvariantCulture, $"## Question: {S(e, "question")}").AppendLine();
         var recommended = e["recommended"]?.GetValue<int>() ?? 0;

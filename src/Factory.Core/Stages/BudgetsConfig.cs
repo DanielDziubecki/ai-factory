@@ -34,7 +34,28 @@ public sealed class RateLimitsConfig
     public int WipRefining { get; init; }
 }
 
+/// <summary>budgets.yml `loops`: how often each loop may go round before a human decides.</summary>
 public sealed class LoopsConfig
 {
+    /// <summary>Refine ↔ critique rounds: the critic asking for changes in the last one escalates instead.</summary>
+    public int SpecRounds { get; init; }
+    public int PlanRounds { get; init; }
+    public int ReviewRounds { get; init; }
     public int OutputRetries { get; init; } = 1;
+
+    /// <summary>
+    /// The limit a transitions.yml <c>bound</c> names. Fails closed: an unknown key, or a limit
+    /// that isn't positive, throws rather than leaving a loop unbounded.
+    /// </summary>
+    public int Rounds(string key)
+    {
+        var limit = key switch
+        {
+            "spec_rounds" => SpecRounds,
+            "plan_rounds" => PlanRounds,
+            "review_rounds" => ReviewRounds,
+            _ => throw new FormatException("transitions.yml: a bound is not a round limit in budgets.yml loops (spec_rounds, plan_rounds or review_rounds)"),
+        };
+        return limit > 0 ? limit : throw new FormatException($"budgets.yml: loops.{key} must be a positive number of rounds");
+    }
 }
