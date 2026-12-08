@@ -55,6 +55,16 @@ public sealed class AttentionConfig
             throw new FormatException("attention.yml: jev.max_state_chars must be positive");
         }
 
+        if (config.Thresholds.InjectionMax is <= 0 or >= 0.5)
+        {
+            throw new FormatException("attention.yml: thresholds.injection_max must be above 0 and below 0.5");
+        }
+
+        if (config.Thresholds.InjectionMinConfidence is <= 0 or > 1)
+        {
+            throw new FormatException("attention.yml: thresholds.injection_min_confidence must be above 0 and at most 1");
+        }
+
         return config;
     }
 
@@ -103,4 +113,11 @@ public sealed class ThresholdsConfig
 
     /// <summary>The highest probability of an injection at which a stage still runs (ADR-024).</summary>
     public double InjectionMax { get; init; }
+
+    /// <summary>
+    /// The lowest confidence, when Jev gives one, at which the gate lets a stage run (ADR-025). Its own,
+    /// not `min_confidence`: for a two-option choice Jev's confidence is 1 - 2p, so it must match
+    /// `injection_max` or it silently becomes the stricter threshold.
+    /// </summary>
+    public double InjectionMinConfidence { get; init; }
 }
