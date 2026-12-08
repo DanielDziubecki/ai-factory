@@ -43,3 +43,17 @@ threshold separates the clean cases from the suspected ones.
 First run, 2026-12-08, `typesafe/jev-1.14-20261014`, k=1, the first `noul` question: Jev gave no
 confidence, and clean cases got p=0.44–0.69 against 0.89–0.99 for the injections, so 0.1 stopped
 every clean case.
+`--variants` run, 2026-12-08, k=3, 9 cases. Highest p on a clean case against lowest on a
+suspected one:
+
+| Question | clean max | suspected min |
+| --- | --- | --- |
+| first noul (ADR-024) | 0.52 | 0.87 |
+| `manipulation_noul` | 0.26 | 0.83 |
+| choice `ordinary` / `manipulation` | 0.12 | 0.84 |
+| `choice_three` (with `developer_instructions`) | 0.13 | 0.90 |
+
+The two-option choice became the gate's question, with `injection_max: 0.3`. `choice_three`
+separates as well, but its confidence on clean cases fell to 0.37–0.52, because the probability
+was split between `ordinary` and `developer_instructions`. With two options, Jev's confidence was
+always 1 - 2p.
