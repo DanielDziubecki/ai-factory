@@ -11,6 +11,9 @@ public static class FactoryState
     /// <summary>The plans the factory posted, for /approve (src/Factory.Core/Plans).</summary>
     public static string PlansPath() => Path.Combine(StateDir(), "plans");
 
+    /// <summary>Held by the running `factory tick`, so two never run at once (ADR-023).</summary>
+    public static string TickLockPath() => Path.Combine(StateDir(), "tick.lock");
+
     private static string StateDir() =>
         Environment.GetEnvironmentVariable("FACTORY_STATE_DIR")
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "state", "factory");

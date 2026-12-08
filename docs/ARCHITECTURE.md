@@ -5,7 +5,7 @@
 | Component | Runs where | Responsibility |
 | --- | --- | --- |
 | GitHub (public repos, ADR-014; private evals repo) | GitHub | System of record: issues = tickets, labels = state, PRs = deliverables, Projects = board |
-| Factory runner | VPS, self-hosted GitHub Actions runner (label `factory`) | Executes stage workflows triggered by label and comment events |
+| Factory runner | VPS, self-hosted GitHub Actions runner (label `factory`) | Runs `factory-tick.yml` every 15 minutes (stages, ADR-023) and `factory-commands.yml` on comments |
 | Stage executor (`factory stage`, Phase 2 step 1) | VPS, outside every sandbox, as the factory's user (ADR-017) | Loads role prompt, schema and config; runs the model work inside the product's sandbox (`incus exec … pi -p`); validates the output; writes the event log and the Langfuse trace; moves the label |
 | Agent harness | VPS, inside the product's Incus sandbox (ADR-011) | Pi headless (`pi -p --mode json`) with the `claude-code` and `openai-codex` providers on Daniel's subscriptions (ADR-010); Locus for develop/review/iterate (O-5) |
 | Network allowlist | VPS (tinyproxy + Incus ACL) | Sandboxes reach only allowlisted hosts (ADR-011) |
@@ -94,6 +94,10 @@ Cap: `budgets.yml: proposals_per_day`.
   tickets and their dependencies come from the factory's plan records, never from issue text,
   so an issue the factory didn't create from a plan is never picked. Each move is an event
   (`stage: schedule`). Without `--apply` it only shows what it would do.
+* `factory tick` (ADR-023) drives the loop: every 15 minutes it runs the scheduler, then the
+  refiner on each issue in `refining` and the spec critic on each in `critique` (roles marked
+  `tick: true` in `models.yml`), one step per issue, one tick at a time, within the daily run
+  limit. An issue whose last run of that role failed waits for a human.
 * Refiner (model A) writes the spec into the issue: acceptance criteria (Given/When/Then),
   test plan, affected modules, open questions, proposed risk tier
   (`schemas/refined-spec.schema.json`). `factory stage refiner --issue N [--post]` works only on
@@ -195,9 +199,9 @@ command posted while one runs and another waits cancels the waiting one.
 ## 6. Data flow of one stage run
 
 ```
-GitHub event (label/comment)
-  → workflow on self-hosted runner (checks actor, concurrency per issue)
-    → factory stage <name> --issue N
+factory-tick.yml (schedule) on the self-hosted runner (one tick at a time)
+  → factory tick: scheduler, then per open issue whose status a tick role leaves
+    → factory stage <name> --issue N --post
         1. load config + prompt + schema
         2. fetch issue/PR via gh (read-only token)
         3. wrap all fetched text as untrusted data

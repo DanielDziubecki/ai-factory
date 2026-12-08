@@ -311,6 +311,22 @@ With `--post` it comments the critique and moves the issue: `approve` to `status
 After `budgets.yml: loops.spec_rounds` rounds without approval it goes to `status:needs-human`
 with `flag:budget-exceeded`; `/answer` sends it back for more rounds, `/reject` ends it.
 
+**The tick (ADR-023)** does the three steps above on its own: the scheduler, then the refiner on
+every issue in `refining` and the spec critic on every issue in `critique`, one step per issue.
+See what it would do, then let it (the product repo's `factory-tick.yml` runs the second line
+every 15 minutes, §13):
+
+```bash
+dotnet run --project src/Factory.Cli -- tick --product <product>
+```
+
+```bash
+dotnet run --project src/Factory.Cli -- tick --product <product> --apply
+```
+
+An issue whose last run had no valid output waits (the tick says so) until you run that stage by
+hand or move the issue; at the daily run limit the tick stops until tomorrow.
+
 **Langfuse traces (ADR-015, ADR-020).** In your Langfuse project `ai-factory` (EU region, Hobby),
 under Settings → API Keys, create a key with the permission **Application** (it sends traces
 and can't read them) and an expiry of one year; the read-only Viewer key comes with
@@ -446,3 +462,8 @@ gh variable set FACTORY_HUMANS --repo DanielDziubecki/job-radar --body '["Daniel
 
 4. Add `.github/workflows/factory-commands.yml` from `templates/product-repo` to the product repo
    by PR. Repos made by `bootstrap-product.sh` from now on have it already.
+
+5. The same way, add `.github/workflows/factory-tick.yml`: from then on the runner runs
+   `factory tick --apply` every 15 minutes (ADR-023). To run one now: the product repo → Actions →
+   factory-tick → **Run workflow**. Its log is the tick's output. GitHub turns schedules off after
+   60 days without commits; running it by hand turns them back on.

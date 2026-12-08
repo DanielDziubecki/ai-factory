@@ -47,3 +47,18 @@ t_cmd_guards() {
 check "factory-commands: main only, FACTORY_HUMANS only, one run per issue" t_cmd_guards
 t_cmd_body_on_stdin() { grep -q '"\$BODY" | dotnet run' "$CMD_WF" && grep -q -- '--body -' "$CMD_WF" && grep -q -- '--repo "\$REPO"' "$CMD_WF"; }
 check "factory-commands passes the comment on stdin and names the repo" t_cmd_body_on_stdin
+
+TICK_WF="$ROOT/templates/product-repo/.github/workflows/factory-tick.yml"
+t_tick_triggers() {
+    awk '/^on:/{on=1; next} on && /^[^ ]/{on=0} on && /^  [a-z_]+:/{print $1}' "$TICK_WF" | sort | tr '\n' ' ' | grep -qx 'schedule: workflow_dispatch: '
+}
+check "factory-tick runs on a schedule or by hand only, never on GitHub text" t_tick_triggers
+t_tick_no_token() { grep -qx 'permissions: {}' "$TICK_WF" && ! grep -q 'actions/checkout' "$TICK_WF" && ! grep -q 'uses:' "$TICK_WF"; }
+check "factory-tick gives the job no GITHUB_TOKEN rights and checks nothing out" t_tick_no_token
+t_tick_guards() {
+    grep -q "if: github.ref == 'refs/heads/main'" "$TICK_WF" \
+        && grep -q 'group: factory-tick$' "$TICK_WF" \
+        && grep -q 'cancel-in-progress: false' "$TICK_WF" \
+        && grep -q -- 'tick --root "\$root" --product "\$product" --repo "\$REPO" --apply' "$TICK_WF"
+}
+check "factory-tick: main only, one at a time, names its repo" t_tick_guards

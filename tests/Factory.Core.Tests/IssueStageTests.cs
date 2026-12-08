@@ -140,14 +140,14 @@ public sealed class IssueStageTests : IDisposable
     [Fact]
     public async Task Applying_comments_then_moves_the_label_then_records_the_move()
     {
-        var gh = new Gh("");
+        var gh = new Gh(IssueJson("OPEN", "status:refining"));
 
         await Stage(gh).ApplyAsync("o/shop", 7, "refiner", "refining", Move("done", "critique"), "## Spec", CancellationToken.None);
 
-        Assert.Equal(["comment", "edit"], gh.Calls.Select(c => c[1]));
-        Assert.Equal(["issue", "comment", "7", "--repo", "o/shop", "--body-file", "-"], gh.Calls[0]);
-        Assert.Equal("## Spec", gh.Stdins[0]);
-        Assert.Equal(["issue", "edit", "7", "--repo", "o/shop", "--remove-label", "status:refining", "--add-label", "status:critique"], gh.Calls[1]);
+        Assert.Equal(["view", "comment", "edit"], gh.Calls.Select(c => c[1]));   // the issue is read again first
+        Assert.Equal(["issue", "comment", "7", "--repo", "o/shop", "--body-file", "-"], gh.Calls[1]);
+        Assert.Equal("## Spec", gh.Stdins[1]);
+        Assert.Equal(["issue", "edit", "7", "--repo", "o/shop", "--remove-label", "status:refining", "--add-label", "status:critique"], gh.Calls[2]);
         var e = JsonNode.Parse(File.ReadAllLines(Events.Path).Single())!.AsObject();
         Assert.Equal("refiner", e["stage"]!.GetValue<string>());
         Assert.Equal("done", e["outcome"]!.GetValue<string>());
@@ -160,20 +160,21 @@ public sealed class IssueStageTests : IDisposable
     [Fact]
     public async Task An_escalation_is_flagged_and_records_its_origin_for_the_answer()
     {
-        var gh = new Gh("");
+        var gh = new Gh(IssueJson("OPEN", "status:refining"));
 
         await Stage(gh).ApplyAsync("o/shop", 7, "refiner", "refining", Move("escalate", "needs-human", IssueStage.InjectionLabel), "## Spec", CancellationToken.None);
 
-        Assert.Equal(["--add-label", "flag:injection-suspected"], gh.Calls[1].Skip(9));
+        Assert.Equal(["--add-label", "flag:injection-suspected"], gh.Calls[2].Skip(9));
         Assert.Equal("refining", new EventReader(Events.Path).OriginOf("o/shop", 7));   // /answer goes back to refining
     }
 
     [Theory]
-    [InlineData("comment", 1)]
-    [InlineData("edit", 2)]
+    [InlineData("view", 1)]
+    [InlineData("comment", 2)]
+    [InlineData("edit", 3)]
     public async Task A_failed_step_records_no_move(string failing, int calls)
     {
-        var gh = new Gh("") { Fail = failing };
+        var gh = new Gh(IssueJson("OPEN", "status:refining")) { Fail = failing };
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             Stage(gh).ApplyAsync("o/shop", 7, "refiner", "refining", Move("done", "critique"), "## Spec", CancellationToken.None));
@@ -181,6 +182,22 @@ public sealed class IssueStageTests : IDisposable
         Assert.Equal(calls, gh.Calls.Count);          // a failed comment moves no label
         Assert.False(File.Exists(Events.Path));
         Assert.DoesNotContain("ghp_", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("CLOSED", "status:refining")]
+    [InlineData("OPEN", "status:rejected")]                     // a human /reject while the stage ran
+    [InlineData("OPEN", "status:refining,status:ready")]
+    public async Task An_issue_that_moved_while_the_stage_ran_gets_nothing(string state, string labels)
+    {
+        var gh = new Gh(IssueJson(state, labels.Split(',')));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Stage(gh).ApplyAsync("o/shop", 7, "refiner", "refining", Move("done", "critique"), "## Spec", CancellationToken.None));
+
+        Assert.Equal(["view"], gh.Calls.Select(c => c[1]));
+        Assert.False(File.Exists(Events.Path));
+        Assert.DoesNotContain("rejected", ex.Message, StringComparison.Ordinal);   // labels are never quoted
     }
 
     [Fact]
