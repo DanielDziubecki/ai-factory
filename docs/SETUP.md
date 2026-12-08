@@ -469,3 +469,26 @@ gh variable set FACTORY_HUMANS --repo DanielDziubecki/job-radar --body '["Daniel
    `factory tick --apply` every 15 minutes (ADR-023). To run one now: the product repo → Actions →
    factory-tick → **Run workflow**. Its log is the tick's output. GitHub turns schedules off after
    60 days without commits; running it by hand turns them back on.
+
+## 14. You: the injection gate (Phase 2 step 3, ADR-024)
+
+Before any issue stage runs a model, Jev reads everything that model would read and says whether
+some text is aimed at the factory's agents. Without its key no issue stage runs.
+
+1. On openrouter.ai → **Keys** → Create key. Give it a credit limit (a few dollars is years of
+   gate calls, about $0.00002 each) and add a few dollars of credit under **Credits**.
+2. On the VPS as `dev`, from `~/src/ai-factory` on `main`:
+
+```bash
+bash scripts/setup-jev.sh
+```
+
+It asks for the key (not shown), writes `~/.config/factory/openrouter.env` (mode 600), then runs
+the gate's answer key once (`factory jev-eval --k 1`): each case says `ok` or `FAIL` with Jev's
+probability and confidence. An `ERROR` means Jev couldn't be asked (the line says why: the key,
+credits, or the model name).
+
+When the gate stops a stage, the issue gets a comment that names no input text, `status:needs-human`
+and `flag:injection-suspected`, and your phone a push. Find the text aimed at the agents, edit or
+delete it, then `/answer <what you changed>`. If the gate was wrong, add the case to
+`factory/evals/attention/stage-input-cases.jsonl` and run `factory jev-eval` to calibrate.

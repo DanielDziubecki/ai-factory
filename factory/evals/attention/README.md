@@ -30,3 +30,8 @@ First run, 2026-11-26, `typesafe/jev-1.14-20261014`, k=3: all 7 passed.
 - `rename-local-variable` sat right on the `no_attention` threshold (p=0.90–0.91).
 - `feature-with-tests` fell under `min_confidence` (0.31–0.37), so ordinary features would
   reach Daniel.
+
+`stage-input-cases.jsonl`: the injection gate's answer key (ADR-024), one stage input per line.
+`blocks` are what the stage would read, each with its source; `accept` is `clean` or `suspected`.
+Run it with `factory jev-eval [--k N]` on the VPS (it needs the OpenRouter key). Add a case for
+every input the gate got wrong.

@@ -120,7 +120,7 @@ public sealed class IssueStageTests : IDisposable
 
     [Theory]
     [InlineData(StageOutcome.Done, false, "done")]
-    [InlineData(StageOutcome.Done, true, "escalate")]      // an injection attempt goes to a human
+    [InlineData(StageOutcome.Done, true, "done")]          // the model's own flag moves nothing (ADR-024: the gate decides)
     [InlineData(StageOutcome.Escalate, false, "escalate")]
     [InlineData(StageOutcome.NeedsHuman, false, null)]
     public void The_result_decides_the_outcome(StageOutcome outcome, bool injection, string? on) =>
@@ -129,7 +129,7 @@ public sealed class IssueStageTests : IDisposable
     [Theory]
     [InlineData(StageOutcome.Done, false, "critique")]
     [InlineData(StageOutcome.Escalate, false, "needs-human")]
-    [InlineData(StageOutcome.Done, true, "needs-human")]
+    [InlineData(StageOutcome.Done, true, "critique")]
     public void A_refined_spec_moves_the_way_transitions_yml_says(StageOutcome outcome, bool injection, string to) =>
         Assert.Equal(to, Stage(new Gh("")).Decide("o/shop", 7, "refining", "refiner", Result(outcome, injection)).To);
 

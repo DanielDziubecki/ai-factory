@@ -15,6 +15,7 @@ namespace Factory.Cli;
 /// factory command --product NAME --issue N --author LOGIN [--repo R] [--body FILE|-] [--dry-run]    (ARCHITECTURE §4)
 /// factory schedule --product NAME [--apply] [--root DIR]                              (planned → refining)
 /// factory tick --product NAME [--repo R] [--apply] [--root DIR]                     (ADR-023)
+/// factory jev-eval [--cases FILE] [--k N] [--root DIR]                              (ADR-024)
 /// </summary>
 public static class Program
 {
@@ -40,6 +41,7 @@ public static class Program
                 "command" => await CommandCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "schedule" => await ScheduleCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "tick" => await TickCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
+                "jev-eval" => await JevEvalCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 _ => Usage(),
             };
         }
@@ -108,6 +110,7 @@ public static class Program
               factory command --product NAME --issue N --author LOGIN [--repo OWNER/NAME] [--body FILE|-] [--dry-run] [--root DIR]
               factory schedule --product NAME [--apply] [--root DIR]
               factory tick --product NAME [--repo OWNER/NAME] [--apply] [--root DIR]
+              factory jev-eval [--cases FILE] [--k N] [--root DIR]
             """);
         return 2;
     }

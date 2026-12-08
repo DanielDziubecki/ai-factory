@@ -17,9 +17,11 @@ transitions:
   - {from: planned,   to: refining,    by: system,      on: picked}       # scheduler picks next ticket (deps met, WIP limit)
   - {from: refining,  to: critique,    by: refiner,     on: done}
   - {from: refining,  to: needs-human, by: refiner,     on: escalate}
+  - {from: refining,  to: needs-human, by: system,      on: injection_suspected}   # the injection gate, before any model runs (ADR-024)
   - {from: critique,  to: ready,       by: spec_critic, on: approve}
   - {from: critique,  to: refining,    by: spec_critic, on: changes, bound: spec_rounds}   # the last round escalates instead
   - {from: critique,  to: needs-human, by: spec_critic, on: escalate}
+  - {from: critique,  to: needs-human, by: system,      on: injection_suspected}
 
   # implementation loop
   - {from: ready,     to: in-dev,      by: system,      on: picked}

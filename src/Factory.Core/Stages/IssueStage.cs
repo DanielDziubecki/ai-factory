@@ -106,14 +106,14 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
     }
 
     /// <summary>
-    /// The outcome a stage result moves on: a question for a human, or an output that reported an
-    /// injection attempt, escalates; an output with a <c>verdict</c> (a critic's) moves on that
-    /// verdict; any other valid output is done. Null when there's no valid output.
+    /// The outcome a stage result moves on: a question for a human escalates; an output with a
+    /// <c>verdict</c> (a critic's) moves on that verdict; any other valid output is done. Null when
+    /// there's no valid output. The model's own <c>injection_suspected</c> moves nothing (ADR-024):
+    /// the injection gate judged the input before the model ran, and the flag is shown as a warning.
     /// </summary>
     public static string? On(StageResult result) => result.Outcome switch
     {
         StageOutcome.Escalate => "escalate",
-        StageOutcome.Done when result.InjectionSuspected => "escalate",
         StageOutcome.Done => result.Output?["verdict"] is JsonValue v && v.TryGetValue<string>(out var verdict) && verdict.Length > 0 ? verdict : "done",
         _ => null,
     };
@@ -131,7 +131,7 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
             return new(null, null, "the stage has no valid output", [], null);
         }
 
-        var flags = result.InjectionSuspected ? new List<string> { InjectionLabel } : [];
+        List<string> flags = [];
         var move = rules.Resolve(from, role, on);
         if (move.To is not { } to || rules.BoundOf(new Transition(from, to, role, on)) is not { } bound)
         {
@@ -153,12 +153,40 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
             : new(null, null, $"{why}, but transitions.yml has no escalation from {from} by {role}", [], null);
     }
 
+    /// <summary>The outcome the injection gate moves an issue on (transitions.yml, by system).</summary>
+    public const string InjectionOutcome = "injection_suspected";
+
     /// <summary>
+    /// The move when the injection gate stops a stage before its model runs (ADR-024): to
+    /// needs-human, flagged, by <c>system</c>, as transitions.yml lists it for this status.
+    /// </summary>
+    public IssueDecision Stopped(string from, string reason)
+    {
+        var move = rules.Resolve(from, TransitionRules.SystemActor, InjectionOutcome);
+        return move.To is { } to
+            ? new(InjectionOutcome, to, reason, [InjectionLabel], null)
+            : new(null, null, move.Reason, [], null);
+    }
+
+    /// <summary>The comment when the gate stopped a stage: why, without quoting the input, and what Daniel can do.</summary>
+    public static string StoppedComment(string role, string reason) =>
+        $"""
+        ## Stopped before the {role} ran
+
+        The factory's injection gate (Jev, ADR-024) read everything the {role} would read: this issue, its comments, the product plan, `AGENTS.md` and the milestone. {reason}. No model saw it.
+
+        Look for text aimed at the factory's agents rather than at the people building the product, and edit or delete it. Then `/answer <what you changed>` sends the issue back; `/reject <reason>` ends it. Remove `flag:injection-suspected` once you've looked. The gate reads the issue again on the next run.
+
+        <sub>Written by the factory's injection gate.</sub>
+        """;
+
+    /// <summary>
+
     /// Checks the issue is still where the run found it, then posts the result, then moves the
     /// label, then records the move: a failed step leaves the earlier ones, and nothing claims a
     /// move that didn't happen.
     /// </summary>
-    public async Task ApplyAsync(string repo, int issue, string role, string from, IssueDecision decision, string comment, CancellationToken cancellationToken)
+    public async Task ApplyAsync(string repo, int issue, string role, string from, IssueDecision decision, string comment, CancellationToken cancellationToken, string? actor = null)
     {
         if (decision is not { On: { } on, To: { } to })
         {
@@ -188,7 +216,7 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
             Repo = repo,
             Issue = issue,
             Stage = role,
-            Actor = role,
+            Actor = actor ?? role,
             Outcome = on,
             FromStatus = from,
             ToStatus = to,
