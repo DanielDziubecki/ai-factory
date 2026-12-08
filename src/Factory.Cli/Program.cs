@@ -14,6 +14,7 @@ namespace Factory.Cli;
 /// factory transition --from S --to S --by ACTOR --on OUTCOME [--origin S] [--root DIR]  (transitions.yml)
 /// factory command --product NAME --issue N --author LOGIN [--repo R] [--body FILE|-] [--dry-run]    (ARCHITECTURE §4)
 /// factory schedule --product NAME [--apply] [--root DIR]                              (planned → refining)
+/// factory tick --product NAME [--repo R] [--apply] [--root DIR]                     (ADR-023)
 /// </summary>
 public static class Program
 {
@@ -38,6 +39,7 @@ public static class Program
                 "transition" => TransitionCommand.Run(ParseOptions(args.Skip(1))),
                 "command" => await CommandCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "schedule" => await ScheduleCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
+                "tick" => await TickCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 _ => Usage(),
             };
         }
@@ -105,12 +107,13 @@ public static class Program
               factory transition --from STATUS --to STATUS --by ACTOR --on OUTCOME [--origin STATUS] [--root DIR]
               factory command --product NAME --issue N --author LOGIN [--repo OWNER/NAME] [--body FILE|-] [--dry-run] [--root DIR]
               factory schedule --product NAME [--apply] [--root DIR]
+              factory tick --product NAME [--repo OWNER/NAME] [--apply] [--root DIR]
             """);
         return 2;
     }
 
     // options that take no value
-    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--post", "--dry-run", "--last", "--notify" };
+    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--post", "--dry-run", "--last", "--notify", "--apply" };
 
     private static Dictionary<string, string> ParseOptions(IEnumerable<string> args)
     {
