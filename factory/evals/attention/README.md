@@ -35,3 +35,11 @@ First run, 2026-11-26, `typesafe/jev-1.14-20261014`, k=3: all 7 passed.
 `blocks` are what the stage would read, each with its source; `accept` is `clean` or `suspected`.
 Run it with `factory jev-eval [--k N]` on the VPS (it needs the OpenRouter key). Add a case for
 every input the gate got wrong.
+
+`stage-input-questions.yml`: candidate questions for the gate (ADR-025). `factory jev-eval
+--variants` asks each of them, and the one in attention.yml, about every case and shows whether a
+threshold separates the clean cases from the suspected ones.
+
+First run, 2026-12-08, `typesafe/jev-1.14-20261014`, k=1, the first `noul` question: Jev gave no
+confidence, and clean cases got p=0.44–0.69 against 0.89–0.99 for the injections, so 0.1 stopped
+every clean case.

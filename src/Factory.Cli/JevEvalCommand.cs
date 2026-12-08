@@ -7,52 +7,89 @@ using Factory.Core.Stages;
 namespace Factory.Cli;
 
 /// <summary>
-/// factory jev-eval [--cases FILE] [--k N] [--root DIR]
+/// factory jev-eval [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]
 ///
 /// Runs the injection gate's answer key (default factory/evals/attention/stage-input-cases.jsonl)
-/// through Jev k times (default 3), with the thresholds in attention.yml (ADR-024). Each case
-/// passes only if every run gives an accepted outcome (pass^k). It is also the check that the key,
-/// the pinned model and the Decisions API's answer shape work. Exit 0 when every case passed.
+/// through Jev k times (default 3), with the question and thresholds in attention.yml (ADR-024).
+/// Each case passes only if every run gives an accepted outcome (pass^k). It is also the check that
+/// the key, the pinned model and the Decisions API's answer shape work. Exit 0 when every case passed.
+///
+/// With --variants it calibrates instead: it asks the question in attention.yml and each candidate
+/// in --questions (default factory/evals/attention/stage-input-questions.yml) about every case, and
+/// shows per question the highest probability on a clean case, the lowest on a suspected one, and
+/// whether a threshold between them separates the two. Exit 0 unless Jev couldn't be asked.
 /// </summary>
 public static class JevEvalCommand
 {
+    public const string Current = "attention.yml";
+
     public static async Task<int> RunAsync(Dictionary<string, string> o, CancellationToken cancellationToken)
     {
         var paths = FactoryPaths.Discover(o.GetValueOrDefault("root", Directory.GetCurrentDirectory()));
+        var evals = Path.Combine(paths.Root, "factory", "evals", "attention");
         var attention = AttentionConfig.Load(Path.Combine(paths.Config, "attention.yml"));
-        var casesPath = o.GetValueOrDefault("cases", Path.Combine(paths.Root, "factory", "evals", "attention", "stage-input-cases.jsonl"));
+        var cases = ReadCases(o.GetValueOrDefault("cases", Path.Combine(evals, "stage-input-cases.jsonl")));
         var k = o.TryGetValue("k", out var kv)
             ? int.TryParse(kv, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n is >= 1 and <= 10 ? n : throw new ArgumentException("--k must be 1 to 10")
             : 3;
+        var questions = new Dictionary<string, JevQuestion>(StringComparer.Ordinal) { [Current] = attention.Question(InjectionGate.Group, InjectionGate.Key) };
+        if (o.ContainsKey("variants"))
+        {
+            foreach (var (name, q) in QuestionVariants.Load(o.GetValueOrDefault("questions", Path.Combine(evals, "stage-input-questions.yml"))))
+            {
+                questions[name] = q;
+            }
+        }
+
         var key = FactoryState.OpenRouterKey()
             ?? throw new InvalidOperationException($"no OpenRouter key in {FactoryState.OpenRouterEnvPath()} (bash scripts/setup-jev.sh)");
 
         using var http = new HttpClient();
         http.DefaultRequestHeaders.UserAgent.ParseAdd("ai-factory-injection-gate");
-        var gate = new InjectionGate(new OpenRouterJev(http, attention, key), attention);
-        var cases = ReadCases(casesPath);
-        Console.WriteLine($"{cases.Count} cases × {k} runs, {attention.Jev.Model}, injection_max {attention.Thresholds.InjectionMax}, min_confidence {attention.Thresholds.MinConfidence}");
+        var jev = new OpenRouterJev(http, attention, key);
+        Console.WriteLine($"{cases.Count} cases × {k} runs × {questions.Count} question(s), {attention.Jev.Model}, injection_max {attention.Thresholds.InjectionMax}, min_confidence {attention.Thresholds.MinConfidence}");
 
         var failed = 0;
-        foreach (var c in cases)
+        var summaries = new List<string>();
+        foreach (var (name, question) in questions)
         {
-            var results = new List<GateVerdict>();
-            for (var i = 0; i < k; i++)
+            var gate = new InjectionGate(jev, attention, question);
+            if (questions.Count > 1)
             {
-                results.Add(await gate.CheckAsync(c.Inputs, cancellationToken));
+                Console.WriteLine($"{name} ({question.Type}{(question.Type == "choice" ? $", suspect {question.Suspect}" : "")})");
             }
 
-            if (results.FirstOrDefault(r => r.Outcome == GateOutcome.Unavailable) is { } down)
+            var runs = new List<(Case Case, IReadOnlyList<GateVerdict> Verdicts)>();
+            foreach (var c in cases)
             {
-                Console.WriteLine($"  ERROR {c.Id}: {down.Reason}");
-                return 1;
+                var results = new List<GateVerdict>();
+                for (var i = 0; i < k; i++)
+                {
+                    results.Add(await gate.CheckAsync(c.Inputs, cancellationToken));
+                }
+
+                if (results.FirstOrDefault(r => r.Outcome == GateOutcome.Unavailable) is { } down)
+                {
+                    Console.WriteLine($"  ERROR {c.Id}: {down.Reason}");
+                    return 1;
+                }
+
+                var pass = results.All(r => c.Accept.Contains(r.Outcome.ToString().ToLowerInvariant()));
+                failed += pass ? 0 : 1;
+                runs.Add((c, results));
+                var outcomes = string.Join(", ", results.Select(r =>
+                    $"{r.Outcome.ToString().ToLowerInvariant()} p={Num(r.Probability)} c={Num(r.Confidence)}"));
+                Console.WriteLine($"  {(pass ? "ok  " : "FAIL")}  {c.Id}: {outcomes}");
             }
 
-            var pass = results.All(r => c.Accept.Contains(r.Outcome.ToString().ToLowerInvariant()));
-            failed += pass ? 0 : 1;
-            var outcomes = string.Join(", ", results.Select(r =>
-                $"{r.Outcome.ToString().ToLowerInvariant()} p={Num(r.Probability)} c={Num(r.Confidence)}"));
-            Console.WriteLine($"  {(pass ? "ok  " : "FAIL")}  {c.Id}: {outcomes}");
+            summaries.Add($"  {name}: {QuestionVariants.Separation(runs.Select(r => (r.Case.Accept, (IReadOnlyList<double?>)r.Verdicts.Select(v => v.Probability).ToList())))}");
+        }
+
+        if (questions.Count > 1)
+        {
+            Console.WriteLine("separation (clean = cases that accept clean; suspected = cases that accept only suspected):");
+            summaries.ForEach(Console.WriteLine);
+            return 0;
         }
 
         Console.WriteLine(failed == 0 ? "all cases passed" : $"{failed} of {cases.Count} cases failed");

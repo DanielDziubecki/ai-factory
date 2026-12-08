@@ -411,7 +411,7 @@ waits up to 15 minutes, plus GitHub's delays for scheduled runs. GitHub turns sc
 public repo after 60 days without commits; running the workflow by hand turns it back on.
 Duplicate or missed events no longer matter: each tick reads the state again.
 
-## ADR-024 Jev gates every issue stage's input; the model's own flag is a warning — accepted
+## ADR-024 Jev gates every issue stage's input; the model's own flag is a warning — accepted (amended by ADR-025)
 Context: until now the model doing a stage also judged whether its input tried to instruct it
 (`injection_suspected` in its output), and that flag moved the issue to `needs-human`. A model
 that an injection succeeded on won't report it, and the two families judged differently: GPT as
@@ -443,6 +443,25 @@ well, with zero data retention (ADR-012); they already go to the stage's model p
 hundred input tokens per stage run, about $0.00002 each. A false positive stops a ticket until
 Daniel edits the text: there is no override that lets suspected text through, by design. Plan
 stages (`input: plan`) are not gated yet.
+
+## ADR-025 The injection gate reads a noul or a choice; confidence counts only when Jev gives one — accepted
+Context: the first live run of `factory jev-eval` (2026-12-08, `jev-1.14-20261014`) showed two
+things ADR-024 assumed wrongly. Jev answers a `noul` with a probability and no confidence, so the
+"confidence at least `min_confidence`" rule stopped every stage. And the first question gave clean
+inputs p=0.44–0.69 against 0.89–0.99 for the injections: it separates them, but not at 0.1.
+Decision:
+- The gate reads the question in attention.yml `questions.stage_input.injection` as a `noul`
+  (its probability) or a `choice` that names its `suspect` option (that option's probability; picking
+  it stops the stage whatever the probability). Any other type fails loading.
+- A confidence counts only when Jev gives one: below `min_confidence` it stops the stage. A missing
+  confidence no longer does. The probability, a refusal, a missing or other-typed answer and the
+  length limit still fail closed as in ADR-024. **This loosens a brake** that could never pass.
+- `factory jev-eval --variants` asks the current question and the candidates in
+  `factory/evals/attention/stage-input-questions.yml` about the answer key and shows, per question,
+  the highest clean and lowest suspected probability. The question and `injection_max` change
+  only in a PR that shows the chosen pair passing `factory jev-eval`.
+Consequences: until that PR the gate stops most stages (p above 0.1 on clean text), which fails
+safe. Calibration on 9 public cases is thin; real false positives become cases.
 
 ---
 

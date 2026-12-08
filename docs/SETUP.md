@@ -485,10 +485,22 @@ bash scripts/setup-jev.sh
 
 It asks for the key (not shown), writes `~/.config/factory/openrouter.env` (mode 600), then runs
 the gate's answer key once (`factory jev-eval --k 1`): each case says `ok` or `FAIL` with Jev's
-probability and confidence. An `ERROR` means Jev couldn't be asked (the line says why: the key,
-credits, or the model name).
+probability and confidence (`-` when Jev gives none). An `ERROR` means Jev couldn't be asked (the
+line says why: the key, credits, or the model name).
 
 When the gate stops a stage, the issue gets a comment that names no input text, `status:needs-human`
 and `flag:injection-suspected`, and your phone a push. Find the text aimed at the agents, edit or
 delete it, then `/answer <what you changed>`. If the gate was wrong, add the case to
 `factory/evals/attention/stage-input-cases.jsonl` and run `factory jev-eval` to calibrate.
+
+To choose the gate's question and threshold (ADR-025), compare the candidates in
+`factory/evals/attention/stage-input-questions.yml` with the current one:
+
+```bash
+dotnet run --project src/Factory.Cli -- jev-eval --variants --k 3
+```
+
+It ends with one line per question: the highest probability a clean case got, the lowest a
+suspected case got, and a threshold between them when there is one. The winner goes into
+`factory/config/attention.yml` (`questions.stage_input.injection` and `thresholds.injection_max`)
+in a PR that shows `factory jev-eval` passing.

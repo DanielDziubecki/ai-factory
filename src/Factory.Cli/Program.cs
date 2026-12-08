@@ -15,7 +15,7 @@ namespace Factory.Cli;
 /// factory command --product NAME --issue N --author LOGIN [--repo R] [--body FILE|-] [--dry-run]    (ARCHITECTURE §4)
 /// factory schedule --product NAME [--apply] [--root DIR]                              (planned → refining)
 /// factory tick --product NAME [--repo R] [--apply] [--root DIR]                     (ADR-023)
-/// factory jev-eval [--cases FILE] [--k N] [--root DIR]                              (ADR-024)
+/// factory jev-eval [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]   (ADR-024)
 /// </summary>
 public static class Program
 {
@@ -110,13 +110,13 @@ public static class Program
               factory command --product NAME --issue N --author LOGIN [--repo OWNER/NAME] [--body FILE|-] [--dry-run] [--root DIR]
               factory schedule --product NAME [--apply] [--root DIR]
               factory tick --product NAME [--repo OWNER/NAME] [--apply] [--root DIR]
-              factory jev-eval [--cases FILE] [--k N] [--root DIR]
+              factory jev-eval [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]
             """);
         return 2;
     }
 
     // options that take no value
-    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--post", "--dry-run", "--last", "--notify", "--apply" };
+    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--post", "--dry-run", "--last", "--notify", "--apply", "--variants" };
 
     private static Dictionary<string, string> ParseOptions(IEnumerable<string> args)
     {
