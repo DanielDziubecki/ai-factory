@@ -154,8 +154,10 @@ observable.
 - [x] Transition validator: reject label moves not in `transitions.yml` (`factory transition`,
       src/Factory.Core/Transitions); needs-human exits only back to the escalation's origin.
       Callers (the workflows and commands below) still have to use it.
-- [ ] Stages: refine (by hand: `factory stage refiner --issue N --post`, from `refining`; the
-      scheduler and the workflow still have to call it, and it reads no code until Pi's tool
+- [x] Scheduler: `factory schedule --product P --apply` moves planned tickets to `refining` in plan
+      order, dependencies merged, within `wip_refining` (by hand until a workflow or timer calls it).
+- [ ] Stages: refine (by hand: `factory stage refiner --issue N --post`, from `refining`, with its
+      milestone's tickets as context; the workflow still has to call it, and it reads no code until Pi's tool
       flag is verified) and spec critique; plan critic; development (Pi on a worktree in the
       product's sandbox, tests first); review with the other model, bounded by `review_rounds`.
 - [ ] Proposals: agent outputs → `status:proposed` → triage → planned / needs-human; daily cap.

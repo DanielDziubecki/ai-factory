@@ -67,6 +67,11 @@ public static class StageCommand
                 var snapshot = await issueStage.ReadAsync(product.MainRepo, issue, cancellationToken);
                 status = issueStage.RequireStatus(snapshot, role);
                 inputs = [.. IssueStage.Inputs(product.MainRepo, issue, snapshot), await sources.PlanAsync(product, cancellationToken)];
+                if (MilestoneContext.For(new PlanStore(FactoryState.PlansPath()), product.MainRepo, issue) is { } milestone)
+                {
+                    inputs.Add(milestone);
+                }
+
                 if (await sources.FileAsync(product, ProductSources.AgentsPath, cancellationToken) is { } agents)
                 {
                     inputs.Add(agents);

@@ -62,6 +62,40 @@ public sealed partial class PlanStore(string directory)
         return record;
     }
 
+    /// <summary>Every plan recorded for the repo, oldest issue first.</summary>
+    public IReadOnlyList<PlanRecord> All(string repo)
+    {
+        var folder = System.IO.Path.GetDirectoryName(PathFor(repo, 1))!;
+        if (!System.IO.Directory.Exists(folder))
+        {
+            return [];
+        }
+
+        return System.IO.Directory.EnumerateFiles(folder, "*.json")
+            .Select(f => int.TryParse(System.IO.Path.GetFileNameWithoutExtension(f), NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : 0)
+            .Where(n => n > 0)
+            .Order()
+            .Select(n => Load(repo, n)!)
+            .ToList();
+    }
+
+    /// <summary>The recorded plan that created this issue as a ticket, with the ticket's key, or null.</summary>
+    public (PlanRecord Record, string Key)? TicketOf(string repo, int issue)
+    {
+        foreach (var record in All(repo))
+        {
+            foreach (var (key, number) in record.Tickets)
+            {
+                if (number == issue)
+                {
+                    return (record, key);
+                }
+            }
+        }
+
+        return null;
+    }
+
     public void Save(PlanRecord record)
     {
         var path = PathFor(record.Repo, record.Issue);
