@@ -18,7 +18,12 @@ public sealed class IssueStageTests : IDisposable
 
     public void Dispose() => Directory.Delete(_tmp, recursive: true);
 
+    internal static readonly LoopsConfig Loops = BudgetsConfig.Load(Path.Combine(Paths.Config, "budgets.yml")).Loops;
     private EventLog Events => new(Path.Combine(_tmp, "events.jsonl"));
+
+    private IssueStage Stage(IGh gh) => new(Rules, Loops, gh, Events);
+
+    private static IssueDecision Move(string on, string to, params string[] flags) => new(on, to, "test", flags, null);
 
     private static string IssueJson(string state = "OPEN", params string[] labels) => new JsonObject
     {
@@ -70,7 +75,7 @@ public sealed class IssueStageTests : IDisposable
     {
         var gh = new Gh(IssueJson("OPEN", "status:refining"));
 
-        var s = await new IssueStage(Rules, gh, Events).ReadAsync("o/shop", 7, CancellationToken.None);
+        var s = await Stage(gh).ReadAsync("o/shop", 7, CancellationToken.None);
 
         Assert.Equal("Walking skeleton", s.Title);
         Assert.Equal(["issue", "view", "7", "--repo", "o/shop", "--json", "title,body,state,labels,comments"], gh.Calls.Single());
@@ -79,7 +84,7 @@ public sealed class IssueStageTests : IDisposable
     [Fact]
     public void The_refiner_acts_only_on_a_refining_issue()
     {
-        var stage = new IssueStage(Rules, new Gh(""), Events);
+        var stage = Stage(new Gh(""));
 
         Assert.Equal("refining", stage.RequireStatus(Snapshot("OPEN", "status:refining"), "refiner"));
         var planned = Assert.Throws<InvalidOperationException>(() => stage.RequireStatus(Snapshot("OPEN", "status:planned"), "refiner"));
@@ -93,7 +98,7 @@ public sealed class IssueStageTests : IDisposable
     [Fact]
     public void A_refusal_never_quotes_a_label()
     {
-        var stage = new IssueStage(Rules, new Gh(""), Events);
+        var stage = Stage(new Gh(""));
 
         var ex = Assert.Throws<InvalidOperationException>(() => stage.RequireStatus(Snapshot("OPEN", "status:<img src=x onerror=alert(1)>"), "refiner"));
 
@@ -126,18 +131,18 @@ public sealed class IssueStageTests : IDisposable
     [InlineData(StageOutcome.Escalate, false, "needs-human")]
     [InlineData(StageOutcome.Done, true, "needs-human")]
     public void A_refined_spec_moves_the_way_transitions_yml_says(StageOutcome outcome, bool injection, string to) =>
-        Assert.Equal(to, new IssueStage(Rules, new Gh(""), Events).Decide("refining", "refiner", Result(outcome, injection)).To);
+        Assert.Equal(to, Stage(new Gh("")).Decide("o/shop", 7, "refining", "refiner", Result(outcome, injection)).To);
 
     [Fact]
     public void No_valid_output_moves_nothing() =>
-        Assert.Null(new IssueStage(Rules, new Gh(""), Events).Decide("refining", "refiner", Result(StageOutcome.NeedsHuman)).To);
+        Assert.Null(Stage(new Gh("")).Decide("o/shop", 7, "refining", "refiner", Result(StageOutcome.NeedsHuman)).To);
 
     [Fact]
     public async Task Applying_comments_then_moves_the_label_then_records_the_move()
     {
         var gh = new Gh("");
 
-        await new IssueStage(Rules, gh, Events).ApplyAsync("o/shop", 7, "refiner", "done", "refining", "critique", "## Spec", injection: false, CancellationToken.None);
+        await Stage(gh).ApplyAsync("o/shop", 7, "refiner", "refining", Move("done", "critique"), "## Spec", CancellationToken.None);
 
         Assert.Equal(["comment", "edit"], gh.Calls.Select(c => c[1]));
         Assert.Equal(["issue", "comment", "7", "--repo", "o/shop", "--body-file", "-"], gh.Calls[0]);
@@ -157,7 +162,7 @@ public sealed class IssueStageTests : IDisposable
     {
         var gh = new Gh("");
 
-        await new IssueStage(Rules, gh, Events).ApplyAsync("o/shop", 7, "refiner", "escalate", "refining", "needs-human", "## Spec", injection: true, CancellationToken.None);
+        await Stage(gh).ApplyAsync("o/shop", 7, "refiner", "refining", Move("escalate", "needs-human", IssueStage.InjectionLabel), "## Spec", CancellationToken.None);
 
         Assert.Equal(["--add-label", "flag:injection-suspected"], gh.Calls[1].Skip(9));
         Assert.Equal("refining", new EventReader(Events.Path).OriginOf("o/shop", 7));   // /answer goes back to refining
@@ -171,7 +176,7 @@ public sealed class IssueStageTests : IDisposable
         var gh = new Gh("") { Fail = failing };
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            new IssueStage(Rules, gh, Events).ApplyAsync("o/shop", 7, "refiner", "done", "refining", "critique", "## Spec", false, CancellationToken.None));
+            Stage(gh).ApplyAsync("o/shop", 7, "refiner", "refining", Move("done", "critique"), "## Spec", CancellationToken.None));
 
         Assert.Equal(calls, gh.Calls.Count);          // a failed comment moves no label
         Assert.False(File.Exists(Events.Path));

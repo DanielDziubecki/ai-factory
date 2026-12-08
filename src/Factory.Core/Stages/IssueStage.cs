@@ -1,12 +1,21 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Factory.Core.GitHub;
+using Factory.Core.Notify;
 using Factory.Core.Transitions;
 
 namespace Factory.Core.Stages;
 
 public sealed record IssueComment(string Author, string Body);
+
+/// <summary>
+/// Where a stage result moves an issue: the outcome it moves on, the status (null when there is
+/// no move, with the reason), the flags to add, and a note for the comment when the factory itself
+/// changed the move.
+/// </summary>
+public sealed record IssueDecision(string? On, string? To, string Reason, IReadOnlyList<string> Flags, string? Note);
 
 /// <summary>An issue as GitHub showed it when the stage started: all of it untrusted.</summary>
 public sealed record IssueSnapshot(string Title, string Body, bool Open, IReadOnlyList<string> Labels, IReadOnlyList<IssueComment> Comments)
@@ -47,9 +56,10 @@ public sealed record IssueSnapshot(string Title, string Body, bool Open, IReadOn
 /// transitions.yml, and afterwards posts the result as a comment, moves the label the way
 /// transitions.yml says and records that move. The move is recorded only once GitHub made it.
 /// </summary>
-public sealed class IssueStage(TransitionRules rules, IGh gh, EventLog events, TimeProvider? clock = null)
+public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh, EventLog events, TimeProvider? clock = null)
 {
     public const string InjectionLabel = "flag:injection-suspected";
+    public const string BudgetLabel = "flag:budget-exceeded";
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<IssueSnapshot> ReadAsync(string repo, int issue, CancellationToken cancellationToken)
@@ -97,26 +107,66 @@ public sealed class IssueStage(TransitionRules rules, IGh gh, EventLog events, T
 
     /// <summary>
     /// The outcome a stage result moves on: a question for a human, or an output that reported an
-    /// injection attempt, escalates; any other valid output is done. Null when there's no valid output.
+    /// injection attempt, escalates; an output with a <c>verdict</c> (a critic's) moves on that
+    /// verdict; any other valid output is done. Null when there's no valid output.
     /// </summary>
     public static string? On(StageResult result) => result.Outcome switch
     {
         StageOutcome.Escalate => "escalate",
-        StageOutcome.Done => result.InjectionSuspected ? "escalate" : "done",
+        StageOutcome.Done when result.InjectionSuspected => "escalate",
+        StageOutcome.Done => result.Output?["verdict"] is JsonValue v && v.TryGetValue<string>(out var verdict) && verdict.Length > 0 ? verdict : "done",
         _ => null,
     };
 
-    public TransitionResolution Decide(string from, string role, StageResult result) =>
-        On(result) is { } on ? rules.Resolve(from, role, on) : new TransitionResolution(null, "the stage has no valid output");
+    /// <summary>
+    /// Where the result moves the issue, the way transitions.yml says. A move with a <c>bound</c>
+    /// counts its earlier rounds in the factory's own event log (never in issue text): the round
+    /// that would go past budgets.yml's limit escalates instead, flagged
+    /// <c>flag:budget-exceeded</c>, so a loop that doesn't converge stops at a human.
+    /// </summary>
+    public IssueDecision Decide(string repo, int issue, string from, string role, StageResult result)
+    {
+        if (On(result) is not { } on)
+        {
+            return new(null, null, "the stage has no valid output", [], null);
+        }
+
+        var flags = result.InjectionSuspected ? new List<string> { InjectionLabel } : [];
+        var move = rules.Resolve(from, role, on);
+        if (move.To is not { } to || rules.BoundOf(new Transition(from, to, role, on)) is not { } bound)
+        {
+            return new(on, move.To, move.Reason, flags, null);
+        }
+
+        var limit = loops.Rounds(bound);
+        var round = new EventReader(events.Path).MovesSinceHuman(repo, issue, from, to) + 1;
+        if (round < limit)
+        {
+            return new(on, to, $"{move.Reason} (round {Number(round)} of {Number(limit)}, budgets.yml loops.{bound})", flags, null);
+        }
+
+        var stop = rules.Resolve(from, role, "escalate");
+        var why = $"round {Number(round)} of {Number(limit)} (budgets.yml loops.{bound}) still asks for {on}, so a human decides";
+        return stop.To is { } human
+            ? new("escalate", human, why, [.. flags, BudgetLabel],
+                $"The factory stopped this loop: {why}. Answer with `/answer <text>` to start another {Number(limit)} rounds, or `/reject`.")
+            : new(null, null, $"{why}, but transitions.yml has no escalation from {from} by {role}", [], null);
+    }
 
     /// <summary>Posts the result, then moves the label, then records the move: a failed step leaves the earlier ones, and nothing claims a move that didn't happen.</summary>
-    public async Task ApplyAsync(string repo, int issue, string role, string on, string from, string to, string comment, bool injection, CancellationToken cancellationToken)
+    public async Task ApplyAsync(string repo, int issue, string role, string from, IssueDecision decision, string comment, CancellationToken cancellationToken)
     {
-        await RequireAsync(repo, ["issue", "comment", Number(issue), "--repo", repo, "--body-file", "-"], comment, "gh issue comment", cancellationToken);
-        var edit = new List<string> { "issue", "edit", Number(issue), "--repo", repo, "--remove-label", "status:" + from, "--add-label", "status:" + to };
-        if (injection)
+        if (decision is not { On: { } on, To: { } to })
         {
-            edit.AddRange(["--add-label", InjectionLabel]);
+            throw new InvalidOperationException($"transitions.yml has no move for this result: {decision.Reason}");
+        }
+
+        var body = decision.Note is null ? comment : $"{comment.TrimEnd()}\n\n> ⏹️ {decision.Note}\n";
+        await RequireAsync(repo, ["issue", "comment", Number(issue), "--repo", repo, "--body-file", "-"], body, "gh issue comment", cancellationToken);
+        var edit = new List<string> { "issue", "edit", Number(issue), "--repo", repo, "--remove-label", "status:" + from, "--add-label", "status:" + to };
+        foreach (var flag in decision.Flags)
+        {
+            edit.AddRange(["--add-label", flag]);
         }
 
         await RequireAsync(repo, edit, null, "gh issue edit", cancellationToken);

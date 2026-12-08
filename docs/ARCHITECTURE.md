@@ -34,7 +34,7 @@ proposed ─► planned ─► refining ─► critique ─► ready ─► in-d
 
 * `proposed`: suggested by an agent or production intake, waiting for triage.
 * `planned`: accepted into the backlog, not started.
-* `refining` / `critique`: spec loop, bounded by `budgets.yml: spec_rounds`.
+* `refining` / `critique`: spec loop, bounded by `budgets.yml: loops.spec_rounds` (§3.3).
 * `ready`: spec approved, dependencies met.
 * `in-dev` / `in-review`: implementation loop, bounded by `review_rounds`.
 * `ready-to-merge`: all required checks green, review approved.
@@ -105,8 +105,17 @@ Cap: `budgets.yml: proposals_per_day`.
   verified. `--post` comments the spec, then moves the label (`done` → `critique`; open
   questions or `injection_suspected` → `needs-human`, flagged on injection), then records the
   move. A run's event never records a move; whoever moves the label does, only once GitHub made it.
-* Spec critic (model B) returns `approve | changes | escalate` with reasons.
-* Non-empty `open_questions` that the critic cannot resolve → `needs-human`.
+* Spec critic (model B, `factory stage spec_critic --issue N [--post]`) works on an issue in
+  `critique`, with the same inputs; the spec it reviews is the refiner's latest comment. It
+  returns `approve | changes | escalate` with findings by severity and an optional `risk_raise`
+  (`schemas/critique.schema.json`). The verdict is the outcome the move resolves on:
+  `approve` → `ready`, `changes` → `refining` (the refiner addresses the findings),
+  `escalate` or `injection_suspected` → `needs-human`.
+* The loop is bounded: the `critique → refining` row in `transitions.yml` names
+  `bound: spec_rounds`, and the factory counts that move in its own event log since a human last
+  took the issue out of `needs-human`. The round that reaches `budgets.yml: loops.spec_rounds`
+  escalates instead, flagged `flag:budget-exceeded`, with a note saying so; `/answer` starts
+  another set of rounds. Loading fails if a `bound` is not a loop in `budgets.yml`.
 
 ### 3.4 Development
 * Locus (or Pi directly) works on a git worktree inside the product's Incus sandbox (ADR-011).

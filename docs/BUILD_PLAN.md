@@ -149,8 +149,10 @@ observable.
 - [x] `/approve` on a plan issue creates its milestone and tickets, from the plan the executor
       recorded when it posted it (src/Factory.Core/Plans); a stopped approval continues. Adding
       them to the Project board comes with the board.
-- [ ] Rounds between stages enforced (`budgets.yml: loops.*`), and `factory diagnose --issue N`
-      with the issue's thread.
+- [x] Rounds between stages enforced: a `transitions.yml` row names its `bound` (a `budgets.yml`
+      loop), counted in the event log since a human answered; the last round escalates with
+      `flag:budget-exceeded` (refine ↔ critique now; review when it exists).
+- [ ] `factory diagnose --issue N` with the issue's thread.
 - [x] Transition validator: reject label moves not in `transitions.yml` (`factory transition`,
       src/Factory.Core/Transitions); needs-human exits only back to the escalation's origin.
       Callers (the workflows and commands below) still have to use it.
@@ -158,7 +160,8 @@ observable.
       order, dependencies merged, within `wip_refining` (by hand until a workflow or timer calls it).
 - [ ] Stages: refine (by hand: `factory stage refiner --issue N --post`, from `refining`, with its
       milestone's tickets as context; the workflow still has to call it, and it reads no code until Pi's tool
-      flag is verified) and spec critique; plan critic; development (Pi on a worktree in the
+      flag is verified) and spec critique (by hand: `factory stage spec_critic --issue N --post`, from
+      `critique`, its verdict moves the issue, bounded by `spec_rounds`); plan critic; development (Pi on a worktree in the
       product's sandbox, tests first); review with the other model, bounded by `review_rounds`.
 - [ ] Proposals: agent outputs → `status:proposed` → triage → planned / needs-human; daily cap.
 - [ ] GitHub Projects board with a column per status.
