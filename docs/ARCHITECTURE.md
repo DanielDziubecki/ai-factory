@@ -107,14 +107,19 @@ Cap: `budgets.yml: proposals_per_day`.
   `AGENTS.md`, the file list of main, and the ticket's milestone from the plan record (its goal
   and every ticket with its number, so it doesn't propose another ticket's work). No tools yet: reading code comes when Pi's tool flag is
   verified. `--post` comments the spec, then moves the label (`done` → `critique`; open
-  questions or `injection_suspected` → `needs-human`, flagged on injection), then records the
+  questions → `needs-human`), then records the
   move. A run's event never records a move; whoever moves the label does, only once GitHub made it.
+* The injection gate (ADR-024) runs before every issue stage's model: Jev reads everything the
+  model would read and answers one typed question (attention.yml `stage_input.injection`). Only
+  a clear, confident no lets the model run; anything else moves the issue to `needs-human` by
+  `system`, flagged `flag:injection-suspected`, and no model sees the input. Jev unreachable:
+  nothing runs, nothing moves. A model's own `injection_suspected` is shown as a warning only.
 * Spec critic (model B, `factory stage spec_critic --issue N [--post]`) works on an issue in
   `critique`, with the same inputs; the spec it reviews is the refiner's latest comment. It
   returns `approve | changes | escalate` with findings by severity and an optional `risk_raise`
   (`schemas/critique.schema.json`). The verdict is the outcome the move resolves on:
   `approve` → `ready`, `changes` → `refining` (the refiner addresses the findings),
-  `escalate` or `injection_suspected` → `needs-human`.
+  `escalate` → `needs-human`.
 * The loop is bounded: the `critique → refining` row in `transitions.yml` names
   `bound: spec_rounds`, and the factory counts that move in its own event log since a human last
   took the issue out of `needs-human`. The round that reaches `budgets.yml: loops.spec_rounds`
@@ -206,7 +211,8 @@ factory-tick.yml (schedule) on the self-hosted runner (one tick at a time)
     → factory stage <name> --issue N --post
         1. load config + prompt + schema
         2. fetch issue/PR via gh (read-only token)
-        3. wrap all fetched text as untrusted data
+        3. wrap all fetched text as untrusted data; the injection gate (Jev, ADR-024) reads it all
+           first, and only a clear no lets the model run
         4. run agent CLI in sandbox with stage-specific allowed tools and budget
         5. validate structured output against schema (invalid → retry once → needs-human)
         6. post comment, set labels (write token scoped to issues/PRs only)

@@ -18,6 +18,12 @@ public static class FactoryState
         Environment.GetEnvironmentVariable("FACTORY_STATE_DIR")
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "state", "factory");
 
+    public static string OpenRouterEnvPath() => SecretFile.PathFor("openrouter.env", "FACTORY_OPENROUTER_ENV");
+
+    /// <summary>The OpenRouter key Jev is asked with (ADR-024), from ~/.config/factory/openrouter.env (mode 600), or null.</summary>
+    public static string? OpenRouterKey() =>
+        SecretFile.Read(OpenRouterEnvPath()) is { } values && values.TryGetValue("OPENROUTER_API_KEY", out var key) && key.Length > 0 ? key : null;
+
     public static string GitHubEnvPath() => SecretFile.PathFor("github.env", "FACTORY_GITHUB_ENV");
 
     /// <summary>The factory's GitHub token from ~/.config/factory/github.env (ADR-022), or null.</summary>
