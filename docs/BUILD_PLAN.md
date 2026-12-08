@@ -165,6 +165,8 @@ observable.
       critique (`factory stage spec_critic --issue N --post`, from `critique`, its verdict moves the
       issue, bounded by `spec_rounds`), both run by `factory tick`; plan critic; development (Pi on a worktree in the
       product's sandbox, tests first); review with the other model, bounded by `review_rounds`.
+- [x] Injection gate (ADR-024): Jev reads every issue stage's input before the model does; only a
+      clear no lets it run (`scripts/setup-jev.sh`, `factory jev-eval`). Plan stages are not gated yet.
 - [ ] Proposals: agent outputs → `status:proposed` → triage → planned / needs-human; daily cap.
 - [ ] GitHub Projects board with a column per status.
 - Acceptance: one Job Radar milestone (5–10 tickets) delivered with merges, plan approval and

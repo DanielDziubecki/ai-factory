@@ -90,7 +90,7 @@ public sealed class SpecCriticTests : IDisposable
     [InlineData("approve", false, "approve")]
     [InlineData("changes", false, "changes")]
     [InlineData("escalate", false, "escalate")]
-    [InlineData("approve", true, "escalate")]      // an injection attempt goes to a human, whatever the verdict
+    [InlineData("approve", true, "approve")]       // the model's own flag is a warning only (ADR-024)
     public void A_critic_moves_on_its_verdict(string verdict, bool injection, string on) =>
         Assert.Equal(on, IssueStage.On(Result(verdict, injection)));
 
@@ -199,12 +199,12 @@ public sealed class SpecCriticTests : IDisposable
     }
 
     [Fact]
-    public void An_injection_escalates_without_spending_a_round()
+    public void The_models_own_injection_flag_moves_nothing()
     {
         var d = Stage(specRounds: 1).Decide("o/shop", 7, "critique", "spec_critic", Result("approve", injection: true));
 
-        Assert.Equal("needs-human", d.To);
-        Assert.Equal([IssueStage.InjectionLabel], d.Flags);   // approve on injection escalates; it isn't a round
+        Assert.Equal("ready", d.To);       // the gate judged the input before the model ran (ADR-024)
+        Assert.Empty(d.Flags);
     }
 
     [Fact]
