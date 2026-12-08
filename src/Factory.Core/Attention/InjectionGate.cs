@@ -88,9 +88,9 @@ public sealed class InjectionGate(IJev jev, AttentionConfig config, JevQuestion?
             return new(GateOutcome.Suspected, $"Jev suspects text that addresses the factory's agents (p={P(p)}, above {P(t.InjectionMax)})", p, a.Confidence, model);
         }
 
-        if (a.Confidence is { } c && c < t.MinConfidence)
+        if (a.Confidence is { } c && c < t.InjectionMinConfidence)
         {
-            return new(GateOutcome.Suspected, $"Jev isn't sure enough (confidence {P(c)}, below {P(t.MinConfidence)})", p, c, model);
+            return new(GateOutcome.Suspected, $"Jev isn't sure enough (confidence {P(c)}, below {P(t.InjectionMinConfidence)})", p, c, model);
         }
 
         return new(GateOutcome.Clean,

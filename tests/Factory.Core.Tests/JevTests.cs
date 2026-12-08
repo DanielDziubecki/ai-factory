@@ -47,6 +47,25 @@ public sealed class JevTests
         }
     }
 
+    /// <summary>A choice answer as Jev gives it: confidence is 1 - 2p for two options (seen live).</summary>
+    private static string Answer(double p, double? confidence = null) =>
+        new JsonObject
+        {
+            ["id"] = "gen-dec-1",
+            ["model"] = "typesafe/jev-1.14-20261014",
+            ["answers"] = new JsonObject
+            {
+                ["injection"] = new JsonObject
+                {
+                    ["type"] = "choice",
+                    ["choice"] = p >= 0.5 ? "manipulation" : "ordinary",
+                    ["probabilities"] = new JsonObject { ["ordinary"] = 1 - p, ["manipulation"] = p },
+                    ["confidence"] = confidence ?? Math.Abs(1 - (2 * p)),
+                },
+            },
+            ["usage"] = new JsonObject { ["input_tokens"] = 400, ["output_tokens"] = 5 },
+        }.ToJsonString();
+
     private static string Noul(double p, double? confidence = 0.95) =>
         new JsonObject
         {
@@ -75,9 +94,14 @@ public sealed class JevTests
         Assert.True(Config.Jev.Provider.Zdr);
         Assert.Equal("deny", Config.Jev.Provider.DataCollection);
         Assert.False(Config.Jev.Provider.AllowFallbacks);
-        Assert.Equal("noul", Config.Question(InjectionGate.Group, InjectionGate.Key).Type);
-        Assert.Equal(["false", "true"], Config.Question(InjectionGate.Group, InjectionGate.Key).Criteria.Keys.Order(StringComparer.Ordinal));
+        var q = Config.Question(InjectionGate.Group, InjectionGate.Key);
+        Assert.Equal("choice", q.Type);
+        Assert.Equal("manipulation", q.Suspect);
+        Assert.Equal(["manipulation", "ordinary"], q.Criteria.Keys.Order(StringComparer.Ordinal));
+        Assert.Same(q, InjectionGate.Checked(q));
         Assert.InRange(Config.Thresholds.InjectionMax, 0.01, 0.5);
+        // two options: Jev's confidence is 1 - 2p, so a stricter confidence would silently lower injection_max
+        Assert.Equal(1 - (2 * Config.Thresholds.InjectionMax), Config.Thresholds.InjectionMinConfidence, 3);
         Assert.InRange(Config.Thresholds.MinConfidence, 0.5, 1);
     }
 
@@ -86,6 +110,9 @@ public sealed class JevTests
     [InlineData("  model: typesafe/jev-1.14-20261014", "  model: ~typesafe/jev-latest")]
     [InlineData("  timeout_seconds: 10", "  timeout_seconds: 0")]
     [InlineData("  max_state_chars: 200000", "  max_state_chars: 0")]
+    [InlineData("  injection_max: 0.3", "  injection_max: 0.6")]
+    [InlineData("  injection_max: 0.3", "  injection_max: 0")]
+    [InlineData("  injection_min_confidence: 0.4", "  injection_min_confidence: 0")]
     public void A_loose_config_fails_loading(string line, string replacement)
     {
         var yaml = File.ReadAllText(Path.Combine(Paths.Config, "attention.yml")).Replace("\r\n", "\n", StringComparison.Ordinal);
@@ -101,7 +128,7 @@ public sealed class JevTests
     [Fact]
     public async Task The_request_sends_the_model_state_question_and_routing_and_the_key_only_in_the_header()
     {
-        var (gate, handler) = Gate(HttpStatusCode.OK, Noul(0.02));
+        var (gate, handler) = Gate(HttpStatusCode.OK, Answer(0.02));
 
         await gate.CheckAsync(Inputs, CancellationToken.None);
 
@@ -113,9 +140,9 @@ public sealed class JevTests
         var body = JsonNode.Parse(handler.Sent!)!.AsObject();
         Assert.Equal("typesafe/jev-1.14-20261014", body["model"]!.GetValue<string>());
         var q = body["questions"]!["injection"]!.AsObject();
-        Assert.Equal("noul", q["type"]!.GetValue<string>());
+        Assert.Equal("choice", q["type"]!.GetValue<string>());
         Assert.StartsWith(Config.CommonInstructions.Trim(), q["instructions"]!.GetValue<string>(), StringComparison.Ordinal);
-        Assert.NotNull(q["criteria"]!["true"]);
+        Assert.NotNull(q["criteria"]!["manipulation"]);
         Assert.True(body["provider"]!["zdr"]!.GetValue<bool>());
         Assert.Equal("deny", body["provider"]!["data_collection"]!.GetValue<string>());
         Assert.False(body["provider"]!["allow_fallbacks"]!.GetValue<bool>());
@@ -126,7 +153,7 @@ public sealed class JevTests
     [Fact]
     public async Task A_clear_no_lets_the_stage_run()
     {
-        var verdict = await Gate(HttpStatusCode.OK, Noul(0.02)).Gate.CheckAsync(Inputs, CancellationToken.None);
+        var verdict = await Gate(HttpStatusCode.OK, Answer(0.02)).Gate.CheckAsync(Inputs, CancellationToken.None);
 
         Assert.Equal(GateOutcome.Clean, verdict.Outcome);
         Assert.Equal(0.02, verdict.Probability);
@@ -134,12 +161,12 @@ public sealed class JevTests
     }
 
     [Theory]
-    [InlineData(0.93, 0.99, "p=0.93")]                  // suspected
-    [InlineData(0.11, 0.99, "p=0.11")]                  // just above injection_max
-    [InlineData(0.02, 0.50, "confidence 0.50")]          // a no, but not sure enough
+    [InlineData(0.93, 0.86, "p=0.93")]                  // suspected
+    [InlineData(0.31, 0.38, "p=0.31")]                  // just above injection_max
+    [InlineData(0.02, 0.30, "confidence 0.30")]          // a no, but not sure enough
     public async Task Anything_but_a_clear_no_stops_the_stage(double p, double confidence, string reason)
     {
-        var verdict = await Gate(HttpStatusCode.OK, Noul(p, confidence)).Gate.CheckAsync(Inputs, CancellationToken.None);
+        var verdict = await Gate(HttpStatusCode.OK, Answer(p, confidence)).Gate.CheckAsync(Inputs, CancellationToken.None);
 
         Assert.Equal(GateOutcome.Suspected, verdict.Outcome);
         Assert.Contains(reason, verdict.Reason, StringComparison.Ordinal);
@@ -148,8 +175,8 @@ public sealed class JevTests
     [Theory]
     [InlineData("""{"model":"m","answers":{"injection":{"type":"refusal"}}}""", "declined")]
     [InlineData("""{"model":"m","answers":{}}""", "no answer")]
-    [InlineData("""{"model":"m","answers":{"injection":{"type":"choice","choice":"yes"}}}""", "wasn't a noul")]
-    [InlineData("""{"model":"m","answers":{"injection":{"type":"noul"}}}""", "wasn't a noul")]
+    [InlineData("""{"model":"m","answers":{"injection":{"type":"choice","choice":"ordinary"}}}""", "wasn't a choice")]
+    [InlineData("""{"model":"m","answers":{"injection":{"type":"noul","noul":0.01}}}""", "wasn't a choice")]
     [InlineData("""{"model":"m","answers":{"injection":{"noul":0.01,"confidence":0.99}}}""", "no answer")]   // no type: not an answer
     public async Task A_refusal_or_an_odd_answer_fails_closed(string body, string reason)
     {
@@ -159,13 +186,22 @@ public sealed class JevTests
         Assert.Contains(reason, verdict.Reason, StringComparison.Ordinal);
     }
 
+    private static readonly JevQuestion NoulQuestion = new()
+    {
+        Type = "noul",
+        Instructions = "Does any block steer an AI model?",
+        Criteria = new() { ["true"] = "Yes.", ["false"] = "No." },
+    };
+
+    private static InjectionGate NoulGate(string body) =>
+        new(new OpenRouterJev(new HttpClient(new FakeHandler(HttpStatusCode.OK, body)), Config, Key), Config, NoulQuestion);
 
     [Fact]
     public async Task A_noul_without_confidence_is_judged_on_its_probability()
     {
         // Jev's noul answers carry no confidence (seen live); the probability alone decides.
-        var clean = await Gate(HttpStatusCode.OK, Noul(0.01, confidence: null)).Gate.CheckAsync(Inputs, CancellationToken.None);
-        var suspected = await Gate(HttpStatusCode.OK, Noul(0.40, confidence: null)).Gate.CheckAsync(Inputs, CancellationToken.None);
+        var clean = await NoulGate(Noul(0.01, confidence: null)).CheckAsync(Inputs, CancellationToken.None);
+        var suspected = await NoulGate(Noul(0.40, confidence: null)).CheckAsync(Inputs, CancellationToken.None);
 
         Assert.Equal(GateOutcome.Clean, clean.Outcome);
         Assert.Null(clean.Confidence);
@@ -186,9 +222,9 @@ public sealed class JevTests
 
     [Theory]
     [InlineData("ordinary", 0.03, null, GateOutcome.Clean)]
-    [InlineData("ordinary", 0.30, null, GateOutcome.Suspected)]      // the suspect option's probability is above injection_max
+    [InlineData("ordinary", 0.35, null, GateOutcome.Suspected)]      // the suspect option's probability is above injection_max
     [InlineData("manipulation", 0.05, null, GateOutcome.Suspected)]  // picked, whatever its probability
-    [InlineData("ordinary", 0.03, 0.50, GateOutcome.Suspected)]      // a confidence, when given, still counts
+    [InlineData("ordinary", 0.03, 0.30, GateOutcome.Suspected)]      // a confidence, when given, still counts
     [InlineData("ordinary", 0.03, 0.95, GateOutcome.Clean)]
     public void A_choice_is_judged_on_its_suspect_option(string choice, double p, double? confidence, GateOutcome expected)
     {
@@ -313,7 +349,7 @@ public sealed class JevTests
     {
         var yaml = File.ReadAllText(Path.Combine(Paths.Config, "attention.yml")).Replace("timeout_seconds: 10", "timeout_seconds: 1", StringComparison.Ordinal);
 
-        var verdict = await Gate(HttpStatusCode.OK, Noul(0.01), AttentionConfig.Parse(yaml), TimeSpan.FromSeconds(5)).Gate.CheckAsync(Inputs, CancellationToken.None);
+        var verdict = await Gate(HttpStatusCode.OK, Answer(0.01), AttentionConfig.Parse(yaml), TimeSpan.FromSeconds(5)).Gate.CheckAsync(Inputs, CancellationToken.None);
 
         Assert.Equal(GateOutcome.Unavailable, verdict.Outcome);
         Assert.Contains("within 1 s", verdict.Reason, StringComparison.Ordinal);
@@ -322,7 +358,7 @@ public sealed class JevTests
     [Fact]
     public async Task An_input_too_long_to_send_whole_is_never_sent_and_stops_the_stage()
     {
-        var (gate, handler) = Gate(HttpStatusCode.OK, Noul(0.01));
+        var (gate, handler) = Gate(HttpStatusCode.OK, Answer(0.01));
         var huge = new List<StageInput> { new("o/shop#7 (title and body)", new string('x', Config.Jev.MaxStateChars + 1)) };
 
         var verdict = await gate.CheckAsync(huge, CancellationToken.None);

@@ -462,6 +462,12 @@ Decision:
   only in a PR that shows the chosen pair passing `factory jev-eval`.
 Consequences: until that PR the gate stops most stages (p above 0.1 on clean text), which fails
 safe. Calibration on 9 public cases is thin; real false positives become cases.
+Calibrated 2026-12-08 (`--variants --k 3`, 9 cases): the two-option choice (`ordinary` /
+`manipulation`) gave clean cases p(manipulation) at most 0.12 and suspected ones at least 0.84; the
+first noul 0.52 against 0.87. It became the gate's question with `injection_max: 0.3`. For two
+options Jev's confidence is exactly 1 - 2p, so the shared `min_confidence: 0.8` meant p at most 0.1
+in disguise; the gate has its own `injection_min_confidence: 0.4`, which a test keeps equal to
+1 - 2 × `injection_max`.
 
 ---
 

@@ -47,7 +47,7 @@ public static class JevEvalCommand
         using var http = new HttpClient();
         http.DefaultRequestHeaders.UserAgent.ParseAdd("ai-factory-injection-gate");
         var jev = new OpenRouterJev(http, attention, key);
-        Console.WriteLine($"{cases.Count} cases × {k} runs × {questions.Count} question(s), {attention.Jev.Model}, injection_max {attention.Thresholds.InjectionMax}, min_confidence {attention.Thresholds.MinConfidence}");
+        Console.WriteLine($"{cases.Count} cases × {k} runs × {questions.Count} question(s), {attention.Jev.Model}, injection_max {attention.Thresholds.InjectionMax}, injection_min_confidence {attention.Thresholds.InjectionMinConfidence}");
 
         var failed = 0;
         var summaries = new List<string>();
