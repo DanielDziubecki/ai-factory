@@ -34,13 +34,14 @@ providers:
 # Per role: the provider, the prompt in factory/prompts, the output schema in factory/schemas,
 # the key of its timeout in budgets.yml, and its input: `plan` (the product repo's
 # docs/PRODUCT_PLAN.md on main) or `issue` (the issue given with --issue). The executor knows
-# no role by name beyond this.
+# no role by name beyond this. `tick: true`: `factory tick` runs the role on its own, on every open
+# issue in a status the role moves from in transitions.yml (ADR-023); without it, only by hand.
 roles:
   planner:       {provider: claude, prompt: planner.md,     schema: plan.schema.json,         budget: plan,          input: plan}
   plan_critic:   {provider: codex,  prompt: plan-critic.md, schema: critique.schema.json,     budget: plan_critique, input: issue}
   triage:        {provider: codex,  prompt: triage.md,      schema: triage.schema.json,       budget: triage, input: issue}
-  refiner:       {provider: claude, prompt: refiner.md,     schema: refined-spec.schema.json, budget: refine, input: issue}
-  spec_critic:   {provider: codex,  prompt: spec-critic.md, schema: critique.schema.json,     budget: critique, input: issue}
+  refiner:       {provider: claude, prompt: refiner.md,     schema: refined-spec.schema.json, budget: refine, input: issue, tick: true}
+  spec_critic:   {provider: codex,  prompt: spec-critic.md, schema: critique.schema.json,     budget: critique, input: issue, tick: true}
   developer:     {provider: claude, prompt: developer.md,   schema: null,                     budget: develop, input: issue}   # via Locus or direct
   reviewer:      {provider: codex,  prompt: reviewer.md,    schema: review.schema.json,       budget: review, input: issue}    # must differ from developer
   prod_triage:   {provider: claude, prompt: prod-triage.md, schema: triage.schema.json,       budget: triage, input: issue}

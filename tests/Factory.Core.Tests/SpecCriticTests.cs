@@ -32,7 +32,10 @@ public sealed class SpecCriticTests : IDisposable
         {
             Calls.Add(args);
             Stdins.Add(stdin);
-            return Task.FromResult(new AgentResult(0, "", "", false, TimeSpan.Zero));
+            var view = args[1] == "view"
+                ? """{"title":"t","body":"b","state":"OPEN","labels":[{"name":"status:critique"}],"comments":[]}"""
+                : "";
+            return Task.FromResult(new AgentResult(0, view, "", false, TimeSpan.Zero));
         }
     }
 
@@ -215,9 +218,9 @@ public sealed class SpecCriticTests : IDisposable
 
         await stage.ApplyAsync("o/shop", 7, "spec_critic", "critique", d, "## Critique", CancellationToken.None);
 
-        Assert.StartsWith("## Critique", gh.Stdins[0], StringComparison.Ordinal);
-        Assert.Contains("stopped this loop", gh.Stdins[0], StringComparison.Ordinal);
-        Assert.Equal(["--remove-label", "status:critique", "--add-label", "status:needs-human", "--add-label", "flag:budget-exceeded"], gh.Calls[1].Skip(5));
+        Assert.StartsWith("## Critique", gh.Stdins[1], StringComparison.Ordinal);
+        Assert.Contains("stopped this loop", gh.Stdins[1], StringComparison.Ordinal);
+        Assert.Equal(["--remove-label", "status:critique", "--add-label", "status:needs-human", "--add-label", "flag:budget-exceeded"], gh.Calls[2].Skip(5));
         Assert.Equal("critique", new EventReader(Events.Path).OriginOf("o/shop", 7));   // /answer goes back to refining
         Assert.True(Rules.Check("needs-human", "refining", "human", "answer", "critique").Allowed);
     }

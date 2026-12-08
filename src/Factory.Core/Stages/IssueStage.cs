@@ -153,12 +153,24 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
             : new(null, null, $"{why}, but transitions.yml has no escalation from {from} by {role}", [], null);
     }
 
-    /// <summary>Posts the result, then moves the label, then records the move: a failed step leaves the earlier ones, and nothing claims a move that didn't happen.</summary>
+    /// <summary>
+    /// Checks the issue is still where the run found it, then posts the result, then moves the
+    /// label, then records the move: a failed step leaves the earlier ones, and nothing claims a
+    /// move that didn't happen.
+    /// </summary>
     public async Task ApplyAsync(string repo, int issue, string role, string from, IssueDecision decision, string comment, CancellationToken cancellationToken)
     {
         if (decision is not { On: { } on, To: { } to })
         {
             throw new InvalidOperationException($"transitions.yml has no move for this result: {decision.Reason}");
+        }
+
+        // the run took minutes: a human command or another run may have moved the issue since it
+        // was read, and a stale move would leave two statuses or undo theirs
+        var now = await ReadAsync(repo, issue, cancellationToken);
+        if (!now.Open || now.Statuses is not [var current] || current != from)
+        {
+            throw new InvalidOperationException($"the issue changed while the {role} ran (it is no longer open with only status:{from}), so nothing was posted");
         }
 
         var body = decision.Note is null ? comment : $"{comment.TrimEnd()}\n\n> ⏹️ {decision.Note}\n";

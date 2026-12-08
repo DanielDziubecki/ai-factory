@@ -21,8 +21,8 @@ czytają je też agenci (i to repozytorium może być częścią portfolio).
   produkt z listą dozwolonych hostów), `scripts/logins.sh` i `scripts/pi-setup.sh` (logowania
   i Pi na subskrypcjach). Ustawienia produktów: `products/`.
 
-Szkielet do dokończenia w fazie 2: `factory-stage.yml` (woła `factory stage` w starym kształcie).
-`factory-commands.yml` jest gotowy i woła `factory command`.
+`factory-commands.yml` woła `factory command`, a `factory-tick.yml` co 15 minut woła `factory tick`
+(ADR-023).
 
 ## Krok po kroku
 

@@ -17,6 +17,7 @@ Constraint: repositories stay **private**; workflows check the actor against
 event volume outgrow Actions (then: own orchestrator polling the GitHub API).
 *Superseded in part* by ADR-014: repositories are public, and the self-hosted runner never
 runs code from forks.
+*Superseded in part* by ADR-023: stages run from a periodic tick, not from label events.
 
 ## ADR-003 Deterministic risk gating — accepted
 `factory risk` (src/Factory.Core/Risk) assigns the tier from path rules, diff size and dependency changes.
@@ -384,6 +385,30 @@ Decision:
 Consequences: resolves O-10 for one product. The token expires every 90 days (setup-github.sh
 shows the date; renewing is the same script). The agent account must stay a collaborator with
 write, never admin, and only on product repos.
+
+## ADR-023 Stages run from a periodic tick, not from label events — accepted
+Context: ADR-002 planned label events to start stage workflows (`factory-stage.yml`, a skeleton
+until now). Label events would chain stages, but they arrive once and may be missed or duplicated
+(ADR-001), the workflow would have to trust the event's actor, and every stage would be one
+workflow run per label. The factory already reads the state it needs from GitHub and its own
+event log (the scheduler, the transition rules, the round limits).
+Decision:
+- `factory tick --product P --apply` (src/Factory.Cli/TickCommand, src/Factory.Core/Stages/Tick)
+  is the pipeline's clock. It runs the scheduler, then, for every open issue whose one status a
+  role moves from in `transitions.yml`, that role with `--post`, if `models.yml` marks the role
+  `tick: true` (refiner and spec critic now). One step per issue per tick.
+- The product repo's `factory-tick.yml` calls it every 15 minutes and on demand
+  (`workflow_dispatch`), on the `factory` runner, from main only, with no GitHub text in the job,
+  no checkout and no token rights. `factory-stage.yml` is removed.
+- One tick at a time: the workflow's concurrency group and a lock file on the VPS.
+- Brakes it adds: the daily run limit stops a tick quietly; an issue whose last event is a
+  failed run of that role waits for a human (a run by hand or a move), so a broken stage doesn't
+  run and notify every 15 minutes. A stage re-reads the issue before posting and posts nothing if
+  it moved meanwhile.
+Consequences: supersedes ADR-002 in part (stages; comment commands stay event-driven). A step
+waits up to 15 minutes, plus GitHub's delays for scheduled runs. GitHub turns schedules off in a
+public repo after 60 days without commits; running the workflow by hand turns it back on.
+Duplicate or missed events no longer matter: each tick reads the state again.
 
 ---
 

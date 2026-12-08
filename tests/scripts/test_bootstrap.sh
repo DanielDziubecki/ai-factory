@@ -29,10 +29,10 @@ t_tree() {
     local d="$TMP/tree"; rm -rf "$d"; mkdir -p "$d"
     bs build_initial_tree "$d" DanielDziubecki "$PLAN"
     [ -f "$d/.github/workflows/ci.yml" ] || { echo "ci.yml missing"; return 1; }
-    for wf in factory-risk.yml factory-stage.yml; do
-        [ ! -e "$d/.github/workflows/$wf" ] || { echo "$wf copied"; return 1; }
+    [ ! -e "$d/.github/workflows/factory-risk.yml" ] || { echo "factory-risk.yml copied"; return 1; }
+    for wf in factory-commands.yml factory-tick.yml; do
+        [ -f "$d/.github/workflows/$wf" ] || { echo "$wf missing"; return 1; }
     done
-    [ -f "$d/.github/workflows/factory-commands.yml" ] || { echo "factory-commands.yml missing"; return 1; }
     ! grep -v '^[[:space:]]*#' "$d/.github/CODEOWNERS" | grep -q '@OWNER' || { echo "@OWNER left in a rule"; return 1; }
     ! grep '^[[:space:]]*#' "$d/.github/CODEOWNERS" | grep -q '@DanielDziubecki' || { echo "a comment was rewritten"; return 1; }
     grep -q '@DanielDziubecki' "$d/.github/CODEOWNERS" || { echo "owner missing"; return 1; }
