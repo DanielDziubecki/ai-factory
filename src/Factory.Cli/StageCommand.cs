@@ -63,7 +63,7 @@ public static class StageCommand
                     throw new ArgumentException($"the {role} works on an issue: give --issue N");
                 }
 
-                issueStage = new IssueStage(TransitionRules.Load(paths), gh!, events);
+                issueStage = new IssueStage(TransitionRules.Load(paths), budgets.Loops, gh!, events);
                 var snapshot = await issueStage.ReadAsync(product.MainRepo, issue, cancellationToken);
                 status = issueStage.RequireStatus(snapshot, role);
                 inputs = [.. IssueStage.Inputs(product.MainRepo, issue, snapshot), await sources.PlanAsync(product, cancellationToken)];
@@ -196,26 +196,27 @@ public static class StageCommand
         bool post, INotifier? notifier, string model, CancellationToken cancellationToken)
     {
         var repo = request.Product.MainRepo;
-        var decision = stage.Decide(from, request.Role, result);
-        var on = IssueStage.On(result)!;
+        var decision = stage.Decide(repo, request.Issue, from, request.Role, result);
         if (decision.To is not { } to)
         {
             throw new InvalidOperationException($"transitions.yml has no move for this result: {decision.Reason}");
         }
 
+        var flags = string.Concat(decision.Flags.Select(f => $" +{f}"));
         if (!post)
         {
             Console.WriteLine(body);
-            Console.Error.WriteLine($"with --post: comment on {repo}#{request.Issue}, status:{from} → status:{to}");
+            Console.Error.WriteLine($"with --post: comment on {repo}#{request.Issue}, status:{from} → status:{to}{flags} ({decision.Reason})");
             return 0;
         }
 
-        await stage.ApplyAsync(repo, request.Issue, request.Role, on, from, to, body, result.InjectionSuspected, cancellationToken);
-        Console.Error.WriteLine($"{repo}#{request.Issue}: commented, status:{from} → status:{to}");
+        await stage.ApplyAsync(repo, request.Issue, request.Role, from, decision, body, cancellationToken);
+        Console.Error.WriteLine($"{repo}#{request.Issue}: commented, status:{from} → status:{to}{flags} ({decision.Reason})");
         if (to == TransitionRules.NeedsHuman)
         {
             var link = new Uri($"https://github.com/{repo}/issues/{request.Issue.ToString(CultureInfo.InvariantCulture)}");
-            await FactoryState.NotifyAsync(notifier, Diagnosis.FromResult(request, result, model).ToNotification(link), Console.Error, cancellationToken);
+            var why = decision.Note is null ? result : result with { Error = decision.Reason };
+            await FactoryState.NotifyAsync(notifier, Diagnosis.FromResult(request, why, model).ToNotification(link), Console.Error, cancellationToken);
         }
 
         return 0;

@@ -56,6 +56,21 @@ public sealed class EventReader(string path)
         return last?["to_status"]?.ToString() == "needs-human" ? last["from_status"]?.ToString() : null;
     }
 
+    /// <summary>
+    /// How often the issue made the move <paramref name="from"/> → <paramref name="to"/> since a
+    /// human last took it out of needs-human: the rounds a loop has used. A human's answer starts
+    /// the count again; the loop's earlier rounds were already shown to them.
+    /// </summary>
+    public int MovesSinceHuman(string repo, int issue, string from, string to)
+    {
+        var moves = All().Where(e =>
+            e["repo"]?.ToString() == repo
+            && e["issue"] is JsonValue n && n.TryGetValue<int>(out var number) && number == issue
+            && e["to_status"] is JsonValue).ToList();
+        var human = moves.FindLastIndex(e => e["from_status"]?.ToString() == "needs-human");
+        return moves.Skip(human + 1).Count(e => e["from_status"]?.ToString() == from && e["to_status"]?.ToString() == to);
+    }
+
     public IReadOnlyList<JsonObject> Since(DateTimeOffset from) =>
         All().Where(e => DateTimeOffset.TryParse(e["ts"]?.ToString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var ts) && ts >= from).ToList();
 

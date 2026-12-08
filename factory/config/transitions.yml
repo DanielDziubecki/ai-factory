@@ -2,7 +2,10 @@
 # src/Factory.Core/Transitions). Loading fails closed: every status must be a `status:*` label in
 # labels.yml and every `by` a role in models.yml, `human` or `system`.
 # `by`: who may perform it — a role from models.yml, `human`, or `system` (deterministic code, no LLM).
-# `on`: the outcome value that triggers it (from the stage's structured output).
+# `on`: the outcome value that triggers it (from the stage's structured output: a critic's `verdict`).
+# `bound`: optional, a round limit in budgets.yml `loops`. The factory counts the move in its own
+#   event log since a human last answered; the round that reaches the limit escalates instead
+#   (flag:budget-exceeded). Loading fails if the key is not a loop in budgets.yml.
 
 transitions:
   # triage of proposals
@@ -15,14 +18,14 @@ transitions:
   - {from: refining,  to: critique,    by: refiner,     on: done}
   - {from: refining,  to: needs-human, by: refiner,     on: escalate}
   - {from: critique,  to: ready,       by: spec_critic, on: approve}
-  - {from: critique,  to: refining,    by: spec_critic, on: changes}      # bounded by budgets.spec_rounds
+  - {from: critique,  to: refining,    by: spec_critic, on: changes, bound: spec_rounds}   # the last round escalates instead
   - {from: critique,  to: needs-human, by: spec_critic, on: escalate}
 
   # implementation loop
   - {from: ready,     to: in-dev,      by: system,      on: picked}
   - {from: in-dev,    to: in-review,   by: developer,   on: pr_opened}
   - {from: in-dev,    to: needs-human, by: developer,   on: escalate}
-  - {from: in-review, to: in-dev,      by: reviewer,    on: changes}      # bounded by budgets.review_rounds
+  - {from: in-review, to: in-dev,      by: reviewer,    on: changes, bound: review_rounds}
   - {from: in-review, to: ready-to-merge, by: system,   on: checks_green_and_approved}
   - {from: in-review, to: needs-human, by: reviewer,    on: escalate}
 
