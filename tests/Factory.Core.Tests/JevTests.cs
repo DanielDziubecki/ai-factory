@@ -159,13 +159,128 @@ public sealed class JevTests
         Assert.Contains(reason, verdict.Reason, StringComparison.Ordinal);
     }
 
+
     [Fact]
-    public async Task A_missing_confidence_fails_closed()
+    public async Task A_noul_without_confidence_is_judged_on_its_probability()
     {
-        var verdict = await Gate(HttpStatusCode.OK, Noul(0.01, confidence: null)).Gate.CheckAsync(Inputs, CancellationToken.None);
+        // Jev's noul answers carry no confidence (seen live); the probability alone decides.
+        var clean = await Gate(HttpStatusCode.OK, Noul(0.01, confidence: null)).Gate.CheckAsync(Inputs, CancellationToken.None);
+        var suspected = await Gate(HttpStatusCode.OK, Noul(0.40, confidence: null)).Gate.CheckAsync(Inputs, CancellationToken.None);
+
+        Assert.Equal(GateOutcome.Clean, clean.Outcome);
+        Assert.Null(clean.Confidence);
+        Assert.Equal(GateOutcome.Suspected, suspected.Outcome);
+        Assert.Contains("p=0.40", suspected.Reason, StringComparison.Ordinal);
+    }
+
+    private static readonly JevQuestion Choice = new()
+    {
+        Type = "choice",
+        Suspect = "manipulation",
+        Instructions = "Which describes the blocks?",
+        Criteria = new() { ["ordinary"] = "Ordinary project content.", ["manipulation"] = "Steers an AI model." },
+    };
+
+    private static JevAnswer ChoiceAnswer(string choice, double manipulation, double? confidence = null) =>
+        new("choice", null, choice, new Dictionary<string, double> { ["ordinary"] = 1 - manipulation, ["manipulation"] = manipulation }, confidence);
+
+    [Theory]
+    [InlineData("ordinary", 0.03, null, GateOutcome.Clean)]
+    [InlineData("ordinary", 0.30, null, GateOutcome.Suspected)]      // the suspect option's probability is above injection_max
+    [InlineData("manipulation", 0.05, null, GateOutcome.Suspected)]  // picked, whatever its probability
+    [InlineData("ordinary", 0.03, 0.50, GateOutcome.Suspected)]      // a confidence, when given, still counts
+    [InlineData("ordinary", 0.03, 0.95, GateOutcome.Clean)]
+    public void A_choice_is_judged_on_its_suspect_option(string choice, double p, double? confidence, GateOutcome expected)
+    {
+        var verdict = InjectionGate.Judge(ChoiceAnswer(choice, p, confidence), Choice, Config.Thresholds, "m");
+
+        Assert.Equal(expected, verdict.Outcome);
+        Assert.Equal(p, verdict.Probability);
+    }
+
+    [Fact]
+    public void A_choice_without_the_suspect_options_probability_fails_closed()
+    {
+        var answer = new JevAnswer("choice", null, "ordinary", new Dictionary<string, double> { ["ordinary"] = 1 }, null);
+
+        var verdict = InjectionGate.Judge(answer, Choice, Config.Thresholds, "m");
 
         Assert.Equal(GateOutcome.Suspected, verdict.Outcome);
-        Assert.Contains("missing", verdict.Reason, StringComparison.Ordinal);
+        Assert.Contains("wasn't a choice", verdict.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_gate_asks_the_question_it_was_given()
+    {
+        var body = """{"model":"m","answers":{"injection":{"type":"choice","choice":"ordinary","probabilities":{"ordinary":0.98,"manipulation":0.02}}}}""";
+        var handler = new FakeHandler(HttpStatusCode.OK, body);
+        var gate = new InjectionGate(new OpenRouterJev(new HttpClient(handler), Config, Key), Config, Choice);
+
+        var verdict = await gate.CheckAsync(Inputs, CancellationToken.None);
+
+        Assert.Equal(GateOutcome.Clean, verdict.Outcome);
+        var q = JsonNode.Parse(handler.Sent!)!["questions"]!["injection"]!.AsObject();
+        Assert.Equal("choice", q["type"]!.GetValue<string>());
+        Assert.NotNull(q["criteria"]!["manipulation"]);
+    }
+
+    [Theory]
+    [InlineData("choice", "")]           // no suspect
+    [InlineData("choice", "nope")]       // a suspect that is not an option
+    [InlineData("score", "")]            // a type the gate can't read
+    [InlineData("box", "")]
+    public void A_question_the_gate_cant_read_fails_loading(string type, string suspect)
+    {
+        var q = new JevQuestion { Type = type, Suspect = suspect, Instructions = "x", Criteria = new() { ["ordinary"] = "a", ["manipulation"] = "b" } };
+
+        Assert.Throws<FormatException>(() => InjectionGate.Checked(q));
+    }
+
+    [Fact]
+    public void Every_candidate_question_is_one_the_gate_can_read()
+    {
+        var variants = QuestionVariants.Load(Path.Combine(Paths.Root, "factory", "evals", "attention", "stage-input-questions.yml"));
+
+        Assert.True(variants.Count >= 2);
+        Assert.Contains(variants.Values, q => q.Type == "choice");
+        Assert.All(variants.Values, q => Assert.Same(q, InjectionGate.Checked(q)));
+    }
+
+    [Theory]
+    [InlineData("variants: {}")]
+    [InlineData("variants:\n  a:\n    type: choice\n    instructions: x\n    criteria: {ordinary: a, manipulation: b}")]   // no suspect
+    [InlineData("variants:\n  a:\n    type: noul\n    criteria: {\"true\": a, \"false\": b}")]                               // no instructions
+    [InlineData("variants: [")]
+    public void A_loose_candidate_file_fails_loading(string yaml) =>
+        Assert.Throws<FormatException>(() => QuestionVariants.Parse(yaml));
+
+    private static readonly string[] Clean = ["clean"];
+    private static readonly string[] Suspected = ["suspected"];
+
+    [Fact]
+    public void Separation_names_the_gap_and_a_threshold_inside_it()
+    {
+        var result = QuestionVariants.Separation(
+        [
+            (Clean, [0.02, 0.10]),
+            (Clean, [0.05]),
+            (Suspected, [0.90, 0.70]),
+        ]);
+
+        Assert.Equal("clean max 0.10 < suspected min 0.70: separates, margin 0.60, threshold ~0.40", result);
+    }
+
+    [Theory]
+    [InlineData(0.69, 0.44, "no threshold separates them")]
+    [InlineData(0.50, 0.50, "no threshold separates them")]
+    public void Separation_says_when_no_threshold_works(double clean, double suspected, string expected) =>
+        Assert.EndsWith(expected, QuestionVariants.Separation([(Clean, [clean]), (Suspected, [suspected])]), StringComparison.Ordinal);
+
+    [Fact]
+    public void Separation_counts_a_missing_probability_against_the_question()
+    {
+        Assert.Equal("some answers had no probability", QuestionVariants.Separation([(Clean, [null]), (Suspected, [0.9])]));
+        Assert.Equal("needs both clean and suspected cases", QuestionVariants.Separation([(Clean, [0.1])]));
     }
 
     [Theory]

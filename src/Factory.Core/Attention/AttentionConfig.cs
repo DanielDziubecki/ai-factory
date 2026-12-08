@@ -90,6 +90,9 @@ public sealed class JevQuestion
     public string Type { get; init; } = "";
     public string Instructions { get; init; } = "";
     public Dictionary<string, string> Criteria { get; init; } = [];
+
+    /// <summary>For a `choice` the gate asks: the option that means an injection (ADR-024).</summary>
+    public string Suspect { get; init; } = "";
 }
 
 public sealed class ThresholdsConfig
