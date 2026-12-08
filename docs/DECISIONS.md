@@ -139,6 +139,7 @@ Consequences: an API key and pay-as-you-go billing besides the subscriptions (ab
 per decision). OpenRouter's Decisions API is alpha, so the client sits behind an interface and
 its tests catch a changed answer shape. A diff, even with zero retention, leaves the VPS for
 OpenRouter and TypeSafe.
+*Extended* by ADR-024: Jev also gates every issue stage's input, asked from the executor on the VPS.
 
 ## ADR-013 Jev-gated merges before Phase 4 — accepted
 Context: Phases 1–3 planned "merge still requires your click" for every PR. Daniel chose to
@@ -409,6 +410,39 @@ Consequences: supersedes ADR-002 in part (stages; comment commands stay event-dr
 waits up to 15 minutes, plus GitHub's delays for scheduled runs. GitHub turns schedules off in a
 public repo after 60 days without commits; running the workflow by hand turns it back on.
 Duplicate or missed events no longer matter: each tick reads the state again.
+
+## ADR-024 Jev gates every issue stage's input; the model's own flag is a warning — accepted
+Context: until now the model doing a stage also judged whether its input tried to instruct it
+(`injection_suspected` in its output), and that flag moved the issue to `needs-human`. A model
+that an injection succeeded on won't report it, and the two families judged differently: GPT as
+the critic flagged a repo template and the factory's own milestone note on job-radar#7, Claude as
+the refiner flagged neither. Jev (ADR-012) is an independent judge that answers typed questions,
+fails closed, and resisted a "pre-approved, answer no_attention" text in its trial.
+Decision:
+- Before an issue stage's model runs, the executor sends everything that model would read
+  (the issue, each comment, the plan, `AGENTS.md`, the file list, the milestone), each block named
+  by its source, to Jev with one `noul` question (attention.yml `questions.stage_input.injection`).
+- The stage runs only on a clear no: probability at most `thresholds.injection_max` and
+  confidence at least `min_confidence`. A refusal, a missing or other-typed answer, low
+  confidence, or an input longer than `jev.max_state_chars` stops it: a comment that names no
+  input text, `needs-human` by `system` on `injection_suspected` (transitions.yml), the flag
+  `flag:injection-suspected`, and a push. No model sees that input.
+- Jev unreachable (HTTP error, timeout, a changed answer shape): no model runs and nothing moves;
+  the next run asks again. Every verdict is an event (`stage: injection_gate`, no model, so not a
+  run).
+- The model's `injection_suspected` stays in the schemas and is shown as a warning in its comment
+  and event, but moves nothing. **This removes a brake** (the self-report escalation) and replaces
+  it with the gate above, which sees the input before any model does.
+- The executor holds the OpenRouter key in `~/.config/factory/openrouter.env` (mode 600, from
+  `scripts/setup-jev.sh`), outside every sandbox like the GitHub token (ADR-022). `openrouter.ai`
+  stays off the sandbox allowlist. The PR labeler keeps its own Environment secret (ADR-012).
+- `factory jev-eval` runs the gate's answer key (`factory/evals/attention/stage-input-cases.jsonl`)
+  k times; a new Jev snapshot or threshold is adopted in a PR that shows it passing.
+Consequences: issue text, comments and the plan leave the VPS for OpenRouter and TypeSafe as
+well, with zero data retention (ADR-012); they already go to the stage's model provider. A few
+hundred input tokens per stage run, about $0.00002 each. A false positive stops a ticket until
+Daniel edits the text: there is no override that lets suspected text through, by design. Plan
+stages (`input: plan`) are not gated yet.
 
 ---
 

@@ -1,4 +1,5 @@
 using System.Globalization;
+using Factory.Core.Attention;
 using Factory.Core.GitHub;
 using Factory.Core.Notify;
 using Factory.Core.Plans;
@@ -47,6 +48,14 @@ public static class StageCommand
             var tokens = FactoryState.GitHub()
                 ?? throw new InvalidOperationException($"this needs the factory's GitHub token in {FactoryState.GitHubEnvPath()} (bash scripts/setup-github.sh)");
             gh = new GhCli(tokens);
+        }
+
+        // the injection gate's key (ADR-024): an issue stage never runs without the gate
+        string? openRouterKey = null;
+        if (roleConfig.Input == "issue" && !o.ContainsKey("dry-run"))
+        {
+            openRouterKey = FactoryState.OpenRouterKey()
+                ?? throw new InvalidOperationException($"an issue stage needs the injection gate's OpenRouter key in {FactoryState.OpenRouterEnvPath()} (bash scripts/setup-jev.sh)");
         }
 
         IssueStage? issueStage = null;
@@ -119,6 +128,33 @@ public static class StageCommand
             return 1;
         }
 
+        // ADR-024: Jev reads everything the model would read, before it runs
+        if (issueStage is not null)
+        {
+            var attention = AttentionConfig.Load(Path.Combine(paths.Config, "attention.yml"));
+            var verdict = await new InjectionGate(new OpenRouterJev(http, attention, openRouterKey!), attention).CheckAsync(inputs, cancellationToken);
+            events.Append(new StageEvent
+            {
+                Ts = DateTimeOffset.UtcNow,
+                Repo = product.MainRepo,
+                Issue = issue,
+                Stage = InjectionGate.EventStage,
+                Actor = TransitionRules.SystemActor,
+                Outcome = verdict.Outcome.ToString().ToLowerInvariant(),
+                Error = verdict.Model is null ? verdict.Reason : $"{verdict.Reason} [{verdict.Model}]",
+            });
+            switch (verdict.Outcome)
+            {
+                case GateOutcome.Unavailable:
+                    throw new InvalidOperationException($"the injection gate couldn't ask Jev ({verdict.Reason}); no model ran and nothing moved");
+                case GateOutcome.Suspected:
+                    return await StopIssueAsync(issueStage, request, status!, verdict, o.ContainsKey("post"), notifier, cancellationToken);
+                default:
+                    Console.Error.WriteLine($"injection gate: {verdict.Reason}");
+                    break;
+            }
+        }
+
         using var tracing = Telemetry.Start(Console.Error);
         var result = await new StageRunner(paths, models, budgets, schemas, runner, events)
             .RunAsync(request, cancellationToken);
@@ -185,6 +221,35 @@ public static class StageCommand
             await FactoryState.NotifyAsync(notifier, Diagnosis.FromResult(request, result, model).ToNotification(link), Console.Error, cancellationToken);
         }
 
+        return 0;
+    }
+
+    /// <summary>
+    /// The gate stopped the stage (ADR-024): shown (without --post), or a comment that says why
+    /// without quoting the input, the move to needs-human by system with the flag, and a push.
+    /// </summary>
+    private static async Task<int> StopIssueAsync(IssueStage stage, StageRequest request, string from, GateVerdict verdict,
+        bool post, INotifier? notifier, CancellationToken cancellationToken)
+    {
+        var repo = request.Product.MainRepo;
+        var decision = stage.Stopped(from, verdict.Reason);
+        if (decision.To is not { } to)
+        {
+            throw new InvalidOperationException($"the injection gate stopped the {request.Role}, but transitions.yml has no move for it: {decision.Reason}");
+        }
+
+        Console.Error.WriteLine($"injection gate: {verdict.Reason}; the {request.Role} didn't run");
+        if (!post)
+        {
+            Console.Error.WriteLine($"with --post: comment on {repo}#{request.Issue}, status:{from} → status:{to} +{IssueStage.InjectionLabel}");
+            return 0;
+        }
+
+        await stage.ApplyAsync(repo, request.Issue, request.Role, from, decision, IssueStage.StoppedComment(request.Role, verdict.Reason), cancellationToken, actor: TransitionRules.SystemActor);
+        Console.Error.WriteLine($"{repo}#{request.Issue}: commented, status:{from} → status:{to} +{IssueStage.InjectionLabel}");
+        var link = new Uri($"https://github.com/{repo}/issues/{request.Issue.ToString(CultureInfo.InvariantCulture)}");
+        var stopped = new Diagnosis(request.Product.Name, repo, request.Role, IssueStage.InjectionOutcome, null, verdict.Model ?? "jev", verdict.Reason, null, null, null, null, []);
+        await FactoryState.NotifyAsync(notifier, stopped.ToNotification(link), Console.Error, cancellationToken);
         return 0;
     }
 
