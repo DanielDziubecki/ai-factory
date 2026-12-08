@@ -162,7 +162,8 @@ public static class MilestoneContext
         var sb = new StringBuilder();
         sb.AppendLine(CultureInfo.InvariantCulture, $"This issue is ticket {key} of milestone {milestone.GitHubTitle}.");
         sb.AppendLine(CultureInfo.InvariantCulture, $"Milestone goal: {milestone.Goal}").AppendLine();
-        sb.AppendLine("The milestone's tickets, each its own issue (do not plan another ticket's work here, and do not propose it again):");
+        // facts only: a stage reads this as untrusted data, so an instruction here is flagged as an injection (refiner.md says what to do with it)
+        sb.AppendLine("The milestone's tickets, each its own issue:");
         foreach (var t in milestone.Tickets)
         {
             var number = record.Tickets.TryGetValue(t.Key, out var n) ? "#" + n.ToString(CultureInfo.InvariantCulture) : "(not created)";
