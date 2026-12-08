@@ -269,4 +269,18 @@ public sealed class SchedulerTests : IDisposable
         Assert.Contains("- #102 M1-T3: Spike: board B's API (depends on M1-T1, M1-T2)", text, StringComparison.Ordinal);
         Assert.Null(MilestoneContext.For(Store, "o/shop", 7));
     }
+
+    [Fact]
+    public void The_milestone_block_holds_facts_and_no_instruction()
+    {
+        Approved();
+
+        var text = MilestoneContext.For(Store, "o/shop", 101)!.Text;
+
+        // a stage reads it as untrusted data: an instruction there is flagged as an injection (job-radar#7)
+        foreach (var word in new[] { "do not", "don't", "never", "must", "should", "propose" })
+        {
+            Assert.DoesNotContain(word, text, StringComparison.OrdinalIgnoreCase);
+        }
+    }
 }

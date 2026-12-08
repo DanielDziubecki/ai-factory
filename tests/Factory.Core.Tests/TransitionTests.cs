@@ -60,6 +60,7 @@ public class TransitionRulesTests
     [Theory]
     [InlineData("refining", "refining", "answer")]      // refiner asked, the answer goes back to it
     [InlineData("critique", "refining", "answer")]      // spec critic asked, the spec goes back to refining
+    [InlineData("critique", "ready", "approve")]        // spec critic asked, the human approves the spec
     [InlineData("in-dev", "in-dev", "answer")]          // developer asked
     [InlineData("in-review", "in-dev", "answer")]       // reviewer asked, the work goes back to development
     [InlineData("proposed", "planned", "approve")]      // triage asked, the proposal is approved
@@ -72,6 +73,8 @@ public class TransitionRulesTests
     [InlineData("refining", "in-dev", "answer")]        // an answer to a spec question can't start development
     [InlineData("refining", "planned", "approve")]
     [InlineData("refining", "merged", "approve")]
+    [InlineData("refining", "ready", "approve")]         // a spec question can't skip the critic
+    [InlineData("in-review", "ready", "approve")]
     [InlineData("critique", "in-dev", "answer")]
     [InlineData("in-dev", "refining", "answer")]
     [InlineData("in-dev", "merged", "approve")]         // a developer's question can't end in a merge

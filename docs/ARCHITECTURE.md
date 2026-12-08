@@ -175,6 +175,8 @@ Only comments from users listed in the repo variable `FACTORY_HUMANS` are accept
 * Otherwise the target comes from `transitions.yml` and the escalation's origin. The origin is the
   `from_status` the factory logged when the issue went into needs-human. Without an origin, only
   `/reject` works.
+  After the spec critic escalated (origin `critique`), `/approve` accepts the spec as it is
+  (`ready`) and `/answer` sends it back to `refining`.
 * Only then the label moves, an event (`stage: command`, the author, from/to status) is appended,
   and a short reply names the move. Replies never quote the comment. Neither does the log: the
   answer stays on the issue for the next stage to read.

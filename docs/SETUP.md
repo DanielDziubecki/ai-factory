@@ -309,7 +309,9 @@ dotnet run --project src/Factory.Cli -- stage spec_critic --product <product> --
 With `--post` it comments the critique and moves the issue: `approve` to `status:ready`,
 `changes` back to `status:refining` (run the refiner again), `escalate` to `status:needs-human`.
 After `budgets.yml: loops.spec_rounds` rounds without approval it goes to `status:needs-human`
-with `flag:budget-exceeded`; `/answer` sends it back for more rounds, `/reject` ends it.
+with `flag:budget-exceeded`. From `needs-human` after the critic: `/approve` accepts the spec as
+it is (`status:ready`), `/answer` sends it back for more rounds, `/reject` ends it. Remove a
+`flag:*` label yourself once you've looked at it.
 
 **The tick (ADR-023)** does the three steps above on its own: the scheduler, then the refiner on
 every issue in `refining` and the spec critic on every issue in `critique`, one step per issue.
