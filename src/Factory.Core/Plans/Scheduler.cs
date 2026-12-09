@@ -11,20 +11,35 @@ namespace Factory.Core.Plans;
 public sealed record ScheduleDecision(int Issue, string Key, bool Picked, string Reason);
 
 /// <summary>
-/// Moves planned tickets into the spec loop (transitions.yml: planned → refining, by system, on
-/// picked), in the plan's order, while fewer than budgets.yml `wip_refining` tickets are in
-/// refining or critique. A ticket waits until every ticket it depends on is merged or deployed.
-/// Which tickets exist and what they depend on comes from the factory's plan records, never from
-/// issue text; their statuses are read from GitHub at that moment.
+/// One lane the scheduler fills: tickets move from <c>From</c> to <c>To</c> (by system, on picked)
+/// while fewer than the limit are in one of <c>Wip</c>. <c>LimitName</c> is the budgets.yml key.
 /// </summary>
-public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, EventLog events, int wipLimit, TimeProvider? clock = null)
+public sealed record SchedulerLane(string From, string To, IReadOnlySet<string> Wip, string LimitName)
 {
-    public const string From = "planned";
-    public const string To = "refining";
+    /// <summary>planned → refining, while the spec loop (refining, critique) has room.</summary>
+    public static readonly SchedulerLane Spec = new("planned", "refining", new HashSet<string>(StringComparer.Ordinal) { "refining", "critique" }, "wip_refining");
+
+    /// <summary>ready → in-dev, while the implementation loop (in-dev, in-review) has room (ADR-026).</summary>
+    public static readonly SchedulerLane Development = new("ready", "in-dev", new HashSet<string>(StringComparer.Ordinal) { "in-dev", "in-review" }, "wip_in_dev");
+}
+
+/// <summary>
+/// Moves tickets along one lane (transitions.yml, by system, on picked): planned tickets into the
+/// spec loop, or ready ones into development (ADR-026), in the plan's order, while the lane's
+/// budgets.yml WIP limit allows. A ticket waits until every ticket it depends on is merged or
+/// deployed. Which tickets exist and what they depend on comes from the factory's plan records,
+/// never from issue text; their statuses are read from GitHub at that moment.
+/// </summary>
+public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, EventLog events, int wipLimit, TimeProvider? clock = null, SchedulerLane? lane = null)
+{
     public const string On = "picked";
-    public static readonly IReadOnlySet<string> SpecLoop = new HashSet<string>(StringComparer.Ordinal) { "refining", "critique" };
     public static readonly IReadOnlySet<string> Done = new HashSet<string>(StringComparer.Ordinal) { "merged", "deployed" };
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly SchedulerLane _lane = lane ?? SchedulerLane.Spec;
+
+    private string From => _lane.From;
+
+    private string To => _lane.To;
 
     private sealed record IssueState(bool Open, IReadOnlyList<string> Statuses)
     {
@@ -36,11 +51,11 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
         var allowed = rules.Check(From, To, TransitionRules.SystemActor, On);
         if (!allowed.Allowed)
         {
-            throw new InvalidOperationException($"transitions.yml doesn't let the scheduler move planned tickets: {allowed.Reason}");
+            throw new InvalidOperationException($"transitions.yml doesn't let the scheduler move {From} tickets: {allowed.Reason}");
         }
 
         var issues = await IssuesAsync(repo, cancellationToken);
-        var wip = issues.Values.Count(i => i.Open && i.Status is { } s && SpecLoop.Contains(s));
+        var wip = issues.Values.Count(i => i.Open && i.Status is { } s && _lane.Wip.Contains(s));
         var decisions = new List<ScheduleDecision>();
         foreach (var record in plans.All(repo))
         {
@@ -49,7 +64,7 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
                 if (!record.Tickets.TryGetValue(ticket.Key, out var number)
                     || !issues.TryGetValue(number, out var state) || !state.Open || state.Status != From)
                 {
-                    continue;   // not created, closed, or not waiting in planned
+                    continue;   // not created, closed, or not waiting in the lane's From
                 }
 
                 var waits = ticket.DependsOn.Select(d => Waiting(record, d, issues)).OfType<string>().ToList();
@@ -61,7 +76,7 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
 
                 if (wip >= wipLimit)
                 {
-                    decisions.Add(new(number, ticket.Key, false, $"the spec loop is full ({Num(wip)} of {Num(wipLimit)}, budgets.yml wip_refining)"));
+                    decisions.Add(new(number, ticket.Key, false, $"{string.Join(" and ", _lane.Wip.Order(StringComparer.Ordinal))} are full ({Num(wip)} of {Num(wipLimit)}, budgets.yml {_lane.LimitName})"));
                     continue;
                 }
 

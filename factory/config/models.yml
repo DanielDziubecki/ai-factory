@@ -13,7 +13,7 @@ harness:
   # so those are loaded back one by one with extension_flag (ADR-018).
   isolation: ["--no-extensions", "--no-skills", "--no-prompt-templates", "--no-context-files"]
   extension_flag: "--extension"  # verified (Pi 1.8.0): explicit paths still load with --no-extensions
-  tools_flag: "--tools"          # VERIFY: Pi's flag for the stage's tool set
+  tools_flag: "--tools"          # comma-separated allowlist (Pi docs, cli.md); first run on the VPS confirms it (ADR-026)
   no_tools_flag: "--no-tools"    # verified on the VPS trial (Pi 1.6.0)
 
 # model: as `pi --list-models` lists it. The executor checks it against that list inside the
@@ -42,11 +42,19 @@ roles:
   triage:        {provider: codex,  prompt: triage.md,      schema: triage.schema.json,       budget: triage, input: issue}
   refiner:       {provider: claude, prompt: refiner.md,     schema: refined-spec.schema.json, budget: refine, input: issue, tick: true}
   spec_critic:   {provider: codex,  prompt: spec-critic.md, schema: critique.schema.json,     budget: critique, input: issue, tick: true}
-  developer:     {provider: claude, prompt: developer.md,   schema: null,                     budget: develop, input: issue}   # via Locus or direct
+  developer:     {provider: claude, prompt: developer.md,   schema: development.schema.json,  budget: develop, input: issue, tools: developer}   # Pi in a worktree (ADR-026)
   reviewer:      {provider: codex,  prompt: reviewer.md,    schema: review.schema.json,       budget: review, input: issue}    # must differ from developer
   prod_triage:   {provider: claude, prompt: prod-triage.md, schema: triage.schema.json,       budget: triage, input: issue}
 
-# Tool sets per stage, in Pi's tool names.
+# Tool sets per stage, in Pi's tool names. A role names one with `tools:`; without it Pi runs with
+# --no-tools. With the claude-code provider Pi runs the tools itself, inside the sandbox.
 tools:
   read_only: [read, grep, find, ls]
-  developer: [read, grep, find, ls, edit, write, bash]   # bash limited by the sandbox and the action monitor
+  developer: [read, grep, find, ls, edit, write, bash]   # bash: inside the sandbox (allowlisted network, no credentials)
+
+# How the executor checks a developer's work before it leaves the sandbox (ADR-026). A change that
+# touches a protected path is never pushed: a workflow on a pushed branch runs on GitHub, and could
+# ask for the factory's own runner. `check` runs in the worktree, inside the sandbox only.
+workspace:
+  protected_paths: [".github/**", "factory/**"]
+  check: ["make", "check"]

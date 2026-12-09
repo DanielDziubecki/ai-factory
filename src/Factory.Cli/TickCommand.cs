@@ -11,7 +11,7 @@ namespace Factory.Cli;
 /// factory tick --product NAME [--repo OWNER/NAME] [--apply] [--root DIR]
 ///
 /// One step of the pipeline for every open issue of the product (ADR-023): first the scheduler
-/// (planned → refining), then each role models.yml marks `tick: true` on the issues in a status
+/// (planned → refining, ready → in-dev), then each role models.yml marks `tick: true` on the issues in a status
 /// it moves from (src/Factory.Core/Stages/Tick), each run as `factory stage ROLE --issue N --post`.
 /// One tick at a time (a lock file); it stops at the daily run limit without a notification per
 /// issue. Without --apply it only shows what it would do. factory-tick.yml calls it on a schedule.
@@ -46,12 +46,15 @@ public static class TickCommand
         var events = new EventLog(FactoryState.EventsPath());
         var repo = product.MainRepo;
 
-        foreach (var d in await new Scheduler(rules, new PlanStore(FactoryState.PlansPath()), gh, events, budgets.RateLimits.WipRefining)
-                     .RunAsync(repo, apply, cancellationToken))
+        foreach (var (lane, limit) in ScheduleCommand.Lanes(budgets))
         {
-            if (d.Picked)
+            foreach (var d in await new Scheduler(rules, new PlanStore(FactoryState.PlansPath()), gh, events, limit, lane: lane)
+                         .RunAsync(repo, apply, cancellationToken))
             {
-                Console.WriteLine($"#{Num(d.Issue)} {d.Key}: {(apply ? "moved" : "would move")}, {d.Reason}");
+                if (d.Picked)
+                {
+                    Console.WriteLine($"#{Num(d.Issue)} {d.Key}: {(apply ? "moved" : "would move")}, {d.Reason}");
+                }
             }
         }
 

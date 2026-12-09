@@ -109,7 +109,7 @@ public sealed class StageTests : IDisposable
     {
         var models = ModelsConfig.Load(Path.Combine(Paths.Config, "models.yml"));
         var prompt = "line one\n$(rm -rf /) `id` \"quoted\"";
-        var args = PiArguments.For(models.Harness, models.Providers["codex"], "openai-codex/m", tools: false, prompt);
+        var args = PiArguments.For(models.Harness, models.Providers["codex"], "openai-codex/m", tools: null, prompt);
 
         Assert.Equal(prompt, args[^1]);
         Assert.Equal(["-p", "--mode", "json"], args.Take(3));
@@ -130,7 +130,7 @@ public sealed class StageTests : IDisposable
         var harness = new HarnessConfig { Isolation = ["--no-extensions", "--no-skills"] };
         var provider = new ProviderConfig { Provider = "claude-code", Model = "m", Extensions = ["/a/one.ts", "/b/two.ts"] };
 
-        var args = PiArguments.For(harness, provider, "claude-code/m", tools: false, "p").ToList();
+        var args = PiArguments.For(harness, provider, "claude-code/m", tools: null, "p").ToList();
 
         var load = args.IndexOf("--no-extensions");
         Assert.Equal(["--no-extensions", "--no-skills", "--extension", "/a/one.ts", "--extension", "/b/two.ts"], args.Skip(load).Take(6));
@@ -145,7 +145,7 @@ public sealed class StageTests : IDisposable
         foreach (var provider in models.Providers.Values)
         {
             var list = PiArguments.ListModels(models.Harness, provider);
-            var run = PiArguments.For(models.Harness, provider, "x/y", tools: false, "p");
+            var run = PiArguments.For(models.Harness, provider, "x/y", tools: null, "p");
 
             Assert.Equal("--list-models", list[^1]);
             var load = list.Take(list.Count - 1).ToList();

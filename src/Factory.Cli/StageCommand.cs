@@ -43,11 +43,19 @@ public static class StageCommand
 
         // the factory's GitHub token (ADR-022): to read an issue, and for --post; checked before any model runs
         IGh? gh = null;
+        IGitHubTokenSource? tokens = null;
         if (o.ContainsKey("post") || roleConfig.Input == "issue")
         {
-            var tokens = FactoryState.GitHub()
+            tokens = FactoryState.GitHub()
                 ?? throw new InvalidOperationException($"this needs the factory's GitHub token in {FactoryState.GitHubEnvPath()} (bash scripts/setup-github.sh)");
             gh = new GhCli(tokens);
+        }
+
+        // a role with a tool set changes code: it needs an issue and the workspace checks (ADR-026)
+        var develops = roleConfig.Tools is not null;
+        if (develops && roleConfig.Input != "issue")
+        {
+            throw new FormatException($"models.yml: role {role} has tools, so it must work on an issue (input: issue)");
         }
 
         // the injection gate's key (ADR-024): an issue stage never runs without the gate
@@ -60,6 +68,7 @@ public static class StageCommand
 
         IssueStage? issueStage = null;
         string? status = null;
+        string issueTitle = "";
         List<StageInput> inputs;
         switch (roleConfig.Input)
         {
@@ -75,6 +84,7 @@ public static class StageCommand
                 issueStage = new IssueStage(TransitionRules.Load(paths), budgets.Loops, gh!, events);
                 var snapshot = await issueStage.ReadAsync(product.MainRepo, issue, cancellationToken);
                 status = issueStage.RequireStatus(snapshot, role);
+                issueTitle = snapshot.Title;
                 inputs = [.. IssueStage.Inputs(product.MainRepo, issue, snapshot), await sources.PlanAsync(product, cancellationToken)];
                 if (MilestoneContext.For(new PlanStore(FactoryState.PlansPath()), product.MainRepo, issue) is { } milestone)
                 {
@@ -97,8 +107,9 @@ public static class StageCommand
             var common = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, "_common.md"), cancellationToken);
             var rolePrompt = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, roleConfig.Prompt), cancellationToken);
             var prompt = PromptBuilder.Build(common, rolePrompt, roleConfig.Schema is null ? null : schemas.Text(roleConfig.Schema), inputs);
-            var args = PiArguments.For(models.Harness, provider, model, tools: false, "<prompt>");
-            Console.WriteLine($"sandbox: {product.Sandbox}\nmodel:   {model}\ntimeout: {budgets.Timeout(roleConfig.Budget)}\npi {string.Join(' ', args)}\n\n{prompt}");
+            var args = PiArguments.For(models.Harness, provider, model, roleConfig.Tools is { } set ? models.Tools[set] : null, "<prompt>");
+            var where = develops ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} on {Workspace.For(product, issue, issueTitle).Branch}" : "";
+            Console.WriteLine($"sandbox: {product.Sandbox}\nmodel:   {model}\ntimeout: {budgets.Timeout(roleConfig.Budget)}{where}\npi {string.Join(' ', args)}\n\n{prompt}");
             return 0;
         }
 
@@ -155,6 +166,19 @@ public static class StageCommand
             }
         }
 
+        // ADR-026: a fresh worktree from main in the sandbox, where the model works with its tools
+        DevelopmentWorkspace? workspace = null;
+        Workspace? work = null;
+        string? baseSha = null;
+        if (develops)
+        {
+            workspace = new DevelopmentWorkspace(new IncusSandbox(), new LocalGit(), models.Workspace.Required(), FactoryState.ReposPath());
+            work = Workspace.For(product, issue, issueTitle);
+            baseSha = await workspace.PrepareAsync(product, work, tokens!.Login, cancellationToken);
+            request = request with { WorkingDirectory = work.Worktree };
+            Console.Error.WriteLine($"worktree: {work.Worktree} on {work.Branch}, from main at {baseSha[..12]}");
+        }
+
         using var tracing = Telemetry.Start(Console.Error);
         var result = await new StageRunner(paths, models, budgets, schemas, runner, events)
             .RunAsync(request, cancellationToken);
@@ -172,6 +196,12 @@ public static class StageCommand
         }
 
         var body = OutputMarkdown.Render(role, result.Output, result.TraceId);
+        if (workspace is not null && result.Outcome == StageOutcome.Done)
+        {
+            var development = new DevelopmentRun(TransitionRules.Load(paths), issueStage!, gh!, tokens!, workspace, work!, baseSha!, budgets.Timeout("check"));
+            return await FinishDevelopmentAsync(development, request, result, status!, o.ContainsKey("post"), notifier, model, cancellationToken);
+        }
+
         if (issueStage is not null)
         {
             return await FinishIssueAsync(issueStage, request, result, status!, body, o.ContainsKey("post"), notifier, model, cancellationToken);
@@ -250,6 +280,37 @@ public static class StageCommand
         var link = new Uri($"https://github.com/{repo}/issues/{request.Issue.ToString(CultureInfo.InvariantCulture)}");
         var stopped = new Diagnosis(request.Product.Name, repo, request.Role, IssueStage.InjectionOutcome, null, verdict.Model ?? "jev", verdict.Reason, null, null, null, null, []);
         await FactoryState.NotifyAsync(notifier, stopped.ToNotification(link), Console.Error, cancellationToken);
+        return 0;
+    }
+
+    /// <summary>
+    /// A developer run's end (ADR-026): the executor's checks, then the push, the PR and the move;
+    /// without --post only the checks, and what --post would do. A failed check is a push to the phone.
+    /// </summary>
+    private static async Task<int> FinishDevelopmentAsync(DevelopmentRun development, StageRequest request, StageResult result, string from,
+        bool post, INotifier? notifier, string model, CancellationToken cancellationToken)
+    {
+        var repo = request.Product.MainRepo;
+        var outcome = await development.FinishAsync(request, result, from, post, cancellationToken);
+        var move = outcome.Decision.To is { } to ? $"status:{from} → status:{to}" : $"no move ({outcome.Decision.Reason})";
+        Console.Error.WriteLine($"factory checks: {(outcome.Check.Passed ? "passed" : "failed")}, {outcome.Check.Reason}");
+        if (!post)
+        {
+            Console.WriteLine(outcome.Comment);
+            Console.Error.WriteLine(outcome.Check.Passed
+                ? $"with --post: push the branch, open the PR, {move}"
+                : $"with --post: comment on {repo}#{request.Issue}, {move}");
+            return outcome.Check.Passed ? 0 : 1;
+        }
+
+        Console.Error.WriteLine(outcome.PrUrl is { } url ? $"{repo}#{request.Issue}: {url}, {move}" : $"{repo}#{request.Issue}: commented, {move}");
+        if (!outcome.Check.Passed)
+        {
+            var link = new Uri($"https://github.com/{repo}/issues/{request.Issue.ToString(CultureInfo.InvariantCulture)}");
+            var failed = new Diagnosis(request.Product.Name, repo, request.Role, DevelopmentRun.ChecksFailed, result.Attempts, model, outcome.Check.Reason, null, null, null, result.TraceId, []);
+            await FactoryState.NotifyAsync(notifier, failed.ToNotification(link), Console.Error, cancellationToken);
+        }
+
         return 0;
     }
 

@@ -27,9 +27,10 @@ public sealed record StageResult(StageOutcome Outcome, JsonObject? Output, int A
 /// <summary>
 /// Everything one stage run needs, resolved from the factory's config and the product. A run
 /// moves no status: whoever moves the label records the move (IssueStage, CommandHandler), so the
-/// log never claims a move GitHub didn't make.
+/// log never claims a move GitHub didn't make. A role with a tool set runs in <c>WorkingDirectory</c>, a
+/// path inside the sandbox (the developer's worktree, ADR-026).
 /// </summary>
-public sealed record StageRequest(string Role, ProductRegistration Product, int Issue, IReadOnlyList<StageInput> Inputs);
+public sealed record StageRequest(string Role, ProductRegistration Product, int Issue, IReadOnlyList<StageInput> Inputs, string? WorkingDirectory = null);
 
 /// <summary>
 /// Runs one stage: prompt, model, validation, one retry, event, trace. Generic: the role's
@@ -47,6 +48,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
         var common = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, "_common.md"), cancellationToken);
         var rolePrompt = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, role.Prompt), cancellationToken);
         var schemaText = role.Schema is null ? null : schemas.Text(role.Schema);
+        IReadOnlyList<string>? tools = role.Tools is { } set ? models.Tools[set] : null;
 
         using var stage = Source.StartActivity($"stage {request.Role}", ActivityKind.Internal);
         stage?.SetTag("langfuse.trace.name", $"{request.Product.Name} {request.Role}");
@@ -70,7 +72,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
         string? error = null;
         for (var attempt = 1; attempt <= attempts; attempt++)
         {
-            var call = new AgentCall(request.Product.Sandbox, PiArguments.For(models.Harness, provider, model, tools: false, prompt), timeout);
+            var call = new AgentCall(request.Product.Sandbox, PiArguments.For(models.Harness, provider, model, tools, prompt), timeout, request.WorkingDirectory);
             using var generation = Source.StartActivity("model", ActivityKind.Client);
             generation?.SetTag("langfuse.observation.type", "generation");
             generation?.SetTag("gen_ai.request.model", model);
