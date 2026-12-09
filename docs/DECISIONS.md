@@ -590,6 +590,54 @@ needs each running sandbox restarted. Rejected: downgrading containerd in the sa
 back a runc security bug), turning AppArmor off for the sandbox (weakens the isolation ADR-011 is
 for), and skipping tests that need Docker (weakens a brake; Postgres tests are in most tickets).
 
+## ADR-030 The reviewer reads the factory's PR at its head with read-only tools; an approval waits for a human — accepted
+Context: the developer stage opens a PR and moves the issue to `in-review` (ADR-026). The next
+stage judges that PR with the other model family (ADR-004), on two axes (ADR-028). transitions.yml
+already has `in-review → in-dev` by the reviewer on `changes` (bounded by `review_rounds`), `→
+needs-human` on `escalate`, and `→ ready-to-merge` by `system` on `checks_green_and_approved`. The
+merge gate that would read CI and decide is Step 4, not built.
+Decision:
+- `factory stage reviewer --product P --issue N [--post]` works on an issue in `in-review`.
+  models.yml gives the reviewer `input: pr`: the issue's inputs (as every issue stage) plus the one
+  open PR for it. The PR is found by facts the factory controls, never by text: author is the
+  factory's account, the head is a `factory/<N>-<slug>` branch in the same repo, the head commit a
+  full SHA. None or two such PRs stop the stage.
+- Its inputs add the PR's title and body, its diff against main (`gh pr diff`, cut at 80,000
+  characters at a line end, with a note) and each PR comment, each block naming its author. Blocks by
+  accounts with write access are trusted (ADR-027); the diff is code and is always gated. The
+  injection gate reads them before any model, as for every issue stage (ADR-024).
+- The executor rebuilds the issue's worktree in the sandbox (`~/work/<repo>-<N>`) detached at the
+  PR's head: it fetches the branch, requires it at the SHA GitHub gave, and checks the new worktree
+  is there. Rebuilt, not reused: the model reads what was pushed, not what a developer run left.
+- Model B (codex) runs Pi there with `tools.read_only` (read, grep, find, ls). models.yml fails
+  loading if an `input: pr` role has any other tool. The reviewer pushes nothing and has no
+  credential.
+- Output `review.schema.json`: `verdict`, `summary`, `acceptance_check` (each criterion with its
+  evidence), and two finding lists, `spec_findings` and `standards_findings`, each finding with file,
+  line and severity. The schema makes an inconsistent verdict invalid (one retry, then a human):
+  `approve` needs every criterion `met` and no blocker or major finding; `changes` needs something
+  to change. The old single `findings` list is gone.
+- With `--post`, after checking that the PR's head and the issue's status didn't change during the
+  run (otherwise nothing is posted):
+  - the review is a PR comment, for the human reading the PR;
+  - `changes` → the same review as an issue comment and `in-review → in-dev`. The developer's next
+    round reads the issue's thread, and the comment starts with `## Review: changes requested`. That
+    round starts from main again, and its push replaces the PR's branch (the developer's prompt says
+    so). The round that reaches `review_rounds` escalates with `flag:budget-exceeded` instead
+    (counted in the event log since a human answered, as `spec_rounds`);
+  - `escalate` → the review and `needs-human`, with a push;
+  - `approve` → no move. transitions.yml has no reviewer row for it, and `ready-to-merge` needs green
+    checks, which only the Step 4 merge gate will read. The issue stays `in-review` until Daniel
+    merges the PR (`Closes #N` closes the issue). The approval is an event (`outcome: approve`, the
+    PR's number, no status, no model), for that gate to find later.
+- Without `--post` the stage runs and prints the review and the move, and writes nothing to GitHub.
+- The reviewer's prompt stands on its own; the `code-review` skill (ADR-028) is added through the
+  skills mechanism later, with a run before and after.
+Consequences: the reviewer is run by hand; the tick for development and review is the next step
+(an approved issue must not be reviewed again on every tick). A second developer round redoes the
+work from main: wasteful, but no executor change; continuing on the PR's branch needs the workspace
+checks to take the round's base. `risk_raise` is shown in the review only; applying it is the
+`factory / risk` check's job. Locus (O-5) isn't used for review either.
 ## ADR-031 The developer reads the latest spec and what answers it, not the whole thread — accepted
 Context: the first developer run on job-radar#7 got every comment: three spec rounds, their
 critiques, Daniel's answers and the gate's notes. The model had to work out which spec counts
@@ -621,7 +669,7 @@ format is now an interface (`OutputMarkdown.FooterStart`), tested from both side
 | O-2 | Exact headless flags of installed Codex version | **Resolved by ADR-010:** stages use Pi; its flags are recorded when the stage executor is built | 0 |
 | O-3 | Docker: rootless vs `docker` group for `factory` user | **Resolved by ADR-011:** an Incus sandbox per product, with its own Docker inside | 0 |
 | O-4 | Monthly token budget | Set in `budgets.yml`, alert at 80% | 0 |
-| O-5 | Locus for develop/review vs direct agent CLI calls | Locus for develop+iterate, direct CLI for refine/critique/review | 3 |
+| O-5 | Locus for develop/review vs direct agent CLI calls | **Resolved by ADR-026, ADR-030:** Pi directly in a worktree for develop and review | 3 |
 | O-6 | Notification channel | **Resolved by ADR-021:** ntfy.sh on a random topic | 2 |
 | O-7 | Deploy target for products | Docker Compose on a separate VPS or the same VPS behind Caddy | 4 |
 | O-8 | Langfuse self-hosted vs cloud | **Resolved by ADR-015:** Langfuse Cloud, Hobby plan, EU region | 4 |

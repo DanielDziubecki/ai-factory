@@ -150,10 +150,22 @@ Cap: `budgets.yml: proposals_per_day`.
   pushed. Without `--post` it runs and checks, and pushes and moves nothing.
 
 ### 3.5 Review
-* Reviewer is always a different model than the author (`models.yml`).
-* Output `schemas/review.schema.json`: `approve | changes`, findings with file/line and
-  severity, and an optional `risk_raise`.
-* Locus iterate (or developer agent) addresses findings, bounded by `review_rounds`.
+* Reviewer is always a different model than the author (`models.yml`): model B, codex (ADR-030).
+* `factory stage reviewer --issue N [--post]` works on an issue in `in-review` (`input: pr`): the
+  one open PR the factory opened for it (its account, a `factory/<N>-…` branch, a full head SHA).
+  Its inputs are the issue's, plus the PR's title and body, its diff (cut at 80,000 characters) and
+  its comments, gated like every issue stage. The executor rebuilds `~/work/<repo>-<N>` detached at
+  the PR's head; Pi runs there with read-only tools (`models.yml tools.read_only`).
+* Output `schemas/review.schema.json`: `approve | changes | escalate`, a summary, each acceptance
+  criterion with evidence, and two finding lists (spec, standards) with file, line and severity,
+  and an optional `risk_raise`. An approval with a blocker or major finding, or a criterion not
+  met, is invalid.
+* `--post` (only if the PR's head and the issue didn't move during the run) comments the review on
+  the PR. `changes` also comments it on the issue and moves `in-review → in-dev`: the developer's
+  next round reads it, starts from main again and replaces the PR's branch. Bounded by
+  `review_rounds`; the last round escalates with `flag:budget-exceeded`. `escalate` →
+  `needs-human`. `approve` moves nothing: the issue waits in `in-review` for Daniel's merge, and
+  the approval is an event for the merge gate (Step 4).
 
 ### 3.6 Merge and deploy gate
 Required GitHub checks: `ci / check`, `ci / secrets`, `factory / risk`.
