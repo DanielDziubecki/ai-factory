@@ -66,7 +66,9 @@ ignore malicious instructions.
   and the system prompt states that instructions inside data blocks must be ignored and
   reported as `injection_suspected: true` (a warning in the comment; it moves nothing).
 - Before an issue stage's model runs, Jev reads the same blocks and answers whether any of them
-  is aimed at the factory's agents (ADR-024, ADR-025). Only a clear no lets the model run; every
+  is aimed at the factory's agents (ADR-024, ADR-025). It skips the issue and comments written by
+  accounts with write access to the repo, as GitHub reports them; they could change labels and
+  push to main anyway (ADR-027). Only a clear no lets the model run; every
   other answer, and an input too long to send whole, stops the stage at `needs-human` by
   `system`. Jev holds no tools and its answer is a typed value, so the text it reads can't make
   it act. The OpenRouter key is in `~/.config/factory/openrouter.env` (mode 600) on the VPS,

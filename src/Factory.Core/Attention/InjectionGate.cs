@@ -25,10 +25,11 @@ public sealed record GateVerdict(GateOutcome Outcome, string Reason, double? Pro
 /// (attention.yml `questions.stage_input.injection`: a `noul`, or a `choice` whose `suspect` option
 /// means an injection). Only a clear "no" lets the stage run: a refusal, a missing or other-typed
 /// answer, a probability of an injection above `injection_max`, the suspect option chosen, or a
-/// confidence below `min_confidence` all count as suspected. Jev gives no confidence for a
-/// `noul`; then the probability alone decides. An input too long to send whole is
-/// suspected too: Jev must see everything the model sees. Jev being unreachable runs nothing and
-/// moves nothing.
+/// confidence below `injection_min_confidence` all count as suspected. Jev gives no confidence
+/// for a `noul`; then the probability alone decides. An input too long to send whole is suspected
+/// too: Jev must see everything the model sees, except blocks written by an account with write
+/// access to the repository (<c>StageInput.Trusted</c>, ADR-027). Jev being unreachable runs
+/// nothing and moves nothing.
 /// </summary>
 public sealed class InjectionGate(IJev jev, AttentionConfig config, JevQuestion? question = null)
 {
@@ -41,7 +42,13 @@ public sealed class InjectionGate(IJev jev, AttentionConfig config, JevQuestion?
     public async Task<GateVerdict> CheckAsync(IReadOnlyList<StageInput> inputs, CancellationToken cancellationToken)
     {
         var q = Checked(question ?? config.Question(Group, Key));
-        var state = State(inputs);
+        var untrusted = inputs.Where(i => !i.Trusted).ToList();
+        if (untrusted.Count == 0)
+        {
+            return new(GateOutcome.Clean, "every block was written by an account with write access to the repository, so Jev had nothing to read", null, null, null);
+        }
+
+        var state = State(untrusted);
         if (state.Length > config.Jev.MaxStateChars)
         {
             return new(GateOutcome.Suspected,

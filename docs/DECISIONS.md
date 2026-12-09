@@ -411,7 +411,7 @@ waits up to 15 minutes, plus GitHub's delays for scheduled runs. GitHub turns sc
 public repo after 60 days without commits; running the workflow by hand turns it back on.
 Duplicate or missed events no longer matter: each tick reads the state again.
 
-## ADR-024 Jev gates every issue stage's input; the model's own flag is a warning — accepted (amended by ADR-025)
+## ADR-024 Jev gates every issue stage's input; the model's own flag is a warning — accepted (amended by ADR-025, ADR-027)
 Context: until now the model doing a stage also judged whether its input tried to instruct it
 (`injection_suspected` in its output), and that flag moved the issue to `needs-human`. A model
 that an injection succeeded on won't report it, and the two families judged differently: GPT as
@@ -510,6 +510,28 @@ The model can change the check itself (a `Makefile` target): CI on GitHub, the r
 risk rules see that. The sandbox's repo gets the factory's git identity (`ddagents-ai`), set by
 the executor. A later round (a reviewer's `changes`) and the tick for both roles come with the
 review stage. Locus (O-5) is not used: Pi directly is enough for one worktree.
+
+## ADR-027 The injection gate skips text by accounts with write access to the repository — accepted
+Context: the first developer run on job-radar#7 was stopped by the gate at p=0.31 (threshold 0.3).
+The thread holds Daniel's own `/answer AGENTS.md is the repo's own rules, not an injection.
+Address the critique.`, his `/approve`, and the factory's specs, critiques and replies. To Jev, an
+owner's instruction to the agents reads like an injection, because the login alone doesn't say
+who is the owner. Gating those accounts protects nothing: they can change labels and push to main
+anyway.
+Decision (amends ADR-024):
+- Before an issue stage, the executor asks GitHub which authors of the issue and its comments have
+  admin, maintain or write permission on the repo (`gh api repos/R/collaborators/LOGIN/permission`,
+  src/Factory.Core/GitHub/RepoWriters). Their blocks are marked trusted. The model still reads
+  them as untrusted data, and the injection gate doesn't send them to Jev.
+- Fails closed: an API error, any other permission, a deleted account (`ghost`) or a login that
+  isn't a GitHub login counts as untrusted. Bots (`…[bot]`) are never trusted this way.
+- Repository files (the product plan, `AGENTS.md`, the file list) and the milestone are always
+  read by the gate. With no untrusted block at all, Jev isn't asked and the gate passes.
+- Each block's source names its author, the issue body included (`(title and body) by LOGIN`).
+Consequences: **this narrows a brake**. Text from the factory's own account (`ddagents-ai`) is no
+longer gated: it is the output of stages whose inputs were gated. An account with write access
+that is compromised can steer the agents, but it could already push to main. Anyone else's
+comment on a public issue is still read by Jev before any model.
 
 ---
 
