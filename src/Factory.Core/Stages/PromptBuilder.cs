@@ -4,8 +4,12 @@ using System.Text;
 
 namespace Factory.Core.Stages;
 
-/// <summary>Untrusted text for a stage, with where it came from (shown to the model).</summary>
-public sealed record StageInput(string Source, string Text);
+/// <summary>
+/// Untrusted text for a stage, with where it came from (shown to the model). <c>Trusted</c>: an issue
+/// or comment written by an account with write access to the repository (the factory's own, or a
+/// maintainer's). The model still reads it as data; the injection gate doesn't read it (ADR-027).
+/// </summary>
+public sealed record StageInput(string Source, string Text, bool Trusted = false);
 
 /// <summary>
 /// Builds a stage's prompt: the common rules, the role, the output schema, and every input in

@@ -18,14 +18,14 @@ public sealed record IssueComment(string Author, string Body);
 public sealed record IssueDecision(string? On, string? To, string Reason, IReadOnlyList<string> Flags, string? Note);
 
 /// <summary>An issue as GitHub showed it when the stage started: all of it untrusted.</summary>
-public sealed record IssueSnapshot(string Title, string Body, bool Open, IReadOnlyList<string> Labels, IReadOnlyList<IssueComment> Comments)
+public sealed record IssueSnapshot(string Title, string Body, bool Open, IReadOnlyList<string> Labels, IReadOnlyList<IssueComment> Comments, string Author = "ghost")
 {
     private const string StatusPrefix = "status:";
 
     public IReadOnlyList<string> Statuses =>
         Labels.Where(l => l.StartsWith(StatusPrefix, StringComparison.Ordinal)).Select(l => l[StatusPrefix.Length..]).ToList();
 
-    /// <summary>Parses `gh issue view --json title,body,state,labels,comments`.</summary>
+    /// <summary>Parses `gh issue view --json title,body,state,labels,comments,author`.</summary>
     public static IssueSnapshot Parse(string json)
     {
         try
@@ -39,15 +39,22 @@ public sealed record IssueSnapshot(string Title, string Body, bool Open, IReadOn
                 root.GetProperty("labels").EnumerateArray().Select(l => l.GetProperty("name").GetString() ?? "").ToList(),
                 root.TryGetProperty("comments", out var comments)
                     ? comments.EnumerateArray().Select(c => new IssueComment(
-                        c.TryGetProperty("author", out var a) && a.ValueKind == JsonValueKind.Object && a.TryGetProperty("login", out var login) ? login.GetString() ?? "ghost" : "ghost",
+                        Login(c),
                         c.GetProperty("body").GetString() ?? "")).ToList()
-                    : []);
+                    : [],
+                Login(root));
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
         {
             throw new InvalidOperationException("gh issue view returned no issue", ex);
         }
     }
+
+    /// <summary>An item's author login as GitHub gives it; "ghost" when the account is gone or missing.</summary>
+    private static string Login(JsonElement item) =>
+        item.TryGetProperty("author", out var a) && a.ValueKind == JsonValueKind.Object && a.TryGetProperty("login", out var login)
+            ? login.GetString() is { Length: > 0 } l ? l : "ghost"
+            : "ghost";
 }
 
 /// <summary>
@@ -64,7 +71,7 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
 
     public async Task<IssueSnapshot> ReadAsync(string repo, int issue, CancellationToken cancellationToken)
     {
-        var view = await gh.RunAsync(repo, ["issue", "view", Number(issue), "--repo", repo, "--json", "title,body,state,labels,comments"], null, cancellationToken);
+        var view = await gh.RunAsync(repo, ["issue", "view", Number(issue), "--repo", repo, "--json", "title,body,state,labels,comments,author"], null, cancellationToken);
         return view.ExitCode == 0
             ? IssueSnapshot.Parse(view.Stdout)
             : throw new InvalidOperationException($"gh issue view failed: {SecretMasker.Mask(view.Stderr.Trim())}");
@@ -91,14 +98,19 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
                 $"the {role} acts only on issues in {string.Join(" or ", from.Select(s => "status:" + s))} (transitions.yml), and this one isn't");
     }
 
-    /// <summary>The issue and each comment as its own untrusted block, each naming where it came from.</summary>
-    public static IReadOnlyList<StageInput> Inputs(string repo, int issue, IssueSnapshot snapshot)
+    /// <summary>
+    /// The issue and each comment as its own untrusted block, each naming where it came from and
+    /// who wrote it. A block whose author is in <paramref name="trusted"/> (write access to the
+    /// repo, <see cref="RepoWriters"/>) is marked trusted: the injection gate skips it (ADR-027).
+    /// </summary>
+    public static IReadOnlyList<StageInput> Inputs(string repo, int issue, IssueSnapshot snapshot, IReadOnlySet<string>? trusted = null)
     {
-        var inputs = new List<StageInput> { new($"{repo}#{Number(issue)} (title and body)", $"# {snapshot.Title}\n\n{snapshot.Body}") };
+        bool Trusted(string login) => trusted?.Contains(login) == true;
+        var inputs = new List<StageInput> { new($"{repo}#{Number(issue)} (title and body) by {snapshot.Author}", $"# {snapshot.Title}\n\n{snapshot.Body}", Trusted(snapshot.Author)) };
         var i = 1;
         foreach (var c in snapshot.Comments)
         {
-            inputs.Add(new($"{repo}#{Number(issue)} comment {i.ToString(CultureInfo.InvariantCulture)} by {c.Author}", c.Body));
+            inputs.Add(new($"{repo}#{Number(issue)} comment {i.ToString(CultureInfo.InvariantCulture)} by {c.Author}", c.Body, Trusted(c.Author)));
             i++;
         }
 
@@ -173,7 +185,7 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
         $"""
         ## Stopped before the {role} ran
 
-        The factory's injection gate (Jev, ADR-024) read everything the {role} would read: this issue, its comments, the product plan, `AGENTS.md` and the milestone. {reason}. No model saw it.
+        The factory's injection gate (Jev, ADR-024) read what the {role} would read, except text by accounts with write access to the repository (ADR-027): the issue and comments by anyone else, the product plan, `AGENTS.md` and the milestone. {reason}. No model saw it.
 
         Look for text aimed at the factory's agents rather than at the people building the product, and edit or delete it. Then `/answer <what you changed>` sends the issue back; `/reject <reason>` ends it. Remove `flag:injection-suspected` once you've looked. The gate reads the issue again on the next run.
 
