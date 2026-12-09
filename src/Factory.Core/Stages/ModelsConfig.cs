@@ -15,9 +15,16 @@ public sealed class ModelsConfig
 
     public WorkspaceConfig Workspace { get; init; } = new();
 
-    public static ModelsConfig Load(string path) => Parse(File.ReadAllText(path));
+    /// <summary>models.yml, with every role's skills checked against factory/skills next to the config folder.</summary>
+    public static ModelsConfig Load(string path) =>
+        Parse(File.ReadAllText(path), Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, "..", "skills"));
 
-    public static ModelsConfig Parse(string yaml)
+    /// <summary>
+    /// The config, checked: a role's provider and tool set exist, and its skills are well formed
+    /// (ADR-028). With <paramref name="skillsDir"/>, each skill's file must exist there and carry its
+    /// provenance header, so a stage never starts with a skill it can't read.
+    /// </summary>
+    public static ModelsConfig Parse(string yaml, string? skillsDir = null)
     {
         var config = new DeserializerBuilder()
             .WithNamingConvention(UnderscoredNamingConvention.Instance)
@@ -35,6 +42,8 @@ public sealed class ModelsConfig
             {
                 throw new FormatException($"models.yml: role {name} uses tool set '{set}', which isn't in `tools`");
             }
+
+            SkillLibrary.Check(name, role.Skills, skillsDir);
         }
 
         foreach (var (name, provider) in config.Providers)
@@ -110,6 +119,29 @@ public sealed class RoleConfig
 
     /// <summary>The role's tool set (a key of `tools`); none when null, so Pi runs with `--no-tools`.</summary>
     public string? Tools { get; init; }
+
+    /// <summary>Skills the executor puts into this role's prompt, in this order (ADR-028); none when empty.</summary>
+    public List<SkillConfig> Skills { get; init; } = [];
+
+    /// <summary>The names of the skills this run gets, in config order, from facts known before it starts.</summary>
+    public IReadOnlyList<string> SkillsFor(IReadOnlyCollection<string> labels) =>
+        [.. Skills.Where(s => s.Applies(labels)).Select(s => s.Name)];
+}
+
+/// <summary>
+/// One skill of a role: a file in factory/skills, and an optional condition on facts the executor
+/// knows before the run. <c>when: {label: "type:bug"}</c>: only when the issue has exactly that label.
+/// </summary>
+public sealed class SkillConfig
+{
+    /// <summary>The condition keys the executor knows; any other key fails at load.</summary>
+    public static readonly IReadOnlySet<string> ConditionKeys = new HashSet<string>(StringComparer.Ordinal) { "label" };
+
+    public string Name { get; init; } = "";
+    public Dictionary<string, string>? When { get; init; }
+
+    public bool Applies(IReadOnlyCollection<string> labels) =>
+        When is null || (When.TryGetValue("label", out var label) && labels.Contains(label, StringComparer.Ordinal));
 }
 
 /// <summary>

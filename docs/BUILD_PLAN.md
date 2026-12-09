@@ -171,9 +171,11 @@ observable.
       `factory stage developer --issue N --post` runs Pi with tools in a worktree in the sandbox; the
       executor checks the commits, pushes the branch and opens the PR. A reviewer's later rounds and the
       tick for development and review come with the review stage.
-- [ ] Skills per role (ADR-028): `skills:` and `when:` in `models.yml`, `factory/skills/` adapted
-      and pinned; refiner and developer first, reviewer with the review stage, planner after an A/B
-      run against job-radar#3's plan.
+- [x] Skills per role (ADR-028): `skills:` and `when: {label: …}` in `models.yml`, checked at load;
+      `factory/skills/` adapted and pinned (source, commit, MIT). Refiner `to-spec`; developer `tdd`,
+      `prove-it-works`, `test-behavior-not-implementation`, and `diagnosing-bugs` on `type:bug`.
+- [ ] Reviewer `code-review` skill with the review stage; planner `to-tickets` after an A/B run against
+      job-radar#3's plan.
 - [ ] Proposals: agent outputs → `status:proposed` → triage → planned / needs-human; daily cap.
 - [ ] GitHub Projects board with a column per status.
 - Acceptance: one Job Radar milestone (5–10 tickets) delivered with merges, plan approval and

@@ -12,18 +12,32 @@ namespace Factory.Core.Stages;
 public sealed record StageInput(string Source, string Text, bool Trusted = false);
 
 /// <summary>
-/// Builds a stage's prompt: the common rules, the role, the output schema, and every input in
-/// an untrusted_data block. The block's boundary is random per prompt, so text inside a block
-/// can't close it and pass itself off as instructions.
+/// Builds a stage's prompt: the common rules, the role, the skills the executor chose (ADR-028),
+/// the output schema, and every input in an untrusted_data block. Everything before the inputs is
+/// the same on every run of a role with the same skills, so the provider can cache it. The block's
+/// boundary is random per prompt, so text inside a block can't close it and pass itself off as
+/// instructions.
 /// </summary>
 public static class PromptBuilder
 {
-    public static string Build(string commonRules, string role, string? schemaJson, IEnumerable<StageInput> inputs, string? boundary = null)
+    public static string Build(string commonRules, string role, string? schemaJson, IEnumerable<StageInput> inputs, string? boundary = null,
+        IReadOnlyList<Skill>? skills = null)
     {
         boundary ??= NewBoundary();
         var sb = new StringBuilder();
         sb.AppendLine(commonRules.Trim()).AppendLine();
         sb.AppendLine(role.Trim()).AppendLine();
+        if (skills is { Count: > 0 })
+        {
+            sb.AppendLine("## Skills");
+            sb.AppendLine("Practice for this stage, chosen by the factory. Where a skill and the text above differ, the common rules and your role win.").AppendLine();
+            foreach (var skill in skills)
+            {
+                sb.AppendLine(CultureInfo.InvariantCulture, $"### Skill: {skill.Name}");
+                sb.AppendLine(skill.Text.Trim()).AppendLine();
+            }
+        }
+
         if (schemaJson is not null)
         {
             sb.AppendLine("## Output schema");
