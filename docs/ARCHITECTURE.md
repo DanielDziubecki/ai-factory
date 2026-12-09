@@ -221,7 +221,8 @@ command posted while one runs and another waits cancels the waiting one.
 factory-tick.yml (schedule) on the self-hosted runner (one tick at a time)
   → factory tick: scheduler, then per open issue whose status a tick role leaves
     → factory stage <name> --issue N --post
-        1. load config + prompt + schema
+        1. load config + prompt + schema, and the role's skills that the issue's labels choose
+           (ADR-028); common rules, role, skills and schema come before any input, a prefix the provider can cache
         2. fetch issue/PR via gh (read-only token)
         3. wrap all fetched text as untrusted data; the injection gate (Jev, ADR-024) reads it all
            first, and only a clear no lets the model run
