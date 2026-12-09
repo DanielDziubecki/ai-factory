@@ -167,6 +167,10 @@ observable.
       product's sandbox, tests first); review with the other model, bounded by `review_rounds`.
 - [x] Injection gate (ADR-024): Jev reads every issue stage's input before the model does; only a
       clear no lets it run (`scripts/setup-jev.sh`, `factory jev-eval`). Plan stages are not gated yet.
+- [x] Development, first round (ADR-026): the scheduler moves `ready → in-dev` within `wip_in_dev`;
+      `factory stage developer --issue N --post` runs Pi with tools in a worktree in the sandbox; the
+      executor checks the commits, pushes the branch and opens the PR. A reviewer's later rounds and the
+      tick for development and review come with the review stage.
 - [ ] Proposals: agent outputs → `status:proposed` → triage → planned / needs-human; daily cap.
 - [ ] GitHub Projects board with a column per status.
 - Acceptance: one Job Radar milestone (5–10 tickets) delivered with merges, plan approval and

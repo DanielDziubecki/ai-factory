@@ -14,6 +14,7 @@ timeouts_minutes:           # per stage run; the stage executor kills the run an
   critique: 10
   develop: 60
   review: 15
+  check: 15                 # the executor's own `make check` of a developer's worktree (ADR-026)
 
 # Estimates only: runs are billed to subscriptions (ADR-010), so no CLI enforces these.
 # Events record the estimate; the executor enforces rounds, timeouts and runs per day.
@@ -34,7 +35,7 @@ rate_limits:
   auto_merges_per_day: 5    # merges without Daniel (ADR-013); more wait for him
   proposals_per_day: 5
   production_issues_per_hour: 3
-  wip_in_dev: 2             # max tickets in status:in-dev at once
+  wip_in_dev: 2             # max tickets in status:in-dev or in-review at once (scheduler, ADR-026)
   wip_refining: 3
 
 circuit_breakers:

@@ -1,0 +1,429 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Factory.Core.GitHub;
+using Factory.Core.Notify;
+using Factory.Core.Risk;
+using Factory.Core.Transitions;
+
+namespace Factory.Core.Stages;
+
+/// <summary>
+/// Where a developer run works (ADR-026): the product repo's clone in the sandbox, a worktree for
+/// the issue on its own branch, and the bundle the commits leave the sandbox in. Paths are inside
+/// the sandbox; every part comes from the registration, the issue number and a slug of letters
+/// and digits, so no issue text reaches a path or a git argument unchecked.
+/// </summary>
+public sealed partial record Workspace(string Repo, int Issue, string Branch, string RepoDir, string Worktree, string Bundle)
+{
+    public const string BranchPrefix = "factory/";
+    private const int SlugLength = 40;
+
+    public static Workspace For(ProductRegistration product, int issue, string title)
+    {
+        var n = issue.ToString(CultureInfo.InvariantCulture);
+        var folder = product.RepoFolder;
+        var work = $"{IncusAgentRunner.AgentHome}/work/{folder}-{n}";
+        return new(product.MainRepo, issue, $"{BranchPrefix}{n}-{Slug(title)}", $"{IncusAgentRunner.AgentHome}/src/{folder}", work, work + ".bundle");
+    }
+
+    /// <summary>Lowercase ASCII letters and digits joined by '-', at most 40 characters; "ticket" if nothing is left.</summary>
+    public static string Slug(string title)
+    {
+        var words = NonAlphanumeric().Split(title.ToLowerInvariant()).Where(w => w.Length > 0);
+        var sb = new StringBuilder();
+        foreach (var w in words)
+        {
+            var next = sb.Length == 0 ? w : "-" + w;
+            if (sb.Length + next.Length > SlugLength)
+            {
+                break;
+            }
+
+            sb.Append(next);
+        }
+
+        return sb.Length == 0 ? "ticket" : sb.ToString();
+    }
+
+    [GeneratedRegex("[^a-z0-9]+")]
+    private static partial Regex NonAlphanumeric();
+}
+
+/// <summary>Commands as the sandbox's agent, in a directory inside the sandbox; and files copied out of it.</summary>
+public interface ISandbox
+{
+    Task<AgentResult> ExecAsync(string sandbox, IReadOnlyList<string> command, string workingDirectory, TimeSpan timeout, CancellationToken cancellationToken);
+
+    Task PullAsync(string sandbox, string path, string localPath, CancellationToken cancellationToken);
+}
+
+/// <summary>git on the VPS, outside every sandbox, with an optional environment for this one process.</summary>
+public interface IGit
+{
+    Task<AgentResult> RunAsync(IReadOnlyList<string> args, IReadOnlyDictionary<string, string>? environment, CancellationToken cancellationToken);
+}
+
+/// <summary>The executor's verdict on a developer's work: passed with the commit and the changed files, or why not.</summary>
+public sealed record WorkCheck(bool Passed, string Reason, string? Head, IReadOnlyList<string> Files, string? Output = null);
+
+/// <summary>
+/// The executor's side of a developer run (ADR-026). It prepares a fresh worktree from main inside
+/// the sandbox, then trusts nothing the model says: it requires a clean worktree with commits,
+/// runs the product's check itself in the sandbox, takes the commits out as a bundle into its own
+/// bare repository, checks there that they build on main and touch no protected path, and only
+/// then pushes the branch as the factory. The token reaches git as a header in its environment.
+/// </summary>
+public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceConfig config, string bareRoot)
+{
+    private static readonly TimeSpan GitTimeout = TimeSpan.FromMinutes(5);
+
+    public string BareRepo(string repo) => Path.Combine(bareRoot, repo.Replace('/', Path.DirectorySeparatorChar) + ".git");
+
+    /// <summary>
+    /// A fresh worktree on the issue's branch from origin/main, with the factory's account as the
+    /// commits' author (the sandbox has no git identity); returns main's commit it starts from.
+    /// </summary>
+    public async Task<string> PrepareAsync(ProductRegistration product, Workspace w, string login, CancellationToken cancellationToken)
+    {
+        var box = product.Sandbox;
+        await RequireAsync(box, ["git", "-C", w.RepoDir, "config", "user.name", login], "git config user.name", cancellationToken);
+        await RequireAsync(box, ["git", "-C", w.RepoDir, "config", "user.email", $"{login}@users.noreply.github.com"], "git config user.email", cancellationToken);
+        await RequireAsync(box, ["git", "-C", w.RepoDir, "fetch", "-q", "origin", "main"], "git fetch in the sandbox", cancellationToken);
+        await sandbox.ExecAsync(box, ["git", "-C", w.RepoDir, "worktree", "remove", "--force", w.Worktree], IncusAgentRunner.AgentHome, GitTimeout, cancellationToken);
+        await RequireAsync(box, ["rm", "-rf", "--", w.Worktree, w.Bundle], "clearing the old worktree", cancellationToken);
+        await RequireAsync(box, ["git", "-C", w.RepoDir, "worktree", "prune"], "git worktree prune", cancellationToken);
+        await RequireAsync(box, ["mkdir", "-p", "--", Path.GetDirectoryName(w.Worktree)!.Replace('\\', '/')], "making the work folder", cancellationToken);
+        await RequireAsync(box, ["git", "-C", w.RepoDir, "worktree", "add", "-q", "-B", w.Branch, w.Worktree, "origin/main"], "git worktree add", cancellationToken);
+        var head = await RequireAsync(box, ["git", "-C", w.Worktree, "rev-parse", "HEAD"], "git rev-parse", cancellationToken);
+        return Sha(head.Stdout) ?? throw new InvalidOperationException("git rev-parse gave no commit for the new worktree");
+    }
+
+    /// <summary>
+    /// Every check before anything leaves the sandbox, then the bundle into the executor's bare
+    /// repository and the checks there. Passed means the branch is ready to push.
+    /// </summary>
+    public async Task<WorkCheck> CheckAsync(ProductRegistration product, Workspace w, string baseSha, TimeSpan checkTimeout, string publicUrl, CancellationToken cancellationToken)
+    {
+        var box = product.Sandbox;
+        var status = await sandbox.ExecAsync(box, ["git", "status", "--porcelain"], w.Worktree, GitTimeout, cancellationToken);
+        if (status.ExitCode != 0)
+        {
+            return Fail("git status failed in the worktree");
+        }
+
+        if (status.Stdout.Trim().Length > 0)
+        {
+            return Fail("the worktree has uncommitted changes", status.Stdout);
+        }
+
+        var head = Sha((await sandbox.ExecAsync(box, ["git", "rev-parse", "HEAD"], w.Worktree, GitTimeout, cancellationToken)).Stdout);
+        if (head is null)
+        {
+            return Fail("git rev-parse gave no commit in the worktree");
+        }
+
+        if (head == baseSha)
+        {
+            return Fail("the developer made no commit");
+        }
+
+        var check = await sandbox.ExecAsync(box, config.Check, w.Worktree, checkTimeout, cancellationToken);
+        if (check.TimedOut)
+        {
+            return Fail($"`{string.Join(' ', config.Check)}` didn't finish within {checkTimeout.TotalMinutes} min (budgets.yml timeouts_minutes.check)", check.Stdout + check.Stderr);
+        }
+
+        if (check.ExitCode != 0)
+        {
+            return Fail($"`{string.Join(' ', config.Check)}` failed (exit {check.ExitCode.ToString(CultureInfo.InvariantCulture)})", check.Stdout + check.Stderr);
+        }
+
+        var bundle = await sandbox.ExecAsync(box, ["git", "bundle", "create", "-q", w.Bundle, $"refs/heads/{w.Branch}", "^" + baseSha], w.Worktree, GitTimeout, cancellationToken);
+        if (bundle.ExitCode != 0)
+        {
+            return Fail("git bundle create failed in the sandbox", bundle.Stderr);
+        }
+
+        // outside the sandbox from here: the executor's own bare repository, no working tree, no hooks from the product
+        var bare = BareRepo(w.Repo);
+        var local = Path.Combine(bareRoot, $"{w.Repo.Replace('/', '-')}-{w.Issue.ToString(CultureInfo.InvariantCulture)}.bundle");
+        Directory.CreateDirectory(bareRoot);
+        if (!Directory.Exists(bare))
+        {
+            await RequireLocalAsync(["init", "-q", "--bare", bare], "git init", cancellationToken);
+        }
+
+        await sandbox.PullAsync(box, w.Bundle, local, cancellationToken);
+        try
+        {
+            await RequireLocalAsync(["-C", bare, "fetch", "-q", "--no-tags", publicUrl, "+refs/heads/main:refs/heads/main"], "git fetch of main", cancellationToken);
+            await RequireLocalAsync(["-C", bare, "bundle", "verify", "-q", local], "git bundle verify", cancellationToken);
+            await RequireLocalAsync(["-C", bare, "fetch", "-q", "--no-tags", local, $"+refs/heads/{w.Branch}:refs/heads/{w.Branch}"], "git fetch of the bundle", cancellationToken);
+        }
+        finally
+        {
+            File.Delete(local);
+        }
+
+        var fetched = Sha((await git.RunAsync(["-C", bare, "rev-parse", $"refs/heads/{w.Branch}"], null, cancellationToken)).Stdout);
+        if (fetched != head)
+        {
+            return Fail("the bundle's branch isn't the worktree's commit");
+        }
+
+        if ((await git.RunAsync(["-C", bare, "merge-base", "--is-ancestor", baseSha, "refs/heads/main"], null, cancellationToken)).ExitCode != 0
+            || (await git.RunAsync(["-C", bare, "merge-base", "--is-ancestor", baseSha, head], null, cancellationToken)).ExitCode != 0)
+        {
+            return Fail("the commits don't build on main");
+        }
+
+        var diff = await RequireLocalAsync(["-C", bare, "diff", "--name-only", "--no-renames", "-z", baseSha, head], "git diff", cancellationToken);
+        var files = diff.Stdout.Split('\0', StringSplitOptions.RemoveEmptyEntries).ToList();
+        if (files.Count == 0)
+        {
+            return Fail("the commits change no file");
+        }
+
+        var touched = files.Where(f => config.ProtectedPaths.Any(g => Glob.IsMatch(f, g))).ToList();
+        return touched.Count > 0
+            ? new WorkCheck(false, $"the change touches protected paths (models.yml workspace.protected_paths): {string.Join(", ", touched.Take(5))}", head, files)
+            : new WorkCheck(true, $"{Count(files.Count, "file")} changed, `{string.Join(' ', config.Check)}` passed", head, files);
+    }
+
+    /// <summary>Pushes the checked branch from the bare repository as the factory; overwrites only its own factory/ branch.</summary>
+    public async Task PushAsync(Workspace w, string head, string publicUrl, string token, CancellationToken cancellationToken)
+    {
+        if (!w.Branch.StartsWith(Workspace.BranchPrefix, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("the factory pushes only factory/ branches");
+        }
+
+        var result = await git.RunAsync(["-C", BareRepo(w.Repo), "push", "-q", publicUrl, $"+{head}:refs/heads/{w.Branch}"], PushEnvironment(token), cancellationToken);
+        if (result.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"git push failed: {Tail(SecretMasker.Mask(result.Stderr.Replace(token, "***", StringComparison.Ordinal)))}");
+        }
+    }
+
+    /// <summary>
+    /// The token as an HTTP header in git's environment (as actions/checkout does), never in an
+    /// argument other users could see; no prompts, no system or user git config.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> PushEnvironment(string token) => new Dictionary<string, string>
+    {
+        ["GIT_CONFIG_NOSYSTEM"] = "1",
+        ["GIT_CONFIG_GLOBAL"] = "/dev/null",
+        ["GIT_TERMINAL_PROMPT"] = "0",
+        ["GIT_CONFIG_COUNT"] = "1",
+        ["GIT_CONFIG_KEY_0"] = "http.https://github.com/.extraheader",
+        ["GIT_CONFIG_VALUE_0"] = "AUTHORIZATION: basic " + Convert.ToBase64String(Encoding.UTF8.GetBytes("x-access-token:" + token)),
+    };
+
+    private async Task<AgentResult> RequireAsync(string box, IReadOnlyList<string> command, string what, CancellationToken cancellationToken)
+    {
+        var result = await sandbox.ExecAsync(box, command, IncusAgentRunner.AgentHome, GitTimeout, cancellationToken);
+        return result.ExitCode == 0
+            ? result
+            : throw new InvalidOperationException($"{what} failed: {Tail(SecretMasker.Mask(result.Stderr))}");
+    }
+
+    private async Task<AgentResult> RequireLocalAsync(IReadOnlyList<string> args, string what, CancellationToken cancellationToken)
+    {
+        var result = await git.RunAsync(args, null, cancellationToken);
+        return result.ExitCode == 0
+            ? result
+            : throw new InvalidOperationException($"{what} failed: {Tail(SecretMasker.Mask(result.Stderr))}");
+    }
+
+    private static WorkCheck Fail(string reason, string? output = null) => new(false, reason, null, [], output);
+
+    private static string? Sha(string text)
+    {
+        var s = text.Trim();
+        return s.Length == 40 && s.All(char.IsAsciiHexDigitLower) ? s : null;
+    }
+
+    private static string Count(int n, string what) => $"{n.ToString(CultureInfo.InvariantCulture)} {what}{(n == 1 ? "" : "s")}";
+
+    private static string Tail(string text) => text.Length <= 500 ? text.Trim() : text[^500..].Trim();
+}
+
+/// <summary>The PR and comments a developer run writes; everything the model wrote is shown as its own text.</summary>
+public static class DevelopmentMarkdown
+{
+    public const int MaxOutput = 3000;
+
+    public static string Title(JsonObject output) => (output["title"]?.GetValue<string>() ?? "").Trim() is { Length: > 0 } t ? t : "Factory change";
+
+    public static string PrBody(JsonObject output, int issue, WorkCheck check, string? traceId)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Closes #{issue.ToString(CultureInfo.InvariantCulture)}").AppendLine();
+        sb.AppendLine("## Summary").AppendLine().AppendLine((output["summary"]?.GetValue<string>() ?? "").Trim()).AppendLine();
+        if (output["tests"] is JsonArray { Count: > 0 } tests)
+        {
+            sb.AppendLine("## Tests per acceptance criterion").AppendLine().AppendLine("| Criterion | Test |").AppendLine("| --- | --- |");
+            foreach (var t in tests.OfType<JsonObject>())
+            {
+                sb.AppendLine(CultureInfo.InvariantCulture, $"| {Cell(t["criterion"])} | {Cell(t["test"])} |");
+            }
+
+            sb.AppendLine();
+        }
+
+        if (output["proposals"] is JsonArray { Count: > 0 } proposals)
+        {
+            sb.AppendLine("## Proposals (not in this change)").AppendLine();
+            foreach (var p in proposals)
+            {
+                sb.AppendLine(CultureInfo.InvariantCulture, $"- {p?.GetValue<string>()}");
+            }
+
+            sb.AppendLine();
+        }
+
+        if (ProtectedChanges(output) is { Count: > 0 } changes)
+        {
+            sb.AppendLine("## Changes the factory may not make").AppendLine();
+            sb.AppendLine("The spec needs these in protected paths (models.yml `workspace.protected_paths`). The factory never pushes them: add them to this branch yourself before merging.").AppendLine();
+            foreach (var (path, change) in changes)
+            {
+                var fence = Diagnosis.Fence(change);
+                sb.AppendLine(CultureInfo.InvariantCulture, $"`{path.Replace("`", "", StringComparison.Ordinal)}`").AppendLine();
+                sb.AppendLine(fence + "text").AppendLine(change.Trim()).AppendLine(fence).AppendLine();
+            }
+        }
+
+        sb.AppendLine("## Checked by the factory").AppendLine().AppendLine(check.Reason + ".").AppendLine();
+        if (output["injection_suspected"]?.GetValue<bool>() == true)
+        {
+            sb.AppendLine("> ⚠️ The developer reported text aimed at the factory's agents. It moved nothing; look at the ticket's inputs.").AppendLine();
+        }
+
+        sb.AppendLine(Footer(traceId));
+        return sb.ToString();
+    }
+
+    /// <summary>What the developer says a human must change in protected paths, as (path, change).</summary>
+    public static IReadOnlyList<(string Path, string Change)> ProtectedChanges(JsonObject output) =>
+        output["protected_changes"] is JsonArray items
+            ? items.OfType<JsonObject>().Select(i => (i["path"]?.GetValue<string>() ?? "", i["change"]?.GetValue<string>() ?? "")).ToList()
+            : [];
+
+    /// <summary>The issue comment once the PR is open; it says when the PR waits for a change only a human may make.</summary>
+    public static string Opened(string url, WorkCheck check, string? traceId, int protectedChanges = 0) =>
+        $"""
+        ## Pull request opened
+
+        {url}
+
+        {check.Reason}.{(protectedChanges > 0 ? $" It needs {protectedChanges.ToString(CultureInfo.InvariantCulture)} change(s) in protected paths that only a human may make: see the PR." : "")}
+
+        {Footer(traceId)}
+        """;
+
+    /// <summary>The issue comment when the executor's checks stopped the work: what failed, and the output fenced so it can't close its fence.</summary>
+    public static string Failed(WorkCheck check, string branch, string? traceId)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("## The developer's work didn't pass the factory's checks").AppendLine();
+        sb.AppendLine(CultureInfo.InvariantCulture, $"{check.Reason}. Nothing was pushed; the work stays on `{branch}` in the sandbox.").AppendLine();
+        if (check.Output is { Length: > 0 } output)
+        {
+            var text = SecretMasker.Mask(output.Trim());
+            text = text.Length <= MaxOutput ? text : "…\n" + text[^MaxOutput..];
+            var fence = Diagnosis.Fence(text);
+            sb.AppendLine(fence + "text").AppendLine(text).AppendLine(fence).AppendLine();
+        }
+
+        sb.AppendLine("Answer with `/answer <what to do>` to send it back to development, or `/reject <reason>`.").AppendLine();
+        sb.AppendLine(Footer(traceId));
+        return sb.ToString();
+    }
+
+    private static string Cell(JsonNode? node) => (node?.GetValue<string>() ?? "").Replace("|", "\\|", StringComparison.Ordinal).ReplaceLineEndings(" ");
+
+    private static string Footer(string? traceId) =>
+        "<sub>Written by the factory's `developer` stage" + (traceId is null ? "" : $", trace `{traceId}`") + ".</sub>";
+}
+
+/// <summary>What a developer run ended in: the PR when one was opened, the move, and the comment for the issue.</summary>
+public sealed record DevelopmentOutcome(WorkCheck Check, IssueDecision Decision, string Comment, string? PrUrl, bool Posted);
+
+/// <summary>
+/// The end of a developer run with a valid output (ADR-026). The executor checks the work; a
+/// failed check moves the issue to needs-human by system on <c>checks_failed</c> and pushes
+/// nothing. A passed check pushes the branch, opens the PR (or finds the one already open for the
+/// branch) and moves the issue on <c>pr_opened</c>. Without <c>post</c> it checks and moves nothing.
+/// </summary>
+public sealed class DevelopmentRun(TransitionRules rules, IssueStage stage, IGh gh, IGitHubTokenSource tokens,
+    DevelopmentWorkspace workspace, Workspace work, string baseSha, TimeSpan checkTimeout)
+{
+    public const string ChecksFailed = "checks_failed";
+    public const string PrOpened = "pr_opened";
+
+    public static string PublicUrl(string repo) => $"https://github.com/{repo}.git";
+
+    public async Task<DevelopmentOutcome> FinishAsync(StageRequest request, StageResult result, string from, bool post, CancellationToken cancellationToken)
+    {
+        var output = result.Output ?? throw new InvalidOperationException("a developer run without output has nothing to check");
+        var repo = request.Product.MainRepo;
+        var check = await workspace.CheckAsync(request.Product, work, baseSha, checkTimeout, PublicUrl(repo), cancellationToken);
+        if (!check.Passed)
+        {
+            var stop = rules.Resolve(from, TransitionRules.SystemActor, ChecksFailed);
+            var decision = new IssueDecision(stop.To is null ? null : ChecksFailed, stop.To, check.Reason, [], null);
+            var comment = DevelopmentMarkdown.Failed(check, work.Branch, result.TraceId);
+            if (post)
+            {
+                await stage.ApplyAsync(repo, request.Issue, request.Role, from, decision, comment, cancellationToken, actor: TransitionRules.SystemActor);
+            }
+
+            return new(check, decision, comment, null, post);
+        }
+
+        var move = rules.Resolve(from, request.Role, PrOpened);
+        var opened = new IssueDecision(move.To is null ? null : PrOpened, move.To, move.Reason, [], null);
+        if (!post)
+        {
+            return new(check, opened, DevelopmentMarkdown.PrBody(output, request.Issue, check, result.TraceId), null, false);
+        }
+
+        if (opened.To is null)
+        {
+            throw new InvalidOperationException($"transitions.yml has no move for an opened PR: {move.Reason}");
+        }
+
+        var token = await tokens.TokenAsync(repo, cancellationToken);
+        await workspace.PushAsync(work, check.Head!, PublicUrl(repo), token, cancellationToken);
+        var url = await OpenPrAsync(repo, DevelopmentMarkdown.Title(output), DevelopmentMarkdown.PrBody(output, request.Issue, check, result.TraceId), cancellationToken);
+        var note = DevelopmentMarkdown.Opened(url, check, result.TraceId, DevelopmentMarkdown.ProtectedChanges(output).Count);
+        await stage.ApplyAsync(repo, request.Issue, request.Role, from, opened, note, cancellationToken);
+        return new(check, opened, note, url, true);
+    }
+
+    /// <summary>The open PR for the branch, or a new one: a second run after a failed move doesn't open two.</summary>
+    private async Task<string> OpenPrAsync(string repo, string title, string body, CancellationToken cancellationToken)
+    {
+        var list = await gh.RunAsync(repo, ["pr", "list", "--repo", repo, "--head", work.Branch, "--state", "open", "--json", "url", "--jq", ".[0].url // empty"], null, cancellationToken);
+        if (list.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"gh pr list failed: {SecretMasker.Mask(list.Stderr.Trim())}");
+        }
+
+        if (list.Stdout.Trim() is { Length: > 0 } existing)
+        {
+            return existing;
+        }
+
+        var create = await gh.RunAsync(repo, ["pr", "create", "--repo", repo, "--base", "main", "--head", work.Branch, "--title", title, "--body-file", "-"], body, cancellationToken);
+        if (create.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"the branch is pushed, but gh pr create failed: {SecretMasker.Mask(create.Stderr.Trim())}");
+        }
+
+        return create.Stdout.Trim().Split('\n')[^1].Trim();
+    }
+}
