@@ -39,27 +39,30 @@ public sealed class IncusAgentRunner : IAgentRunner
     /// <summary>Runs a command as the agent with its login environment, in its home unless another directory is given; stdin is optional text.</summary>
     public static async Task<AgentResult> ExecAsAgentAsync(string sandbox, IReadOnlyList<string> command, TimeSpan timeout, CancellationToken cancellationToken, string? stdin = null, string? workingDirectory = null)
     {
-        var (uid, gid) = await AgentIdsAsync(sandbox, cancellationToken);
-        var args = new List<string>
-        {
-            "exec", sandbox, "--user", uid, "--group", gid, "--cwd", workingDirectory ?? AgentHome,
-            "--env", $"HOME={AgentHome}", "--env", $"USER={AgentUser}", "--",
-            "bash", "-c", Login, "bash",
-        };
-        args.AddRange(command);
-        return await Run("incus", args, timeout, cancellationToken, stdin);
-    }
-
-    private static async Task<(string Uid, string Gid)> AgentIdsAsync(string sandbox, CancellationToken cancellationToken)
-    {
-        var uid = await Run("incus", ["exec", sandbox, "--", "id", "-u", AgentUser], TimeSpan.FromSeconds(30), cancellationToken);
-        var gid = await Run("incus", ["exec", sandbox, "--", "id", "-g", AgentUser], TimeSpan.FromSeconds(30), cancellationToken);
-        if (uid.ExitCode != 0 || gid.ExitCode != 0)
+        var id = await Run("incus", ["exec", sandbox, "--", "id", "-u", AgentUser], TimeSpan.FromSeconds(30), cancellationToken);
+        if (id.ExitCode != 0)
         {
             throw new InvalidOperationException($"no user {AgentUser} in sandbox {sandbox}: run `sandbox.sh provision`");
         }
 
-        return (uid.Stdout.Trim(), gid.Stdout.Trim());
+        return await Run("incus", AgentArguments(sandbox, command, workingDirectory), timeout, cancellationToken, stdin);
+    }
+
+    /// <summary>
+    /// `incus exec` as the agent: `runuser` switches to it with all its groups (`docker` among them,
+    /// for Testcontainers); `incus exec --user --group` would set only the primary group (ADR-026).
+    /// </summary>
+    public static IReadOnlyList<string> AgentArguments(string sandbox, IReadOnlyList<string> command, string? workingDirectory = null)
+    {
+        var args = new List<string>
+        {
+            "exec", sandbox, "--cwd", workingDirectory ?? AgentHome,
+            "--env", $"HOME={AgentHome}", "--env", $"USER={AgentUser}", "--",
+            "runuser", "-u", AgentUser, "--",
+            "bash", "-c", Login, "bash",
+        };
+        args.AddRange(command);
+        return args;
     }
 
     public static async Task<AgentResult> Run(string file, IEnumerable<string> args, TimeSpan timeout, CancellationToken cancellationToken, string? stdin = null,
