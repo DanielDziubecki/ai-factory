@@ -561,3 +561,24 @@ public sealed class DevelopmentLaneTests : IDisposable
         Assert.All(new[] { SchedulerLane.Spec, SchedulerLane.Development },
             l => Assert.True(Rules.Check(l.From, l.To, TransitionRules.SystemActor, Scheduler.On).Allowed));
 }
+
+// How the executor runs a command as the sandbox's agent: with all its groups, so `docker` works (ADR-026).
+public sealed class AgentExecTests
+{
+    [Fact]
+    public void Commands_run_through_runuser_so_the_agent_keeps_its_groups()
+    {
+        var args = IncusAgentRunner.AgentArguments("shop", ["make", "check"], "/home/agent/work/shop-7");
+
+        Assert.Equal(["exec", "shop", "--cwd", "/home/agent/work/shop-7"], args.Take(4));
+        Assert.DoesNotContain("--user", args);    // incus exec --user/--group sets only the primary group: no docker
+        Assert.DoesNotContain("--group", args);
+        var runuser = args.ToList().IndexOf("runuser");
+        Assert.Equal(["runuser", "-u", "agent", "--", "bash", "-c"], args.Skip(runuser).Take(6));
+        Assert.Equal(["bash", "make", "check"], args.TakeLast(3));   // the command is arguments, never parsed by a shell
+    }
+
+    [Fact]
+    public void Without_a_directory_the_agent_starts_in_its_home() =>
+        Assert.Equal("/home/agent", IncusAgentRunner.AgentArguments("shop", ["id"])[3]);
+}
