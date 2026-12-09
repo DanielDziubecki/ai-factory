@@ -10,6 +10,7 @@ public sealed record FactoryPaths(string Root)
     public string Config => Path.Combine(Root, "factory", "config");
     public string Prompts => Path.Combine(Root, "factory", "prompts");
     public string Schemas => Path.Combine(Root, "factory", "schemas");
+    public string Skills => Path.Combine(Root, "factory", "skills");
     public string Products => Path.Combine(Root, "products");
 
     public static FactoryPaths Discover(string start)

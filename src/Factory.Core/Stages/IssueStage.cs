@@ -102,15 +102,21 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
     /// The issue and each comment as its own untrusted block, each naming where it came from and
     /// who wrote it. A block whose author is in <paramref name="trusted"/> (write access to the
     /// repo, <see cref="RepoWriters"/>) is marked trusted: the injection gate skips it (ADR-027).
+    /// With <paramref name="only"/>, just those comments (1-based, as <see cref="DeveloperThread"/>
+    /// picks them), each keeping its number in the thread.
     /// </summary>
-    public static IReadOnlyList<StageInput> Inputs(string repo, int issue, IssueSnapshot snapshot, IReadOnlySet<string>? trusted = null)
+    public static IReadOnlyList<StageInput> Inputs(string repo, int issue, IssueSnapshot snapshot, IReadOnlySet<string>? trusted = null, IReadOnlyCollection<int>? only = null)
     {
         bool Trusted(string login) => trusted?.Contains(login) == true;
         var inputs = new List<StageInput> { new($"{repo}#{Number(issue)} (title and body) by {snapshot.Author}", $"# {snapshot.Title}\n\n{snapshot.Body}", Trusted(snapshot.Author)) };
         var i = 1;
         foreach (var c in snapshot.Comments)
         {
-            inputs.Add(new($"{repo}#{Number(issue)} comment {i.ToString(CultureInfo.InvariantCulture)} by {c.Author}", c.Body, Trusted(c.Author)));
+            if (only?.Contains(i) != false)
+            {
+                inputs.Add(new($"{repo}#{Number(issue)} comment {i.ToString(CultureInfo.InvariantCulture)} by {c.Author}", c.Body, Trusted(c.Author)));
+            }
+
             i++;
         }
 

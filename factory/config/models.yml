@@ -38,13 +38,17 @@ providers:
 # ADR-030). A `pr` role's tools must be read-only. The executor knows
 # no role by name beyond this. `tick: true`: `factory tick` runs the role on its own, on every open
 # issue in a status the role moves from in transitions.yml (ADR-023); without it, only by hand.
+# skills: files in factory/skills the executor puts into the role's prompt, after the role and before
+# the schema, in this order (ADR-028). `when: {label: "type:bug"}` adds one only for an issue with
+# that label. Pi keeps --no-skills: the model never picks or loads a skill itself.
 roles:
   planner:       {provider: claude, prompt: planner.md,     schema: plan.schema.json,         budget: plan,          input: plan}
   plan_critic:   {provider: codex,  prompt: plan-critic.md, schema: critique.schema.json,     budget: plan_critique, input: issue}
   triage:        {provider: codex,  prompt: triage.md,      schema: triage.schema.json,       budget: triage, input: issue}
-  refiner:       {provider: claude, prompt: refiner.md,     schema: refined-spec.schema.json, budget: refine, input: issue, tick: true}
+  refiner:       {provider: claude, prompt: refiner.md,     schema: refined-spec.schema.json, budget: refine, input: issue, tick: true, skills: [{name: to-spec}]}
   spec_critic:   {provider: codex,  prompt: spec-critic.md, schema: critique.schema.json,     budget: critique, input: issue, tick: true}
-  developer:     {provider: claude, prompt: developer.md,   schema: development.schema.json,  budget: develop, input: issue, tools: developer}   # Pi in a worktree (ADR-026)
+  developer:     {provider: claude, prompt: developer.md,   schema: development.schema.json,  budget: develop, input: issue, tools: developer,
+                 skills: [{name: tdd}, {name: prove-it-works}, {name: test-behavior-not-implementation}, {name: diagnosing-bugs, when: {label: "type:bug"}}]}   # Pi in a worktree (ADR-026)
   reviewer:      {provider: codex,  prompt: reviewer.md,    schema: review.schema.json,       budget: review, input: pr, tools: read_only}    # must differ from developer (ADR-030)
   prod_triage:   {provider: claude, prompt: prod-triage.md, schema: triage.schema.json,       budget: triage, input: issue}
 

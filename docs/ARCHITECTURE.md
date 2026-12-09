@@ -135,6 +135,10 @@ Cap: `budgets.yml: proposals_per_day`.
   gate, the executor makes a fresh git worktree from `origin/main` inside the product's sandbox
   (`~/work/<repo>-<N>`, branch `factory/<N>-<slug>`). Pi runs there with the role's tools
   (`models.yml tools.developer`), Pi directly rather than Locus.
+* Of the thread, the developer reads the issue, the refiner's latest spec and only what follows
+  it from accounts with write access: the critic's verdict, the developer's own comments, the
+  latest review and the `/answer`, `/pick` and `/approve` commands (ADR-031). No spec stops the
+  run before the gate.
 * Order: tests from acceptance criteria first, then implementation, `make check`, commits. The
   model never pushes; its output (`development.schema.json`) is the PR's title, summary, the test
   per acceptance criterion, proposals, and changes it may not make (`protected_changes`).
@@ -233,7 +237,8 @@ command posted while one runs and another waits cancels the waiting one.
 factory-tick.yml (schedule) on the self-hosted runner (one tick at a time)
   → factory tick: scheduler, then per open issue whose status a tick role leaves
     → factory stage <name> --issue N --post
-        1. load config + prompt + schema
+        1. load config + prompt + schema, and the role's skills that the issue's labels choose
+           (ADR-028); common rules, role, skills and schema come before any input, a prefix the provider can cache
         2. fetch issue/PR via gh (read-only token)
         3. wrap all fetched text as untrusted data; the injection gate (Jev, ADR-024) reads it all
            first, and only a clear no lets the model run

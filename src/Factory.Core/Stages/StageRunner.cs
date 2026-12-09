@@ -28,9 +28,11 @@ public sealed record StageResult(StageOutcome Outcome, JsonObject? Output, int A
 /// Everything one stage run needs, resolved from the factory's config and the product. A run
 /// moves no status: whoever moves the label records the move (IssueStage, CommandHandler), so the
 /// log never claims a move GitHub didn't make. A role with a tool set runs in <c>WorkingDirectory</c>, a
-/// path inside the sandbox (the developer's worktree, ADR-026).
+/// path inside the sandbox (the developer's worktree, ADR-026). <c>Labels</c>: the issue's labels when the run
+/// started, which choose the role's conditional skills (ADR-028).
 /// </summary>
-public sealed record StageRequest(string Role, ProductRegistration Product, int Issue, IReadOnlyList<StageInput> Inputs, string? WorkingDirectory = null);
+public sealed record StageRequest(string Role, ProductRegistration Product, int Issue, IReadOnlyList<StageInput> Inputs, string? WorkingDirectory = null,
+    IReadOnlyCollection<string>? Labels = null);
 
 /// <summary>
 /// Runs one stage: prompt, model, validation, one retry, event, trace. Generic: the role's
@@ -49,6 +51,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
         var rolePrompt = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, role.Prompt), cancellationToken);
         var schemaText = role.Schema is null ? null : schemas.Text(role.Schema);
         IReadOnlyList<string>? tools = role.Tools is { } set ? models.Tools[set] : null;
+        var skills = SkillLibrary.For(paths.Skills, role, request.Labels ?? []);
 
         using var stage = Source.StartActivity($"stage {request.Role}", ActivityKind.Internal);
         stage?.SetTag("langfuse.trace.name", $"{request.Product.Name} {request.Role}");
@@ -56,6 +59,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
         stage?.SetTag("langfuse.trace.metadata.product", request.Product.Name);
         stage?.SetTag("langfuse.trace.metadata.role", request.Role);
         stage?.SetTag("langfuse.trace.metadata.issue", request.Issue);
+        stage?.SetTag("langfuse.trace.metadata.skills", string.Join(",", skills.Select(s => s.Name)));
         var traceId = stage?.TraceId.ToString();
 
         var listArguments = PiArguments.ListModels(models.Harness, provider);
@@ -66,7 +70,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
                 $"model {model} isn't listed by `pi {string.Join(' ', listArguments)}` in sandbox {request.Product.Sandbox}; fix the provider's model or extensions in models.yml");
         }
 
-        var prompt = PromptBuilder.Build(common, rolePrompt, schemaText, request.Inputs);
+        var prompt = PromptBuilder.Build(common, rolePrompt, schemaText, request.Inputs, skills: skills);
         var attempts = 1 + Math.Max(0, budgets.Loops.OutputRetries);
         PiOutput? pi = null;
         string? error = null;
