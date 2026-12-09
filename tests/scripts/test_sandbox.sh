@@ -172,3 +172,26 @@ refuses "self-test: Node refused by the ACL (ECONNREFUSED) fails" sb eval "$fake
 check "self-test: no node in the sandbox skips the check" sb eval 'inside() { return 1; }; node_check'
 t_selftest_runs_node() { sed -n '/^selftest()/,/^}/p' "$ROOT/scripts/sandbox.sh" | grep -q 'node_check'; }
 check "the lockdown self-test runs the Node check" t_selftest_runs_node
+
+# The first developer run: Docker inside the sandbox couldn't start a container (runc and
+# net.ipv4.ip_unprivileged_port_start) under Ubuntu's Incus 6.0.0; the fix is in 6.0.6.
+check "nesting fix: Zabbly's 1:6.0.7 with a build suffix has it" sb nesting_fixed 1:6.0.7-ubuntu24.04-202611302340
+check "nesting fix: 6.0.6 has it" sb nesting_fixed 6.0.6
+check "nesting fix: 6.19 and 7.0 have it" sb eval 'nesting_fixed 6.19.0 && nesting_fixed 1:7.0.1-x'
+refuses "nesting fix: Ubuntu's 6.0.0-1ubuntu0.3 lacks it" sb nesting_fixed 6.0.0-1ubuntu0.3
+refuses "nesting fix: 6.0.5 lacks it" sb nesting_fixed 6.0.5
+refuses "nesting fix: 6.18 lacks it" sb nesting_fixed 6.18.0
+refuses "nesting fix: no version lacks it" sb nesting_fixed ""
+# gpg --with-colons: the primary key's fingerprint, never a subkey's
+colons=$'pub:-:3072:1:82CC8797C838DCFD:1692806400:1913155200::-:\nfpr:::::::::4EFC590696CB15B87C73A3AD82CC8797C838DCFD:\nuid:-::::1692806400::X::Zabbly Kernel Builds::::::::::0:\nsub:-:3072:1:731011EA14FBF651:1692806400:1913155200:::::e::::::23:\nfpr:::::::::877E84F1CA4E4C095F3044D0731011EA14FBF651:'
+check "key fingerprint: the primary key's" eval '[ "$(sb key_fingerprint "$colons")" = 4EFC590696CB15B87C73A3AD82CC8797C838DCFD ]'
+check "key fingerprint: only a subkey gives none" eval '[ -z "$(sb key_fingerprint "${colons#*uid}")" ]'
+check "install pins Zabbly's key fingerprint" eval 'grep -qx "ZABBLY_FPR=\"4EFC590696CB15B87C73A3AD82CC8797C838DCFD\"" "$ROOT/scripts/sandbox.sh"'
+t_zabbly_sources() {
+    local s; s="$(sb zabbly_sources noble amd64)"
+    grep -qx 'URIs: https://pkgs.zabbly.com/incus/lts-6.0' <<<"$s" && grep -qx 'Suites: noble' <<<"$s" \
+        && grep -qx 'Architectures: amd64' <<<"$s" && grep -qx 'Signed-By: /etc/apt/keyrings/zabbly.asc' <<<"$s"
+}
+check "apt source: Zabbly's 6.0 LTS line, signed by the pinned key only" t_zabbly_sources
+t_install_upgrades() { sed -n '/^cmd_install()/,/^}/p' "$ROOT/scripts/sandbox.sh" | grep -q 'nesting_fixed "$after" || fail'; }
+check "install fails when the installed Incus still lacks the fix" t_install_upgrades
