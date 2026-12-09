@@ -69,6 +69,7 @@ public static class StageCommand
         IssueStage? issueStage = null;
         string? status = null;
         string issueTitle = "";
+        IReadOnlyList<string> issueLabels = [];
         List<StageInput> inputs;
         switch (roleConfig.Input)
         {
@@ -85,6 +86,7 @@ public static class StageCommand
                 var snapshot = await issueStage.ReadAsync(product.MainRepo, issue, cancellationToken);
                 status = issueStage.RequireStatus(snapshot, role);
                 issueTitle = snapshot.Title;
+                issueLabels = snapshot.Labels;
                 // ADR-027: what accounts with write access wrote goes to the model, not to the injection gate
                 var writers = await RepoWriters.AmongAsync(gh!, product.MainRepo, [snapshot.Author, .. snapshot.Comments.Select(c => c.Author)], cancellationToken);
                 // ADR-031: the developer reads the latest spec and what answers it, not every spec round
@@ -110,16 +112,17 @@ public static class StageCommand
         {
             var common = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, "_common.md"), cancellationToken);
             var rolePrompt = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, roleConfig.Prompt), cancellationToken);
-            var prompt = PromptBuilder.Build(common, rolePrompt, roleConfig.Schema is null ? null : schemas.Text(roleConfig.Schema), inputs);
+            var skills = SkillLibrary.For(paths.Skills, roleConfig, issueLabels);
+            var prompt = PromptBuilder.Build(common, rolePrompt, roleConfig.Schema is null ? null : schemas.Text(roleConfig.Schema), inputs, skills: skills);
             var args = PiArguments.For(models.Harness, provider, model, roleConfig.Tools is { } set ? models.Tools[set] : null, "<prompt>");
             var where = develops ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} on {Workspace.For(product, issue, issueTitle).Branch}" : "";
-            Console.WriteLine($"sandbox: {product.Sandbox}\nmodel:   {model}\ntimeout: {budgets.Timeout(roleConfig.Budget)}{where}\npi {string.Join(' ', args)}\n\n{prompt}");
+            Console.WriteLine($"sandbox: {product.Sandbox}\nmodel:   {model}\ntimeout: {budgets.Timeout(roleConfig.Budget)}\nskills:  {(skills.Count == 0 ? "none" : string.Join(", ", skills.Select(s => s.Name)))}{where}\npi {string.Join(' ', args)}\n\n{prompt}");
             return 0;
         }
 
         var runner = new IncusAgentRunner();
         var notifier = FactoryState.Notifier(http, Console.Error);
-        var request = new StageRequest(role, product, issue, inputs);
+        var request = new StageRequest(role, product, issue, inputs, Labels: issueLabels);
 
         // budgets.yml rate_limits.stage_runs_per_day: checked before any model runs (ADR-010)
         var limit = budgets.RateLimits.StageRunsPerDay;
