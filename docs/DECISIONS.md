@@ -570,6 +570,26 @@ for open-ended stages with tools, such as factory-ops in Step 5.
 
 ---
 
+## ADR-029 Incus comes from Zabbly's 6.0 LTS packages, not Ubuntu's — accepted
+Context: the first developer run on job-radar#7 failed `make check` on its one Testcontainers
+test. With the agent in the `docker` group (it wasn't, through `incus exec --user`; fixed by
+running commands through `runuser`), Docker inside the sandbox still couldn't start a container:
+`open sysctl net.ipv4.ip_unprivileged_port_start file: reopen fd 8: permission denied`. runc 1.2+
+writes that sysctl, and AppArmor's /proc and /sys rules for nested containers deny it. Incus fixed
+this by dropping those rules where nesting is on (lxc/incus#2624, in 6.0.6 LTS and 6.19); Ubuntu
+24.04 ships 6.0.0.
+Decision:
+- `sandbox.sh install` adds Zabbly's apt source for the 6.0 LTS line (the Incus maintainers' own
+  builds) and installs or upgrades `incus` from it. The key is pinned by its fingerprint
+  (`4EFC590696CB15B87C73A3AD82CC8797C838DCFD`); a downloaded or existing key with another
+  fingerprint is refused. After installing, a version without the fix fails the script.
+- `sandbox.sh status` checks that the agent can run a container.
+Consequences: a third-party apt source with root on the VPS, from the people who write Incus.
+The same LTS line, so no change to how the factory uses Incus (ADR-011, ADR-016); an upgrade
+needs each running sandbox restarted. Rejected: downgrading containerd in the sandbox (brings
+back a runc security bug), turning AppArmor off for the sandbox (weakens the isolation ADR-011 is
+for), and skipping tests that need Docker (weakens a brake; Postgres tests are in most tickets).
+
 ## Open decisions (resolve in the phase noted)
 
 | # | Question | Default proposal | Phase |
