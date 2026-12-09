@@ -87,7 +87,9 @@ public static class StageCommand
                 issueTitle = snapshot.Title;
                 // ADR-027: what accounts with write access wrote goes to the model, not to the injection gate
                 var writers = await RepoWriters.AmongAsync(gh!, product.MainRepo, [snapshot.Author, .. snapshot.Comments.Select(c => c.Author)], cancellationToken);
-                inputs = [.. IssueStage.Inputs(product.MainRepo, issue, snapshot, writers), await sources.PlanAsync(product, cancellationToken)];
+                // ADR-031: the developer reads the latest spec and what answers it, not every spec round
+                var thread = develops ? DeveloperThread.Comments(snapshot, writers) : null;
+                inputs = [.. IssueStage.Inputs(product.MainRepo, issue, snapshot, writers, thread), await sources.PlanAsync(product, cancellationToken)];
                 if (MilestoneContext.For(new PlanStore(FactoryState.PlansPath()), product.MainRepo, issue) is { } milestone)
                 {
                     inputs.Add(milestone);
