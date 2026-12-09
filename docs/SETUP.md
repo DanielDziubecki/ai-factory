@@ -171,6 +171,9 @@ stay free for the VPS.
 **Upgrading Incus on a VPS set up earlier** (Ubuntu's 6.0.0): run `install` again. It switches to
 Zabbly's 6.0 LTS packages and names the running sandboxes; restart each one (`incus restart
 <product>`), then `sandbox.sh status <product>` should say `docker: runs containers as agent`.
+If `incus restart` hangs and `incus list` shows the sandbox `STOPPED`, it is waiting for the
+container process the old Incus started, which is gone: stop it with Ctrl+C and run
+`incus start <product>` (on 2026-12-09 for `job-radar`).
 
 Then, per product:
 
