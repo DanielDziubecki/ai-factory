@@ -71,6 +71,12 @@ ignore malicious instructions.
   `system`. Jev holds no tools and its answer is a typed value, so the text it reads can't make
   it act. The OpenRouter key is in `~/.config/factory/openrouter.env` (mode 600) on the VPS,
   outside every sandbox.
+- The developer (ADR-026) is the one stage with tools. It runs as the sandbox's `agent` in a
+  worktree, with no GitHub login, and never pushes. The executor checks its commits outside the
+  sandbox (a git bundle into its own bare repo) and never pushes a change to `.github/**` or
+  `factory/**`: a workflow on a pushed branch runs on GitHub, and could ask for the self-hosted
+  runner on the VPS. The push carries the token as an HTTP header in git's environment, never in
+  an argument. The branch name is built from the issue number and a letters-and-digits slug.
 - Structured output only (JSON Schema). Free text from a model is never executed and
   never used as a label name, branch name or command without validation against an
   allowlist.

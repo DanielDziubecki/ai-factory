@@ -2,19 +2,24 @@ namespace Factory.Core.Stages;
 
 /// <summary>
 /// Pi's command line for a stage: headless JSON mode, nothing loaded implicitly (ADR-010) except
-/// the extensions the role's provider needs, the role's model, no tools unless the role needs
-/// them, and the prompt as the last argument. The prompt is one argument, never parsed by a shell.
+/// the extensions the role's provider needs, the role's model, no tools unless the role has a tool set
+/// (`--tools a,b,c`, ADR-026), and the prompt as the last argument. The prompt is one argument, never parsed by a shell.
 /// The model check before a run lists models with the same load flags as the run (ADR-018).
 /// </summary>
 public static class PiArguments
 {
-    public static IReadOnlyList<string> For(HarnessConfig harness, ProviderConfig provider, string model, bool tools, string prompt)
+    public static IReadOnlyList<string> For(HarnessConfig harness, ProviderConfig provider, string model, IReadOnlyList<string>? tools, string prompt)
     {
         var args = new List<string>(harness.Headless);
         args.AddRange(Load(harness, provider));
-        if (!tools)
+        if (tools is null or { Count: 0 })
         {
             args.Add(harness.NoToolsFlag);
+        }
+        else
+        {
+            args.Add(harness.ToolsFlag);
+            args.Add(string.Join(',', tools));
         }
 
         args.Add("--model");

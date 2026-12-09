@@ -504,3 +504,45 @@ It ends with one line per question: the highest probability a clean case got, th
 suspected case got, and a threshold between them when there is one. The winner goes into
 `factory/config/attention.yml` (`questions.stage_input.injection` and `thresholds.injection_max`)
 in a PR that shows `factory jev-eval` passing.
+
+## 15. You: the first developer run (Phase 2 step 3, ADR-026)
+
+The developer is the first stage with tools: Pi edits and runs code in a worktree inside the
+product's sandbox, and the factory checks and pushes the result. Try it by hand first.
+
+1. On the VPS as `dev`, from `~/src/ai-factory` on `main`, see which ready ticket the scheduler
+   would move into development (`wip_in_dev` allows two), then move it:
+
+```bash
+dotnet run --project src/Factory.Cli -- schedule --product job-radar
+```
+
+```bash
+dotnet run --project src/Factory.Cli -- schedule --product job-radar --apply
+```
+
+2. Run the developer without `--post` (up to 60 minutes). It runs the injection gate, makes
+   `~/work/job-radar-<N>` in the sandbox, lets the model work there, then runs the factory's own
+   checks. It prints the PR it would open, or why the checks failed. Nothing is pushed or moved.
+
+```bash
+dotnet run --project src/Factory.Cli -- stage developer --product job-radar --issue 7
+```
+
+   Look at the work in the sandbox (`git log`, `git diff main` in `~/work/job-radar-7`):
+
+```bash
+sudo bash scripts/sandbox.sh shell job-radar
+```
+
+3. When it looks right, run it again with `--post`. It starts from a fresh worktree, pushes
+   `factory/<N>-<slug>` as `ddagents-ai`, opens the PR and moves the issue to `in-review`:
+
+```bash
+dotnet run --project src/Factory.Cli -- stage developer --product job-radar --issue 7 --post
+```
+
+A change the spec needs in `.github/` or `factory/` is never pushed. The PR lists it under
+"Changes the factory may not make"; add it to the branch yourself before merging (job-radar#7
+needs one in `ci.yml`). A failed check moves the issue to `needs-human` with what failed:
+`/answer <what to do>` sends it back to `in-dev`.

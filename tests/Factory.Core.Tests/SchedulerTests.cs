@@ -122,7 +122,7 @@ public sealed class SchedulerTests : IDisposable
         var d = await Run(gh, wip: 3);
 
         Assert.Equal([true, true, false], d.Select(x => x.Picked));   // 1 in critique + 2 picked = 3; a closed one doesn't count
-        Assert.Equal("the spec loop is full (3 of 3, budgets.yml wip_refining)", d[2].Reason);
+        Assert.Equal("critique and refining are full (3 of 3, budgets.yml wip_refining)", d[2].Reason);
         Assert.Equal(2, gh.Edits.Count);
     }
 

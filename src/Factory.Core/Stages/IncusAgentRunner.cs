@@ -23,7 +23,7 @@ public sealed class IncusAgentRunner : IAgentRunner
         var seconds = ((int)request.Timeout.TotalSeconds).ToString(CultureInfo.InvariantCulture);
         var command = new List<string> { "timeout", "--kill-after=30", seconds, "pi" };
         command.AddRange(request.PiArguments);
-        return await ExecAsAgentAsync(request.Sandbox, command, request.Timeout + TimeSpan.FromMinutes(1), cancellationToken);
+        return await ExecAsAgentAsync(request.Sandbox, command, request.Timeout + TimeSpan.FromMinutes(1), cancellationToken, workingDirectory: request.WorkingDirectory);
     }
 
     public async Task<string> ListModelsAsync(string sandbox, IReadOnlyList<string> piArguments, CancellationToken cancellationToken)
@@ -36,13 +36,13 @@ public sealed class IncusAgentRunner : IAgentRunner
             : throw new InvalidOperationException($"`{string.Join(' ', command)}` failed in {sandbox}: {result.Stderr.Trim()}");
     }
 
-    /// <summary>Runs a command as the agent with its login environment; stdin is optional text.</summary>
-    public static async Task<AgentResult> ExecAsAgentAsync(string sandbox, IReadOnlyList<string> command, TimeSpan timeout, CancellationToken cancellationToken, string? stdin = null)
+    /// <summary>Runs a command as the agent with its login environment, in its home unless another directory is given; stdin is optional text.</summary>
+    public static async Task<AgentResult> ExecAsAgentAsync(string sandbox, IReadOnlyList<string> command, TimeSpan timeout, CancellationToken cancellationToken, string? stdin = null, string? workingDirectory = null)
     {
         var (uid, gid) = await AgentIdsAsync(sandbox, cancellationToken);
         var args = new List<string>
         {
-            "exec", sandbox, "--user", uid, "--group", gid, "--cwd", AgentHome,
+            "exec", sandbox, "--user", uid, "--group", gid, "--cwd", workingDirectory ?? AgentHome,
             "--env", $"HOME={AgentHome}", "--env", $"USER={AgentUser}", "--",
             "bash", "-c", Login, "bash",
         };
@@ -109,5 +109,47 @@ public sealed class IncusAgentRunner : IAgentRunner
         // `timeout` inside the sandbox exits 124 (or 137 after --kill-after) when the limit hits
         timedOut |= process.ExitCode is 124 or 137;
         return new AgentResult(process.ExitCode, await stdout, await stderr, timedOut, watch.Elapsed);
+    }
+}
+
+/// <summary>The product's sandbox as the agent (ADR-026): commands in a directory there, files out through `incus file pull`.</summary>
+public sealed class IncusSandbox : ISandbox
+{
+    public Task<AgentResult> ExecAsync(string sandbox, IReadOnlyList<string> command, string workingDirectory, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var seconds = ((int)timeout.TotalSeconds).ToString(CultureInfo.InvariantCulture);
+        // the limit holds inside the sandbox too, so a hung check stops even if this process dies
+        var limited = new List<string> { "timeout", "--kill-after=30", seconds };
+        limited.AddRange(command);
+        return IncusAgentRunner.ExecAsAgentAsync(sandbox, limited, timeout + TimeSpan.FromMinutes(1), cancellationToken, workingDirectory: workingDirectory);
+    }
+
+    public async Task PullAsync(string sandbox, string path, string localPath, CancellationToken cancellationToken)
+    {
+        var result = await IncusAgentRunner.Run("incus", ["file", "pull", $"{sandbox}{path}", localPath], TimeSpan.FromMinutes(5), cancellationToken);
+        if (result.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"incus file pull failed: {result.Stderr.Trim()}");
+        }
+    }
+}
+
+/// <summary>git on the VPS for the executor's bare repositories: no system or user config, never a prompt.</summary>
+public sealed class LocalGit : IGit
+{
+    public Task<AgentResult> RunAsync(IReadOnlyList<string> args, IReadOnlyDictionary<string, string>? environment, CancellationToken cancellationToken)
+    {
+        var env = new Dictionary<string, string>
+        {
+            ["GIT_CONFIG_NOSYSTEM"] = "1",
+            ["GIT_CONFIG_GLOBAL"] = "/dev/null",
+            ["GIT_TERMINAL_PROMPT"] = "0",
+        };
+        foreach (var (key, value) in environment ?? new Dictionary<string, string>())
+        {
+            env[key] = value;
+        }
+
+        return IncusAgentRunner.Run("git", args, TimeSpan.FromMinutes(5), cancellationToken, environment: env);
     }
 }
