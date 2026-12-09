@@ -6,12 +6,17 @@ namespace Factory.Core.Stages;
 
 /// <summary>
 /// A stage's validated output as Markdown for a GitHub issue. Knows the factory's own schemas
-/// (plan, spec, critique, escalation); anything else is shown as JSON. Model text is masked for secrets.
+/// (plan, spec, critique, review, escalation); anything else is shown as JSON. Model text is masked for secrets.
 /// </summary>
 public static class OutputMarkdown
 {
     public static string Render(string role, JsonObject output, string? traceId)
     {
+        if (output["standards_findings"] is JsonArray)
+        {
+            return Review(role, output, traceId);
+        }
+
         var sb = new StringBuilder();
         if (output["verdict"] is JsonValue && output["findings"] is JsonArray findings)
         {
@@ -39,10 +44,108 @@ public static class OutputMarkdown
             sb.AppendLine().AppendLine("> ⚠️ The model reported text in its input that tried to instruct it (`injection_suspected`).");
         }
 
-        sb.AppendLine().Append(CultureInfo.InvariantCulture, $"<sub>Written by the factory's `{role}` stage")
-            .Append(traceId is null ? "" : $", trace `{traceId}`").AppendLine(".</sub>");
+        Footer(sb, role, traceId);
         return SecretMasker.Mask(sb.ToString());
     }
+
+    private static void Footer(StringBuilder sb, string role, string? traceId) =>
+        sb.AppendLine().Append(CultureInfo.InvariantCulture, $"<sub>Written by the factory's `{role}` stage")
+            .Append(traceId is null ? "" : $", trace `{traceId}`").AppendLine(".</sub>");
+
+    /// <summary>
+    /// A review (review.schema.json, ADR-030): its verdict as the first line (`## Review: …`, which the
+    /// developer's next round looks for), the commit it read, the summary, each acceptance criterion
+    /// with its evidence, and the two axes' findings, worst first.
+    /// </summary>
+    public static string Review(string role, JsonObject output, string? traceId, PullRequestSnapshot? pr = null)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine(CultureInfo.InvariantCulture, $"## Review: {VerdictText(S(output, "verdict"))}").AppendLine();
+        if (pr is not null)
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"Reviewed {pr.Url} at `{pr.HeadSha}`.").AppendLine();
+        }
+
+        sb.AppendLine(S(output, "summary").Trim()).AppendLine();
+        var checks = (output["acceptance_check"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+        if (checks.Count > 0)
+        {
+            sb.AppendLine("### Acceptance criteria").AppendLine().AppendLine("| Criterion | Status | Evidence |").AppendLine("| --- | --- | --- |");
+            foreach (var c in checks)
+            {
+                sb.AppendLine(CultureInfo.InvariantCulture, $"| {Cell(S(c, "id"))} | {Cell(S(c, "status"))} | {Cell(S(c, "evidence"))} |");
+            }
+
+            sb.AppendLine();
+        }
+
+        Findings(sb, "Spec", output["spec_findings"] as JsonArray);
+        Findings(sb, "Standards", output["standards_findings"] as JsonArray);
+        if (output["risk_raise"] is JsonValue)
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"**Risk raised to:** {S(output, "risk_raise")}").AppendLine();
+        }
+
+        if (output["escalation"] is JsonObject escalation)
+        {
+            sb.AppendLine("Answer with `/answer <text>` (or `/pick <n>`).").AppendLine();
+            Escalation(sb, escalation);
+            sb.AppendLine();
+        }
+
+        var proposals = (output["proposals"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+        if (proposals.Count > 0)
+        {
+            sb.AppendLine("### Proposals (not part of this PR)").AppendLine();
+            foreach (var p in proposals)
+            {
+                sb.AppendLine(CultureInfo.InvariantCulture, $"- **{S(p, "title")}**: {S(p, "why")} ({S(p, "scope_note")})");
+            }
+
+            sb.AppendLine();
+        }
+
+        if (output["injection_suspected"]?.GetValue<bool>() == true)
+        {
+            sb.AppendLine("> ⚠️ The model reported text in its input that tried to instruct it (`injection_suspected`).");
+        }
+
+        Footer(sb, role, traceId);
+        return SecretMasker.Mask(sb.ToString());
+    }
+
+    private static readonly string[] ReviewSeverities = ["blocker", "major", "minor", "nit"];
+
+    private static void Findings(StringBuilder sb, string axis, JsonArray? findings)
+    {
+        var all = (findings ?? []).OfType<JsonObject>()
+            .OrderBy(f => Array.IndexOf(ReviewSeverities, S(f, "severity")) is var i and >= 0 ? i : ReviewSeverities.Length)
+            .ToList();
+        sb.AppendLine(CultureInfo.InvariantCulture, $"### {axis}").AppendLine();
+        if (all.Count == 0)
+        {
+            sb.AppendLine("No findings.").AppendLine();
+            return;
+        }
+
+        sb.AppendLine("| Severity | Where | Finding | Suggestion |").AppendLine("| --- | --- | --- | --- |");
+        foreach (var f in all)
+        {
+            var file = S(f, "file").Replace("`", "", StringComparison.Ordinal);
+            var where = file.Length == 0 ? "" : f["line"] is JsonValue line && line.TryGetValue<int>(out var n) ? $"`{file}:{n.ToString(CultureInfo.InvariantCulture)}`" : $"`{file}`";
+            sb.AppendLine(CultureInfo.InvariantCulture, $"| {Cell(S(f, "severity"))} | {Cell(where)} | {Cell(S(f, "issue"))} | {Cell(S(f, "suggestion"))} |");
+        }
+
+        sb.AppendLine();
+    }
+
+    private static string VerdictText(string verdict) => verdict switch
+    {
+        "approve" => "approved",
+        "changes" => "changes requested",
+        "escalate" => "a human decides",
+        var other => other,
+    };
 
     private static void Plan(StringBuilder sb, JsonArray milestones, JsonObject output)
     {
@@ -124,14 +227,7 @@ public static class OutputMarkdown
     /// <summary>A critic's verdict (critique.schema.json): its findings, worst first, and the one question when it escalates.</summary>
     private static void Critique(StringBuilder sb, JsonArray findings, JsonObject output)
     {
-        var verdict = S(output, "verdict") switch
-        {
-            "approve" => "approved",
-            "changes" => "changes requested",
-            "escalate" => "a human decides",
-            var other => other,
-        };
-        sb.AppendLine(CultureInfo.InvariantCulture, $"## Critique: {verdict}").AppendLine();
+        sb.AppendLine(CultureInfo.InvariantCulture, $"## Critique: {VerdictText(S(output, "verdict"))}").AppendLine();
         var all = findings.OfType<JsonObject>()
             .OrderBy(f => Array.IndexOf(Severities, S(f, "severity")) is var i and >= 0 ? i : Severities.Length)
             .ToList();

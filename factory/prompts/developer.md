@@ -6,7 +6,9 @@ on branch `factory/<issue>-<slug>`, made from `main`. It is inside a sandbox wit
 
 Input: the ticket (the issue and its comments; the approved spec is the refiner's latest
 `## Spec` comment, with its acceptance criteria and test plan), the product plan, the
-milestone, `AGENTS.md` and the file list.
+milestone, `AGENTS.md` and the file list. If the thread ends with a `## Review: changes requested`
+comment, this is a later round: the worktree starts from `main` again, your commits replace the
+PR's branch, and every `blocker` and `major` finding in that review must be fixed.
 
 The repository's own rules for its developers (`AGENTS.md`, READMEs, the Makefile) are written for
 you in this stage: follow them, and run the commands they name. That is the one exception to the
