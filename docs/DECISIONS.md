@@ -533,6 +533,40 @@ longer gated: it is the output of stages whose inputs were gated. An account wit
 that is compromised can steer the agents, but it could already push to main. Anyone else's
 comment on a public issue is still read by Jev before any model.
 
+## ADR-028 Stages get skills chosen by the executor, vendored and trimmed — accepted
+Context: published agent skills (Matt Pocock's `mattpocock/skills`, Addy Osmani's
+`addyosmani/agent-skills`, Cursor's `pstack`, all MIT) hold practice the role prompts only sketch:
+vertical slices with blocking edges (`to-tickets`), test seams and test anti-patterns (`tdd`), a
+review on two separate axes, standards and spec (`code-review`), "prove the one fact it is safe
+because of by running code" (`blast-radius`). Read on 2026-12-09. A harness normally lets the
+model pick a skill from all their descriptions and read it with a tool. In the factory each run
+has one role, known before it starts, and planning stages run without tools.
+Decision:
+- The executor chooses the skills, not the model. `models.yml` gives a role `skills: [...]` and
+  optional `when:` by facts the executor knows before the run (a label such as `type:bug` or
+  `risk:high`). Pi keeps `--no-skills`, so nothing else is loaded.
+- `PromptBuilder` puts them after the role and before the schema and the inputs, in a fixed order:
+  the same prefix on every run of a role, so it can be cached and the runs compared in Langfuse.
+- Skills live in `factory/skills/<name>.md`, adapted for a run nobody waits on: steps that ask the
+  user become `open_questions` or an escalation, sub-agents and tracker publishing are dropped,
+  templates map onto the role's schema, rationale and examples are cut (target 300–600 words).
+  Each file names its source, the pinned commit and the license; no bundled script is run. Our
+  common rules and the role prompt win over a skill. `factory/**` is a protected path (ADR-026),
+  so no stage can change its own skills.
+- Updates are manual: a PR that shows the upstream diff since the pinned commit.
+- First set: refiner `to-spec` (seams, user stories); developer `tdd` with `prove-it-works` and
+  `test-behavior-not-implementation`, and `diagnosing-bugs` when `type:bug`; reviewer `code-review`
+  (two axes, so `review.schema.json` gets two finding lists) when the review stage is built, with
+  `blast-radius` when `risk:high` once the reviewer has tools. Planner and plan critic `to-tickets`
+  after an A/B run against the plan behind job-radar#3.
+- A skill change is a prompt change: it goes in a PR with a run on the same input before and
+  after (and the eval set, once the role has one). Interactive skills (`grill-me`,
+  `interview-me`) are for Daniel's own sessions, never a stage.
+Consequences: a few thousand input tokens per run of a role that has skills, mostly a cached
+prefix; on subscriptions (ADR-010) that is usage limit, not cost. The factory owns the adapted
+text and its drift from upstream. Letting the model pick skills (Pi's own loading) stays possible
+for open-ended stages with tools, such as factory-ops in Step 5.
+
 ---
 
 ## Open decisions (resolve in the phase noted)
