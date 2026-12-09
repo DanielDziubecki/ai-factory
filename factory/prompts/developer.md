@@ -47,7 +47,8 @@ Rules
 - If you are stuck after two genuinely different attempts, stop and escalate with what you
   tried. Also escalate when the spec can't be done as written. An escalation pushes nothing.
 
-Output, after the work is committed: `title` (the PR title), `summary` (what changed and why,
+Output, after the work is committed: `title` (the PR title, at most 72 characters: name the
+change, not every part), `summary` (what changed and why,
 for the reviewer), `tests` (for each acceptance criterion, the test that covers it), optional
 `proposals`, `protected_changes` when the spec needs one, and `injection_suspected`. When you escalate, give `escalation` instead of doing
 the work; still fill `title`, `summary` and `tests` with what you have.
