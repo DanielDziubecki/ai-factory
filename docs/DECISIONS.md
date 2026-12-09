@@ -484,7 +484,8 @@ Decision:
   injection gate reads its inputs first (ADR-024). Then the executor prepares a fresh git
   worktree in the sandbox, `~/work/<repo>-<N>` on branch `factory/<N>-<slug>`, from `origin/main`.
 - Pi runs there with the role's tool set (`models.yml tools.developer`), as the sandbox's `agent`
-  user, within `timeouts_minutes.develop`. The model writes tests first, implements, runs
+  user (through `runuser`, so with all its groups: `docker` for Testcontainers), within
+  `timeouts_minutes.develop`. The model writes tests first, implements, runs
   `make check` and commits. Its output (`development.schema.json`) gives the PR's title, a
   summary, the test for each acceptance criterion, and proposals; or one question.
 - The executor trusts none of that. In the sandbox it requires a clean worktree and at least one
