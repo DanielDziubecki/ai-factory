@@ -78,7 +78,7 @@ public sealed class IssueStageTests : IDisposable
         var s = await Stage(gh).ReadAsync("o/shop", 7, CancellationToken.None);
 
         Assert.Equal("Walking skeleton", s.Title);
-        Assert.Equal(["issue", "view", "7", "--repo", "o/shop", "--json", "title,body,state,labels,comments"], gh.Calls.Single());
+        Assert.Equal(["issue", "view", "7", "--repo", "o/shop", "--json", "title,body,state,labels,comments,author"], gh.Calls.Single());
     }
 
     [Fact]
@@ -110,12 +110,12 @@ public sealed class IssueStageTests : IDisposable
     {
         var inputs = IssueStage.Inputs("o/shop", 7, Snapshot("OPEN", "status:refining"));
 
-        Assert.Equal(["o/shop#7 (title and body)", "o/shop#7 comment 1 by DanielDziubecki", "o/shop#7 comment 2 by ghost"], inputs.Select(i => i.Source));
+        Assert.Equal(["o/shop#7 (title and body) by ghost", "o/shop#7 comment 1 by DanielDziubecki", "o/shop#7 comment 2 by ghost"], inputs.Select(i => i.Source));
         Assert.StartsWith("# Walking skeleton", inputs[0].Text, StringComparison.Ordinal);
         Assert.Equal("/answer use Postgres", inputs[1].Text);
 
         var prompt = PromptBuilder.Build("common", "role", null, inputs, boundary: "b0");
-        Assert.Contains("<untrusted_data id=\"b0\" source=\"o/shop#7 (title and body)\">\n# Walking skeleton", prompt.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Contains("<untrusted_data id=\"b0\" source=\"o/shop#7 (title and body) by ghost\">\n# Walking skeleton", prompt.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
     }
 
     [Theory]
