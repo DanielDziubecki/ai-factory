@@ -39,6 +39,7 @@ product plan ─► tickets ─► refine ─► critique ─► develop ─► 
 | `AGENTS.md` | Rules for any agent working on this repository |
 | `factory/config/` | Labels, transitions, risk rules, budgets, model roles |
 | `factory/prompts/` | System prompts for each agent role |
+| `factory/skills/` | Skills the executor adds to a role's prompt, adapted from upstream and pinned (ADR-028) |
 | `factory/schemas/` | JSON Schemas for every structured agent output |
 | `src/Factory.Core/Risk/` | Deterministic risk classifier and NuGet dependency diff (tested) |
 | `src/Factory.Cli/` | `factory` CLI: `factory risk`, `factory deps-added`; Phase 2 adds `factory stage` |

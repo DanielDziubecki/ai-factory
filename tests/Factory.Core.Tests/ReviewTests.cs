@@ -612,6 +612,18 @@ public sealed class ReviewMarkdownTests
     }
 
     [Theory]
+    [InlineData("changes")]
+    [InlineData("approve")]
+    [InlineData("escalate")]
+    public void The_developer_s_next_round_recognises_the_review_comment(string verdict)
+    {
+        var md = OutputMarkdown.Review("reviewer", ReviewSchemaTests.Review(verdict), "trace-1", PullRequestSnapshot.Parse(PullRequestTests.Pr(head: Head)));
+
+        Assert.True(DeveloperThread.IsReview(md));   // ADR-031 keeps the latest review for the developer
+        Assert.True(DeveloperThread.By(md, "reviewer"));
+    }
+
+    [Theory]
     [InlineData("approve", "## Review: approved")]
     [InlineData("escalate", "## Review: a human decides")]
     public void Every_verdict_has_its_heading_and_render_picks_the_review(string verdict, string heading)

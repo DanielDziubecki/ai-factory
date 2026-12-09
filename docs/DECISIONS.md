@@ -638,6 +638,28 @@ Consequences: the reviewer is run by hand; the tick for development and review i
 work from main: wasteful, but no executor change; continuing on the PR's branch needs the workspace
 checks to take the round's base. `risk_raise` is shown in the review only; applying it is the
 `factory / risk` check's job. Locus (O-5) isn't used for review either.
+## ADR-031 The developer reads the latest spec and what answers it, not the whole thread — accepted
+Context: the first developer run on job-radar#7 got every comment: three spec rounds, their
+critiques, Daniel's answers and the gate's notes. The model had to work out which spec counts
+(the prompt said "the refiner's latest"), old findings competed with the approved spec, and more
+untrusted-looking text reached the injection gate (ADR-027's context).
+Decision:
+- For a role with tools (the developer), the executor picks the comments
+  (src/Factory.Core/Stages/DeveloperThread): the latest **spec**, a comment whose first line is
+  `## Spec` and that carries the refiner's footer (`` <sub>Written by the factory's `refiner`
+  stage ``), by an account `RepoWriters` trusts (ADR-027). After it, from trusted accounts only:
+  the spec critic's and the developer's own comments (verdict, question, failed checks), the
+  reviewer's latest review, and comments that are `/answer`, `/pick` or `/approve` by
+  `CommandParser`'s rule. Everything else is left out: earlier rounds, the gate's notes, remarks,
+  and every comment by anyone else. Each kept comment keeps its number in the thread.
+- A footer copied by an account without write access counts for nothing: it is never a spec and
+  is never read. With no spec at all the developer doesn't run: the executor stops before the
+  gate with a reason that quotes nothing.
+- The issue's title and body are always read. The refiner and the critic still read the whole
+  thread. The injection gate still reads every untrusted block the model reads (ADR-024).
+Consequences: a shorter, unambiguous input. A comment by a stranger with a real point after the
+spec doesn't reach the developer; Daniel carries it over with `/answer`. The factory's footer
+format is now an interface (`OutputMarkdown.FooterStart`), tested from both sides.
 
 ## Open decisions (resolve in the phase noted)
 

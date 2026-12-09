@@ -49,8 +49,11 @@ public static class OutputMarkdown
     }
 
     private static void Footer(StringBuilder sb, string role, string? traceId) =>
-        sb.AppendLine().Append(CultureInfo.InvariantCulture, $"<sub>Written by the factory's `{role}` stage")
+        sb.AppendLine().Append(FooterStart(role))
             .Append(traceId is null ? "" : $", trace `{traceId}`").AppendLine(".</sub>");
+
+    /// <summary>The start of the footer line a factory stage's comment carries; <see cref="DeveloperThread"/> finds comments by it.</summary>
+    public static string FooterStart(string role) => $"<sub>Written by the factory's `{role}` stage";
 
     /// <summary>
     /// A review (review.schema.json, ADR-030): its verdict as the first line (`## Review: …`, which the

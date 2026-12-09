@@ -175,9 +175,11 @@ observable.
       other model, read-only in a worktree at its head, on two axes (spec, standards); `changes` sends
       it back to development, bounded by `review_rounds`; an approval waits for Daniel's merge. The tick
       for development and review is next.
-- [ ] Skills per role (ADR-028): `skills:` and `when:` in `models.yml`, `factory/skills/` adapted
-      and pinned; refiner and developer first, reviewer with the review stage, planner after an A/B
-      run against job-radar#3's plan.
+- [x] Skills per role (ADR-028): `skills:` and `when: {label: …}` in `models.yml`, checked at load;
+      `factory/skills/` adapted and pinned (source, commit, MIT). Refiner `to-spec`; developer `tdd`,
+      `prove-it-works`, `test-behavior-not-implementation`, and `diagnosing-bugs` on `type:bug`.
+- [ ] Reviewer `code-review` skill (ADR-030 built the stage without it); planner `to-tickets` after
+      an A/B run against job-radar#3's plan.
 - [ ] Proposals: agent outputs → `status:proposed` → triage → planned / needs-human; daily cap.
 - [ ] GitHub Projects board with a column per status.
 - Acceptance: one Job Radar milestone (5–10 tickets) delivered with merges, plan approval and

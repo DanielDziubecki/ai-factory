@@ -432,7 +432,7 @@ public sealed class DevelopmentTests : IDisposable
     [Fact]
     public void A_role_with_an_unknown_tool_set_fails_loading()
     {
-        var yaml = File.ReadAllText(Path.Combine(Paths.Config, "models.yml")).Replace("tools: developer}", "tools: everything}", StringComparison.Ordinal);
+        var yaml = File.ReadAllText(Path.Combine(Paths.Config, "models.yml")).Replace("tools: developer,", "tools: everything,", StringComparison.Ordinal);
 
         Assert.Throws<FormatException>(() => ModelsConfig.Parse(yaml));
     }
