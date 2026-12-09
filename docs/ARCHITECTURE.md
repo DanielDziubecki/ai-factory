@@ -135,6 +135,10 @@ Cap: `budgets.yml: proposals_per_day`.
   gate, the executor makes a fresh git worktree from `origin/main` inside the product's sandbox
   (`~/work/<repo>-<N>`, branch `factory/<N>-<slug>`). Pi runs there with the role's tools
   (`models.yml tools.developer`), Pi directly rather than Locus.
+* Of the thread, the developer reads the issue, the refiner's latest spec and only what follows
+  it from accounts with write access: the critic's verdict, the developer's own comments, the
+  latest review and the `/answer`, `/pick` and `/approve` commands (ADR-031). No spec stops the
+  run before the gate.
 * Order: tests from acceptance criteria first, then implementation, `make check`, commits. The
   model never pushes; its output (`development.schema.json`) is the PR's title, summary, the test
   per acceptance criterion, proposals, and changes it may not make (`protected_changes`).
