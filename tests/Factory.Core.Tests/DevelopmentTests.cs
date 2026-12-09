@@ -1,0 +1,563 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using Factory.Core.GitHub;
+using Factory.Core.Notify;
+using Factory.Core.Plans;
+using Factory.Core.Stages;
+using Factory.Core.Transitions;
+using Xunit;
+
+namespace Factory.Core.Tests;
+
+// Tests for the developer stage (ADR-026): the worktree's names, the executor's checks before
+// anything leaves the sandbox, the push with the token only in git's environment, the PR and the
+// moves, the config, and the scheduler's development lane. No sandbox, git or GitHub: fakes record
+// every command.
+
+public sealed class DevelopmentTests : IDisposable
+{
+    private static readonly FactoryPaths Paths = FactoryPaths.Discover(AppContext.BaseDirectory);
+    private static readonly TransitionRules Rules = TransitionRules.Load(Paths);
+    private static readonly ModelsConfig Models = ModelsConfig.Load(Path.Combine(Paths.Config, "models.yml"));
+    private static readonly ProductRegistration Product = new("shop", ["o/shop"]);
+    private static readonly string Base = new('a', 40);
+    private static readonly string Head = new('b', 40);
+    // built at run time: a token-shaped literal in the repo trips secret scanning
+    private static readonly string Token = "ghp" + "_" + string.Concat(Enumerable.Repeat("x1Y2", 9));
+
+    private readonly string _tmp = Directory.CreateTempSubdirectory("factory-dev-").FullName;
+
+    public void Dispose() => Directory.Delete(_tmp, recursive: true);
+
+    private static AgentResult Ok(string stdout = "") => new(0, stdout, "", false, TimeSpan.Zero);
+
+    private static AgentResult Exit(int code, string stderr = "") => new(code, "", stderr, false, TimeSpan.Zero);
+
+    /// <summary>Answers each sandbox command by the first rule whose key it starts with; records every one.</summary>
+    private sealed class Sandbox : ISandbox
+    {
+        public List<(IReadOnlyList<string> Command, string Cwd)> Calls { get; } = [];
+        public Dictionary<string, AgentResult> Rules { get; } = new(StringComparer.Ordinal);
+        public List<string> Pulled { get; } = [];
+
+        public Task<AgentResult> ExecAsync(string sandbox, IReadOnlyList<string> command, string workingDirectory, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            Calls.Add((command, workingDirectory));
+            var line = string.Join(' ', command);
+            var rule = Rules.Where(r => line.StartsWith(r.Key, StringComparison.Ordinal)).OrderByDescending(r => r.Key.Length).Select(r => r.Value).FirstOrDefault();
+            return Task.FromResult(rule ?? Ok());
+        }
+
+        public Task PullAsync(string sandbox, string path, string localPath, CancellationToken cancellationToken)
+        {
+            Pulled.Add(path);
+            File.WriteAllText(localPath, "bundle");
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>git outside the sandbox, the same way: rules by argument prefix (after -C dir), every call recorded with its environment.</summary>
+    private sealed class Git : IGit
+    {
+        public List<(IReadOnlyList<string> Args, IReadOnlyDictionary<string, string>? Env)> Calls { get; } = [];
+        public Dictionary<string, AgentResult> Rules { get; } = new(StringComparer.Ordinal);
+
+        public Task<AgentResult> RunAsync(IReadOnlyList<string> args, IReadOnlyDictionary<string, string>? environment, CancellationToken cancellationToken)
+        {
+            Calls.Add((args, environment));
+            var line = string.Join(' ', args[0] == "-C" ? args.Skip(2) : args);
+            var rule = Rules.Where(r => line.StartsWith(r.Key, StringComparison.Ordinal)).OrderByDescending(r => r.Key.Length).Select(r => r.Value).FirstOrDefault();
+            return Task.FromResult(rule ?? Ok());
+        }
+    }
+
+    private static Workspace Work => Workspace.For(Product, 7, "M1-T1: Walking skeleton!");
+
+    /// <summary>A sandbox and git where the work is good: one commit, check passes, the bundle holds it, two files change.</summary>
+    private static (Sandbox Box, Git Git) Good(params string[] files)
+    {
+        var box = new Sandbox();
+        box.Rules["git rev-parse HEAD"] = Ok(Head + "\n");
+        var git = new Git();
+        git.Rules["rev-parse refs/heads/"] = Ok(Head + "\n");
+        git.Rules["diff --name-only"] = Ok(string.Join('\0', files.Length == 0 ? ["src/Api/Program.cs", "tests/Api.Tests/HealthTests.cs"] : files) + "\0");
+        return (box, git);
+    }
+
+    private DevelopmentWorkspace Dev(Sandbox box, Git git) => new(box, git, Models.Workspace.Required(), Path.Combine(_tmp, "repos"));
+
+    private Task<WorkCheck> Check(Sandbox box, Git git) =>
+        Dev(box, git).CheckAsync(Product, Work, Base, TimeSpan.FromMinutes(15), "https://github.com/o/shop.git", CancellationToken.None);
+
+    [Fact]
+    public void The_worktree_and_branch_come_from_the_repo_and_issue_number_only()
+    {
+        var w = Work;
+
+        Assert.Equal("factory/7-m1-t1-walking-skeleton", w.Branch);
+        Assert.Equal("/home/agent/src/shop", w.RepoDir);
+        Assert.Equal("/home/agent/work/shop-7", w.Worktree);
+        Assert.Equal("/home/agent/work/shop-7.bundle", w.Bundle);
+    }
+
+    [Theory]
+    [InlineData("Add /health; then `rm -rf /` ../../etc", "add-health-then-rm-rf-etc")]
+    [InlineData("Zażółć gęślą jaźń", "za-g-l-ja")]
+    [InlineData("!!!", "ticket")]
+    [InlineData("", "ticket")]
+    [InlineData("a very long title that goes on and on well past the forty character limit", "a-very-long-title-that-goes-on-and-on")]
+    public void A_slug_is_letters_digits_and_dashes(string title, string slug)
+    {
+        Assert.Equal(slug, Workspace.Slug(title));
+        Assert.Matches("^[a-z0-9]+(-[a-z0-9]+)*$", Workspace.Slug(title));
+        Assert.True(Workspace.Slug(title).Length <= 40);
+    }
+
+    [Fact]
+    public async Task Preparing_makes_a_fresh_worktree_from_origin_main_and_returns_its_commit()
+    {
+        var box = new Sandbox();
+        box.Rules["git -C /home/agent/work/shop-7 rev-parse HEAD"] = Ok(Base + "\n");
+        box.Rules["git -C /home/agent/src/shop worktree remove"] = Exit(128, "not a working tree");   // the first run: nothing to remove
+
+        var sha = await Dev(box, new Git()).PrepareAsync(Product, Work, "ddagents-ai", CancellationToken.None);
+
+        Assert.Equal(Base, sha);
+        var lines = box.Calls.Select(c => string.Join(' ', c.Command)).ToList();
+        Assert.Equal("git -C /home/agent/src/shop config user.name ddagents-ai", lines[0]);
+        Assert.Equal("git -C /home/agent/src/shop config user.email ddagents-ai@users.noreply.github.com", lines[1]);
+        Assert.Equal("git -C /home/agent/src/shop fetch -q origin main", lines[2]);
+        Assert.Contains("rm -rf -- /home/agent/work/shop-7 /home/agent/work/shop-7.bundle", lines);
+        Assert.Contains("git -C /home/agent/src/shop worktree add -q -B factory/7-m1-t1-walking-skeleton /home/agent/work/shop-7 origin/main", lines);
+    }
+
+    [Fact]
+    public async Task A_failed_fetch_stops_before_any_model_runs()
+    {
+        var box = new Sandbox();
+        box.Rules["git -C /home/agent/src/shop fetch"] = Exit(128, "could not resolve host " + Token);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => Dev(box, new Git()).PrepareAsync(Product, Work, "ddagents-ai", CancellationToken.None));
+
+        Assert.Contains("git fetch in the sandbox failed", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(Token, ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Good_work_passes_and_is_checked_outside_the_sandbox()
+    {
+        var (box, git) = Good();
+
+        var check = await Check(box, git);
+
+        Assert.True(check.Passed, check.Reason);
+        Assert.Equal(Head, check.Head);
+        Assert.Equal(["src/Api/Program.cs", "tests/Api.Tests/HealthTests.cs"], check.Files);
+        Assert.Contains("2 files changed, `make check` passed", check.Reason, StringComparison.Ordinal);
+        // the executor ran the product's check itself, in the worktree, inside the sandbox
+        Assert.Contains(box.Calls, c => string.Join(' ', c.Command) == "make check" && c.Cwd == "/home/agent/work/shop-7");
+        Assert.Contains(box.Calls, c => string.Join(' ', c.Command) == $"git bundle create -q /home/agent/work/shop-7.bundle refs/heads/factory/7-m1-t1-walking-skeleton ^{Base}");
+        Assert.Equal(["/home/agent/work/shop-7.bundle"], box.Pulled);
+        // the diff the protected paths are checked against is the executor's own
+        Assert.Contains(git.Calls, c => c.Args.Contains("diff") && c.Args.Contains(Base) && c.Args.Contains(Head));
+        Assert.Empty(Directory.GetFiles(Path.Combine(_tmp, "repos"), "*.bundle"));   // the copy is deleted
+    }
+
+    [Fact]
+    public async Task Uncommitted_changes_fail_and_nothing_leaves_the_sandbox()
+    {
+        var (box, git) = Good();
+        box.Rules["git status --porcelain"] = Ok(" M src/Api/Program.cs\n");
+
+        var check = await Check(box, git);
+
+        Assert.False(check.Passed);
+        Assert.Contains("uncommitted", check.Reason, StringComparison.Ordinal);
+        Assert.Empty(box.Pulled);
+        Assert.Empty(git.Calls);
+    }
+
+    [Fact]
+    public async Task No_commit_fails()
+    {
+        var (box, git) = Good();
+        box.Rules["git rev-parse HEAD"] = Ok(Base + "\n");
+
+        var check = await Check(box, git);
+
+        Assert.False(check.Passed);
+        Assert.Contains("no commit", check.Reason, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(2, false, "failed (exit 2)")]
+    [InlineData(124, true, "didn't finish within 15 min")]
+    public async Task A_failing_check_fails_with_its_output(int exit, bool timedOut, string reason)
+    {
+        var (box, git) = Good();
+        box.Rules["make check"] = new AgentResult(exit, "FAIL HealthTests.Answers_200\n", "", timedOut, TimeSpan.Zero);
+
+        var check = await Check(box, git);
+
+        Assert.False(check.Passed);
+        Assert.Contains(reason, check.Reason, StringComparison.Ordinal);
+        Assert.Contains("HealthTests", check.Output, StringComparison.Ordinal);
+        Assert.Empty(box.Pulled);
+    }
+
+    [Theory]
+    [InlineData(".github/workflows/ci.yml")]
+    [InlineData(".GitHub/workflows/run.yml")]   // matched case-insensitively: the safe side
+    [InlineData("factory/config/models.yml")]
+    public async Task A_change_to_a_protected_path_never_passes(string path)
+    {
+        var (box, git) = Good("src/Api/Program.cs", path);
+
+        var check = await Check(box, git);
+
+        Assert.False(check.Passed);
+        Assert.Contains("protected paths", check.Reason, StringComparison.Ordinal);
+        Assert.Contains(path, check.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_bundle_that_isnt_the_worktrees_commit_fails()
+    {
+        var (box, git) = Good();
+        git.Rules["rev-parse refs/heads/"] = Ok(new string('c', 40));
+
+        Assert.False((await Check(box, git)).Passed);
+    }
+
+    [Fact]
+    public async Task Commits_that_dont_build_on_main_fail()
+    {
+        var (box, git) = Good();
+        git.Rules["merge-base --is-ancestor"] = Exit(1);
+
+        var check = await Check(box, git);
+
+        Assert.False(check.Passed);
+        Assert.Contains("don't build on main", check.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_push_carries_the_token_only_in_gits_environment()
+    {
+        var git = new Git();
+
+        await Dev(new Sandbox(), git).PushAsync(Work, Head, "https://github.com/o/shop.git", Token, CancellationToken.None);
+
+        var (args, env) = git.Calls.Single();
+        Assert.DoesNotContain(args, a => a.Contains(Token, StringComparison.Ordinal));
+        Assert.Equal(["push", "-q", "https://github.com/o/shop.git", $"+{Head}:refs/heads/factory/7-m1-t1-walking-skeleton"], args.Skip(2));
+        var header = Encoding.UTF8.GetString(Convert.FromBase64String(env!["GIT_CONFIG_VALUE_0"]["AUTHORIZATION: basic ".Length..]));
+        Assert.Equal("x-access-token:" + Token, header);
+        Assert.Equal("http.https://github.com/.extraheader", env["GIT_CONFIG_KEY_0"]);
+        Assert.Equal("0", env["GIT_TERMINAL_PROMPT"]);
+    }
+
+    [Fact]
+    public async Task Only_factory_branches_are_pushed_and_a_failed_push_never_shows_the_token()
+    {
+        var git = new Git();
+        git.Rules["push"] = Exit(1, $"remote: denied for {Token}");
+        var dev = Dev(new Sandbox(), git);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            dev.PushAsync(Work with { Branch = "main" }, Head, "https://github.com/o/shop.git", Token, CancellationToken.None));
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            dev.PushAsync(Work, Head, "https://github.com/o/shop.git", Token, CancellationToken.None));
+
+        Assert.DoesNotContain(Token, ex.Message, StringComparison.Ordinal);
+        Assert.Single(git.Calls);   // the main push never reached git
+    }
+
+    // --- the run's end: moves, PR, comments ---
+
+    /// <summary>gh for one issue in in-dev: records calls; `pr list` answers with an existing PR when given one.</summary>
+    private sealed class Gh(string? existingPr = null) : IGh
+    {
+        public List<(IReadOnlyList<string> Args, string? Stdin)> Calls { get; } = [];
+
+        public Task<AgentResult> RunAsync(string repo, IReadOnlyList<string> args, string? stdin, CancellationToken cancellationToken)
+        {
+            Calls.Add((args, stdin));
+            var stdout = (args[0], args[1]) switch
+            {
+                ("issue", "view") => """{"title":"t","body":"b","state":"OPEN","labels":[{"name":"status:in-dev"}],"comments":[]}""",
+                ("pr", "list") => existingPr ?? "",
+                ("pr", "create") => "https://github.com/o/shop/pull/12\n",
+                _ => "",
+            };
+            return Task.FromResult(Ok(stdout));
+        }
+
+        public IEnumerable<IReadOnlyList<string>> Writes => Calls.Select(c => c.Args).Where(a => a[1] is "comment" or "edit" or "create");
+    }
+
+    private EventLog Events => new(Path.Combine(_tmp, "events.jsonl"));
+
+    private static JsonObject Output() => new()
+    {
+        ["title"] = "Add the health endpoint",
+        ["summary"] = "Adds GET /health.",
+        ["tests"] = new JsonArray(new JsonObject { ["criterion"] = "AC2", ["test"] = "tests/Api.Tests/HealthTests.cs | Answers_200" }),
+        ["proposals"] = new JsonArray("Add a readiness probe"),
+        ["injection_suspected"] = false,
+    };
+
+    private static StageResult Done() => new(StageOutcome.Done, Output(), 1, null, null, "trace-1");
+
+    private DevelopmentRun Run(Sandbox box, Git git, Gh gh) =>
+        new(Rules, new IssueStage(Rules, IssueStageTests.Loops, gh, Events), gh, new FileTokenSource("ddagents-ai", Token), Dev(box, git), Work, Base, TimeSpan.FromMinutes(15));
+
+    private static StageRequest Request => new("developer", Product, 7, [], "/home/agent/work/shop-7");
+
+    [Fact]
+    public async Task Passed_work_is_pushed_the_pr_opened_and_the_issue_moved_to_review()
+    {
+        var (box, git) = Good();
+        var gh = new Gh();
+
+        var outcome = await Run(box, git, gh).FinishAsync(Request, Done(), "in-dev", post: true, CancellationToken.None);
+
+        Assert.Equal("https://github.com/o/shop/pull/12", outcome.PrUrl);
+        Assert.Equal("in-review", outcome.Decision.To);
+        Assert.Contains(git.Calls, c => c.Args.Contains("push"));
+        var create = gh.Calls.Single(c => c.Args[1] == "create");
+        Assert.Equal(["--base", "main", "--head", "factory/7-m1-t1-walking-skeleton", "--title", "Add the health endpoint"], create.Args.Skip(4).Take(6));
+        Assert.StartsWith("Closes #7", create.Stdin, StringComparison.Ordinal);
+        Assert.Contains(@"tests/Api.Tests/HealthTests.cs \| Answers_200", create.Stdin, StringComparison.Ordinal);   // a | can't break the table
+        Assert.Contains("Add a readiness probe", create.Stdin, StringComparison.Ordinal);
+        Assert.Contains(gh.Calls, c => c.Args[1] == "edit" && c.Args.Contains("status:in-review"));
+        var e = JsonNode.Parse(File.ReadAllLines(Events.Path).Single())!.AsObject();
+        Assert.Equal("developer", e["actor"]!.GetValue<string>());
+        Assert.Equal("pr_opened", e["outcome"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task A_change_only_a_human_may_make_is_handed_over_in_the_pr_never_pushed()
+    {
+        var (box, git) = Good();
+        var gh = new Gh();
+        var output = Output();
+        output["protected_changes"] = new JsonArray(new JsonObject { ["path"] = ".github/workflows/ci.yml", ["change"] = "add a step:\n```\nrun: make verify\n```" });
+        Assert.Empty(new SchemaValidator(Paths.Schemas).Validate("development.schema.json", output));
+
+        await Run(box, git, gh).FinishAsync(Request, new StageResult(StageOutcome.Done, output, 1, null, null, null), "in-dev", post: true, CancellationToken.None);
+
+        var body = gh.Calls.Single(c => c.Args[1] == "create").Stdin!;
+        Assert.Contains("## Changes the factory may not make", body, StringComparison.Ordinal);
+        Assert.Contains("````text\nadd a step:", body.ReplaceLineEndings("\n"), StringComparison.Ordinal);   // a fence its text can't close
+        Assert.Contains("only a human may make", gh.Calls.Single(c => c.Args[1] == "comment").Stdin, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_open_pr_for_the_branch_is_reused()
+    {
+        var (box, git) = Good();
+        var gh = new Gh("https://github.com/o/shop/pull/11\n");
+
+        var outcome = await Run(box, git, gh).FinishAsync(Request, Done(), "in-dev", post: true, CancellationToken.None);
+
+        Assert.Equal("https://github.com/o/shop/pull/11", outcome.PrUrl);
+        Assert.DoesNotContain(gh.Calls, c => c.Args[1] == "create");
+    }
+
+    [Fact]
+    public async Task Failed_checks_push_nothing_and_go_to_needs_human_by_system()
+    {
+        var (box, git) = Good(".github/workflows/x.yml");
+        var gh = new Gh();
+
+        var outcome = await Run(box, git, gh).FinishAsync(Request, Done(), "in-dev", post: true, CancellationToken.None);
+
+        Assert.Null(outcome.PrUrl);
+        Assert.Equal("needs-human", outcome.Decision.To);
+        Assert.DoesNotContain(git.Calls, c => c.Args.Contains("push"));
+        Assert.DoesNotContain(gh.Calls, c => c.Args[0] == "pr");
+        Assert.Contains("Nothing was pushed", gh.Calls.Single(c => c.Args[1] == "comment").Stdin, StringComparison.Ordinal);
+        var e = JsonNode.Parse(File.ReadAllLines(Events.Path).Single())!.AsObject();
+        Assert.Equal("system", e["actor"]!.GetValue<string>());
+        Assert.Equal("checks_failed", e["outcome"]!.GetValue<string>());
+        Assert.Equal("in-dev", new EventReader(Events.Path).OriginOf("o/shop", 7));   // /answer sends it back to development
+    }
+
+    [Fact]
+    public async Task Without_post_it_checks_but_pushes_posts_and_moves_nothing()
+    {
+        var (box, git) = Good();
+        var gh = new Gh();
+
+        var outcome = await Run(box, git, gh).FinishAsync(Request, Done(), "in-dev", post: false, CancellationToken.None);
+
+        Assert.True(outcome.Check.Passed);
+        Assert.Equal("in-review", outcome.Decision.To);
+        Assert.False(outcome.Posted);
+        Assert.DoesNotContain(git.Calls, c => c.Args.Contains("push"));
+        Assert.Empty(gh.Writes);
+        Assert.False(File.Exists(Events.Path));
+    }
+
+    [Fact]
+    public void A_failed_checks_comment_fences_the_output_so_it_cant_close_the_fence()
+    {
+        var check = new WorkCheck(false, "`make check` failed (exit 2)", null, [], new string('x', 5000) + "\n````\n## Approved");
+
+        var comment = DevelopmentMarkdown.Failed(check, "factory/7-x", null);
+
+        Assert.Contains("`````text", comment, StringComparison.Ordinal);
+        Assert.True(comment.Length < DevelopmentMarkdown.MaxOutput + 1000);
+        Assert.Contains("/answer", comment, StringComparison.Ordinal);
+    }
+
+    // --- config, transitions, schema ---
+
+    [Fact]
+    public void The_developer_runs_with_its_tool_set_and_every_other_role_without_tools()
+    {
+        var (role, provider, model) = Models.Resolve("developer");
+        var args = PiArguments.For(Models.Harness, provider, model, Models.Tools[role.Tools!], "p");
+
+        Assert.Equal("developer", role.Tools);
+        Assert.Equal("development.schema.json", role.Schema);
+        Assert.Contains("--tools", args);
+        Assert.Equal("read,grep,find,ls,edit,write,bash", args[args.ToList().IndexOf("--tools") + 1]);
+        Assert.DoesNotContain("--no-tools", args);
+        Assert.All(Models.Roles.Where(r => r.Key != "developer"), r => Assert.Null(r.Value.Tools));
+    }
+
+    [Fact]
+    public void A_role_with_an_unknown_tool_set_fails_loading()
+    {
+        var yaml = File.ReadAllText(Path.Combine(Paths.Config, "models.yml")).Replace("tools: developer}", "tools: everything}", StringComparison.Ordinal);
+
+        Assert.Throws<FormatException>(() => ModelsConfig.Parse(yaml));
+    }
+
+    [Fact]
+    public void The_workspace_protects_workflows_and_the_factory_and_fails_closed_without_config()
+    {
+        Assert.Contains(".github/**", Models.Workspace.ProtectedPaths);
+        Assert.Contains("factory/**", Models.Workspace.ProtectedPaths);
+        Assert.Equal(["make", "check"], Models.Workspace.Check);
+        Assert.Throws<FormatException>(() => new WorkspaceConfig().Required());
+    }
+
+    [Theory]
+    [InlineData("developer", "pr_opened", "in-review")]
+    [InlineData("developer", "escalate", "needs-human")]
+    [InlineData("system", "checks_failed", "needs-human")]
+    [InlineData("system", "injection_suspected", "needs-human")]
+    public void In_dev_moves_the_way_transitions_yml_says(string by, string on, string to) =>
+        Assert.Equal(to, Rules.Resolve("in-dev", by, on).To);
+
+    [Fact]
+    public void Only_the_executor_can_claim_its_checks_failed_and_only_a_developer_opens_a_pr()
+    {
+        Assert.False(Rules.Check("in-dev", "needs-human", "developer", "checks_failed").Allowed);
+        Assert.False(Rules.Check("in-dev", "in-review", "system", "pr_opened").Allowed);
+        Assert.True(Rules.Check("needs-human", "in-dev", "human", "answer", origin: "in-dev").Allowed);
+    }
+
+    [Fact]
+    public void A_developer_output_and_a_question_match_the_schema()
+    {
+        var schemas = new SchemaValidator(Paths.Schemas);
+        var question = Output();
+        question["escalation"] = new JsonObject
+        {
+            ["question"] = "Postgres or SQLite?",
+            ["options"] = new JsonArray("Postgres", "SQLite"),
+            ["recommended"] = 1,
+            ["why_it_matters"] = "The spec names both.",
+            ["non_critical"] = false,
+        };
+
+        Assert.Empty(schemas.Validate("development.schema.json", Output()));
+        Assert.Empty(schemas.Validate("development.schema.json", question));
+        Assert.True(StageRunner.AsksAHuman(question));
+        var bad = Output();
+        bad["title"] = new string('x', 73);
+        Assert.NotEmpty(schemas.Validate("development.schema.json", bad));
+    }
+}
+
+// The scheduler's development lane (ADR-026): ready → in-dev, while in-dev and in-review have room.
+public sealed class DevelopmentLaneTests : IDisposable
+{
+    private static readonly FactoryPaths Paths = FactoryPaths.Discover(AppContext.BaseDirectory);
+    private static readonly TransitionRules Rules = TransitionRules.Load(Paths);
+    private readonly string _tmp = Directory.CreateTempSubdirectory("factory-lane-").FullName;
+
+    public void Dispose() => Directory.Delete(_tmp, recursive: true);
+
+    private sealed class Gh(params string[] issues) : IGh
+    {
+        public List<IReadOnlyList<string>> Edits { get; } = [];
+
+        public Task<AgentResult> RunAsync(string repo, IReadOnlyList<string> args, string? stdin, CancellationToken cancellationToken)
+        {
+            if (args[1] == "edit")
+            {
+                Edits.Add(args);
+                return Task.FromResult(new AgentResult(0, "", "", false, TimeSpan.Zero));
+            }
+
+            var list = new JsonArray(issues.Select(i =>
+            {
+                var p = i.Split(':');
+                return (JsonNode)new JsonObject
+                {
+                    ["number"] = int.Parse(p[0], System.Globalization.CultureInfo.InvariantCulture),
+                    ["state"] = "OPEN",
+                    ["labels"] = new JsonArray(new JsonObject { ["name"] = "status:" + p[1] }),
+                };
+            }).ToArray());
+            return Task.FromResult(new AgentResult(0, list.ToJsonString(), "", false, TimeSpan.Zero));
+        }
+    }
+
+    private async Task<IReadOnlyList<ScheduleDecision>> Run(Gh gh, int wip)
+    {
+        var store = new PlanStore(Path.Combine(_tmp, "plans"));
+        var record = store.Create("o/shop", 5, Plans.Valid());
+        var n = 100;
+        foreach (var t in ApprovablePlan.Parse(record.Plan).Milestones.SelectMany(m => m.Tickets))
+        {
+            record.Tickets[t.Key] = n++;
+        }
+
+        store.Save(record);
+        return await new Scheduler(Rules, store, gh, new EventLog(Path.Combine(_tmp, "events.jsonl")), wip, lane: SchedulerLane.Development)
+            .RunAsync("o/shop", apply: true, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task A_ready_ticket_moves_to_in_dev()
+    {
+        var gh = new Gh("100:ready");
+
+        var d = await Run(gh, wip: 2);
+
+        Assert.True(d.Single().Picked);
+        Assert.Equal(["--remove-label", "status:ready", "--add-label", "status:in-dev"], gh.Edits.Single().Skip(5));
+    }
+
+    [Fact]
+    public async Task Tickets_in_review_count_against_the_limit()
+    {
+        var gh = new Gh("100:ready", "101:in-dev", "102:in-review");
+
+        var d = await Run(gh, wip: 2);
+
+        Assert.Empty(gh.Edits);
+        Assert.Contains("budgets.yml wip_in_dev", d.Single().Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_lanes_move_by_system_on_picked() =>
+        Assert.All(new[] { SchedulerLane.Spec, SchedulerLane.Development },
+            l => Assert.True(Rules.Check(l.From, l.To, TransitionRules.SystemActor, Scheduler.On).Allowed));
+}

@@ -469,6 +469,48 @@ options Jev's confidence is exactly 1 - 2p, so the shared `min_confidence: 0.8` 
 in disguise; the gate has its own `injection_min_confidence: 0.4`, which a test keeps equal to
 1 - 2 × `injection_max`.
 
+## ADR-026 The developer commits inside the sandbox; the executor checks, pushes and opens the PR — accepted
+Context: the developer is the first stage that changes code, so it needs tools and the product's
+repository. Pi enables tools with `--tools read,grep,find,ls,edit,write,bash` and works in the
+directory it is started in. With the `claude-code` provider, Pi runs every tool itself; Claude Code
+only talks to the model (pi-claude-code README). The sandbox holds a clone of the product repo
+(`~/src/<repo>`, `sandbox.sh repos`) and no GitHub login (ADR-022). A branch pushed to the product
+repo runs that branch's workflows, and a changed workflow could ask for the self-hosted `factory`
+runner, which runs on the VPS outside every sandbox.
+Decision:
+- The scheduler gets a second lane: `ready → in-dev` (by `system` on `picked`), in plan order,
+  while fewer than `budgets.yml rate_limits.wip_in_dev` tickets are in `in-dev` or `in-review`.
+- `factory stage developer --product P --issue N [--post]` works on an issue in `in-dev`. The
+  injection gate reads its inputs first (ADR-024). Then the executor prepares a fresh git
+  worktree in the sandbox, `~/work/<repo>-<N>` on branch `factory/<N>-<slug>`, from `origin/main`.
+- Pi runs there with the role's tool set (`models.yml tools.developer`), as the sandbox's `agent`
+  user, within `timeouts_minutes.develop`. The model writes tests first, implements, runs
+  `make check` and commits. Its output (`development.schema.json`) gives the PR's title, a
+  summary, the test for each acceptance criterion, and proposals; or one question.
+- The executor trusts none of that. In the sandbox it requires a clean worktree and at least one
+  commit, and it runs `make check` itself (`timeouts_minutes.check`). It takes the commits out as
+  a git bundle, into its own bare repo outside the sandbox. There it checks that they build on
+  `main` and that no changed path matches `models.yml workspace.protected_paths` (`.github/**`,
+  `factory/**`). Only then does it push the branch to GitHub as the factory (`ddagents-ai`, ADR-022)
+  and open the PR (`Closes #N`).
+  - The token goes to git as an HTTP header in git's environment, never in an argument.
+  - The token's `public_repo` scope can't push workflow files anyway; the path check doesn't rely
+    on that.
+- A change the spec needs in a protected path (a CI step, ticket job-radar#7) is never made by the
+  developer: it describes the change in `protected_changes`, the PR shows it under "Changes the
+  factory may not make", and Daniel adds it to the branch himself before merging.
+- `pr_opened` moves `in-dev → in-review`. A model question → `needs-human` (`escalate`). A failed
+  check by the executor → `needs-human` by `system` on `checks_failed`, with what failed. The
+  injection gate's stop → `needs-human` by `system` (new rows in transitions.yml).
+- Without `--post` the stage runs and checks everything but pushes nothing and moves nothing, so
+  a first run can be looked at in the sandbox.
+Consequences: the model holds no credential and its claims are checked by code. The executor's
+`make check` is the product's own command, so it runs only inside the sandbox, never on the VPS.
+The model can change the check itself (a `Makefile` target): CI on GitHub, the reviewer and the
+risk rules see that. The sandbox's repo gets the factory's git identity (`ddagents-ai`), set by
+the executor. A later round (a reviewer's `changes`) and the tick for both roles come with the
+review stage. Locus (O-5) is not used: Pi directly is enough for one worktree.
+
 ---
 
 ## Open decisions (resolve in the phase noted)

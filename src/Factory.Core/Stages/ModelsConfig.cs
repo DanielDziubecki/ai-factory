@@ -10,6 +10,11 @@ public sealed class ModelsConfig
     public Dictionary<string, ProviderConfig> Providers { get; init; } = [];
     public Dictionary<string, RoleConfig> Roles { get; init; } = [];
 
+    /// <summary>Tool sets in Pi's tool names, by the name a role gives in `tools:`.</summary>
+    public Dictionary<string, List<string>> Tools { get; init; } = [];
+
+    public WorkspaceConfig Workspace { get; init; } = new();
+
     public static ModelsConfig Load(string path) => Parse(File.ReadAllText(path));
 
     public static ModelsConfig Parse(string yaml)
@@ -24,6 +29,11 @@ public sealed class ModelsConfig
             if (!config.Providers.ContainsKey(role.Provider))
             {
                 throw new FormatException($"models.yml: role {name} uses unknown provider '{role.Provider}'");
+            }
+
+            if (role.Tools is { } set && (!config.Tools.TryGetValue(set, out var tools) || tools.Count == 0))
+            {
+                throw new FormatException($"models.yml: role {name} uses tool set '{set}', which isn't in `tools`");
             }
         }
 
@@ -65,6 +75,9 @@ public sealed class HarnessConfig
     public List<string> Isolation { get; init; } = [];
     public string NoToolsFlag { get; init; } = "--no-tools";
 
+    /// <summary>Enables exactly the tools listed after it, comma-separated (Pi docs, cli.md).</summary>
+    public string ToolsFlag { get; init; } = "--tools";
+
     /// <summary>Loads one extension file explicitly; still works with `--no-extensions` (Pi 1.8.0).</summary>
     public string ExtensionFlag { get; init; } = "--extension";
 }
@@ -94,4 +107,23 @@ public sealed class RoleConfig
 
     /// <summary>`factory tick` runs this role on every issue in a status it moves from (ADR-023); off unless set.</summary>
     public bool Tick { get; init; }
+
+    /// <summary>The role's tool set (a key of `tools`); none when null, so Pi runs with `--no-tools`.</summary>
+    public string? Tools { get; init; }
+}
+
+/// <summary>
+/// How the executor checks a developer's work before it leaves the sandbox (ADR-026): paths a
+/// change may never touch, and the product's check command, run in the worktree.
+/// </summary>
+public sealed class WorkspaceConfig
+{
+    public List<string> ProtectedPaths { get; init; } = [];
+    public List<string> Check { get; init; } = [];
+
+    /// <summary>This config, or a FormatException: a stage that changes code never runs without both (fail closed).</summary>
+    public WorkspaceConfig Required() =>
+        ProtectedPaths.Count > 0 && Check.Count > 0
+            ? this
+            : throw new FormatException("models.yml: workspace needs protected_paths and a check command (ADR-026)");
 }

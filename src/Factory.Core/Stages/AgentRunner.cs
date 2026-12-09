@@ -1,7 +1,10 @@
 namespace Factory.Core.Stages;
 
-/// <summary>One model run: Pi's arguments (the prompt last) and how long it may take.</summary>
-public sealed record AgentCall(string Sandbox, IReadOnlyList<string> PiArguments, TimeSpan Timeout);
+/// <summary>
+/// One model run: Pi's arguments (the prompt last), how long it may take, and the directory inside
+/// the sandbox Pi starts in (Pi works in its current directory; the agent's home when null).
+/// </summary>
+public sealed record AgentCall(string Sandbox, IReadOnlyList<string> PiArguments, TimeSpan Timeout, string? WorkingDirectory = null);
 
 public sealed record AgentResult(int ExitCode, string Stdout, string Stderr, bool TimedOut, TimeSpan Duration);
 

@@ -128,11 +128,21 @@ Cap: `budgets.yml: proposals_per_day`.
   another set of rounds. Loading fails if a `bound` is not a loop in `budgets.yml`.
 
 ### 3.4 Development
-* Locus (or Pi directly) works on a git worktree inside the product's Incus sandbox (ADR-011).
-* Order: tests from acceptance criteria first, then implementation.
-* Local verification inside the sandbox: `make check` (lint, types, tests, build) and a
-  docker compose smoke test when the product has one.
-* Opens a PR linked to the issue; the PR body follows the template.
+* The scheduler's second lane moves `ready → in-dev` (by `system` on `picked`) in plan order while
+  fewer than `budgets.yml wip_in_dev` tickets are in `in-dev` or `in-review` (ADR-026).
+* `factory stage developer --issue N [--post]` works on an issue in `in-dev`. After the injection
+  gate, the executor makes a fresh git worktree from `origin/main` inside the product's sandbox
+  (`~/work/<repo>-<N>`, branch `factory/<N>-<slug>`). Pi runs there with the role's tools
+  (`models.yml tools.developer`), Pi directly rather than Locus.
+* Order: tests from acceptance criteria first, then implementation, `make check`, commits. The
+  model never pushes; its output (`development.schema.json`) is the PR's title, summary, the test
+  per acceptance criterion, proposals, and changes it may not make (`protected_changes`).
+* The executor checks the work itself: a clean worktree with commits, its own `make check` in the
+  sandbox, then the commits as a git bundle into its own bare repo, where they must build on
+  `main` and touch no `models.yml workspace.protected_paths` (`.github/**`, `factory/**`). Then it
+  pushes the branch as `ddagents-ai` and opens the PR (`Closes #N`): `pr_opened` → `in-review`.
+  A failed check → `needs-human` by `system` on `checks_failed`, with what failed; nothing is
+  pushed. Without `--post` it runs and checks, and pushes and moves nothing.
 
 ### 3.5 Review
 * Reviewer is always a different model than the author (`models.yml`).

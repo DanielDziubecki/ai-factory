@@ -14,6 +14,9 @@ public static class FactoryState
     /// <summary>Held by the running `factory tick`, so two never run at once (ADR-023).</summary>
     public static string TickLockPath() => Path.Combine(StateDir(), "tick.lock");
 
+    /// <summary>The executor's bare clones, where a developer's commits are checked and pushed from (ADR-026).</summary>
+    public static string ReposPath() => Path.Combine(StateDir(), "repos");
+
     private static string StateDir() =>
         Environment.GetEnvironmentVariable("FACTORY_STATE_DIR")
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "state", "factory");
