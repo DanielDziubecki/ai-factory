@@ -59,11 +59,41 @@ public static class PromptBuilder
         return sb.ToString();
     }
 
-    /// <summary>The follow-up after an output that failed validation (budgets.loops.output_retries).</summary>
-    public static string RetryNote(IEnumerable<string> errors) =>
-        "\n## Your previous answer was rejected\nIt did not match the output schema:\n- "
-        + string.Join("\n- ", errors.Take(10))
-        + "\nAnswer again with one JSON object that matches the schema, and nothing else.\n";
+    /// <summary>
+    /// The follow-up after an output that failed validation (budgets.loops.output_retries). A retry
+    /// starts a new model session, so it shows the rejected answer (when it was JSON, cut at
+    /// <see cref="RetryAnswerLimit"/> characters): the model fixes the fields the errors name
+    /// instead of guessing what it wrote.
+    /// </summary>
+    public static string RetryNote(IEnumerable<string> errors, string? rejectedAnswer = null)
+    {
+        var note = "\n## Your previous answer was rejected\nIt did not match the output schema:\n- "
+            + string.Join("\n- ", errors.Take(10)) + "\n";
+        if (!string.IsNullOrWhiteSpace(rejectedAnswer))
+        {
+            var answer = rejectedAnswer.Length > RetryAnswerLimit ? rejectedAnswer[..RetryAnswerLimit] + "\n…(cut)" : rejectedAnswer;
+            var fence = Fence(answer);
+            note += $"\nThe rejected answer:\n{fence}json\n{answer}\n{fence}\nKeep what was right; change only what the errors name.\n";
+        }
+
+        return note + "Answer again with one JSON object that matches the schema, and nothing else.\n";
+    }
+
+    public const int RetryAnswerLimit = 6000;
+
+    // a fence longer than any run of backticks in the text, so the text can't close it
+    private static string Fence(string text)
+    {
+        var longest = 0;
+        var run = 0;
+        foreach (var c in text)
+        {
+            run = c == '`' ? run + 1 : 0;
+            longest = Math.Max(longest, run);
+        }
+
+        return new string('`', Math.Max(3, longest + 1));
+    }
 
     public static string NewBoundary() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8));
 }

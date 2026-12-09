@@ -42,6 +42,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
 {
     public static readonly ActivitySource Source = new("Factory.Stage");
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private static readonly System.Text.Json.JsonSerializerOptions Indented = new() { WriteIndented = true };
 
     public async Task<StageResult> RunAsync(StageRequest request, CancellationToken cancellationToken)
     {
@@ -140,7 +141,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
 
             error = string.Join("; ", errors.Take(5));
             generation?.SetStatus(ActivityStatusCode.Error, "invalid output");
-            prompt += PromptBuilder.RetryNote(errors);
+            prompt += PromptBuilder.RetryNote(errors, output?.ToJsonString(Indented));
         }
 
         return Finish(request, provider, model, attempts, pi, StageOutcome.NeedsHuman, null, stage, traceId,
