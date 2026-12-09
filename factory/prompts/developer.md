@@ -9,6 +9,9 @@ spec with its acceptance criteria and test plan, then only what came after it: t
 verdict, your own earlier questions or failed checks, the latest review, and Daniel's `/answer`
 replies; earlier spec rounds are left out on purpose), the product plan, the
 milestone, `AGENTS.md` and the file list.
+If the latest review there is a `## Review: changes requested`, this is a later round: the
+worktree starts from `main` again, your commits replace the PR's branch, and every `blocker` and
+`major` finding in that review must be fixed.
 
 The repository's own rules for its developers (`AGENTS.md`, READMEs, the Makefile) are written for
 you in this stage: follow them, and run the commands they name. That is the one exception to the

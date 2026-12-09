@@ -44,6 +44,18 @@ public sealed class ModelsConfig
             }
 
             SkillLibrary.Check(name, role.Skills, skillsDir);
+
+            if (!RoleConfig.Inputs.Contains(role.Input))
+            {
+                throw new FormatException($"models.yml: role {name} has unknown input '{role.Input}' ({string.Join(", ", RoleConfig.Inputs)})");
+            }
+
+            // a reviewer reads; it never writes, runs commands or pushes (ADR-030)
+            if (role.Input == RoleConfig.PrInput && role.Tools is { } reviewSet
+                && config.Tools[reviewSet].FirstOrDefault(t => !RoleConfig.ReadOnlyTools.Contains(t)) is { } writer)
+            {
+                throw new FormatException($"models.yml: role {name} reviews a PR (input: pr), so its tools must be read-only ({string.Join(", ", RoleConfig.ReadOnlyTools)}), not '{writer}'");
+            }
         }
 
         foreach (var (name, provider) in config.Providers)
@@ -111,8 +123,22 @@ public sealed class RoleConfig
     public string? Schema { get; init; }
     public string Budget { get; init; } = "";
 
-    /// <summary>`plan` or `issue`: what the stage reads.</summary>
-    public string Input { get; init; } = "issue";
+    public const string PlanInput = "plan";
+    public const string IssueInput = "issue";
+
+    /// <summary>The issue and its open PR by the factory: the PR's diff and comments, and a worktree at its head (ADR-030).</summary>
+    public const string PrInput = "pr";
+
+    public static readonly IReadOnlyList<string> Inputs = [PlanInput, IssueInput, PrInput];
+
+    /// <summary>Pi's tools that read and change nothing: the only ones a PR's reviewer may have.</summary>
+    public static readonly IReadOnlySet<string> ReadOnlyTools = new HashSet<string>(StringComparer.Ordinal) { "read", "grep", "find", "ls" };
+
+    /// <summary>`plan`, `issue` or `pr`: what the stage reads.</summary>
+    public string Input { get; init; } = IssueInput;
+
+    /// <summary>The stage works on one issue: `issue`, or `pr` (the issue and its PR).</summary>
+    public bool ReadsIssue => Input is IssueInput or PrInput;
 
     /// <summary>`factory tick` runs this role on every issue in a status it moves from (ADR-023); off unless set.</summary>
     public bool Tick { get; init; }
