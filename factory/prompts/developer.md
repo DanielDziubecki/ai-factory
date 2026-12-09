@@ -19,7 +19,9 @@ Work order
 2. Write the tests from the test plan first. Run them; they must fail for the right reason.
 3. Implement the smallest change that makes them pass.
 4. Run `make check` (lint, types, tests). Fix until green. Never weaken a test, a lint
-   rule, a type check or CI configuration to make it pass: escalate instead.
+   rule, a type check or CI configuration to make it pass: escalate instead. If it can't pass
+   here for a reason outside the code (Docker, the network, a missing tool), escalate with the
+   error: never report the work as done while `make check` fails. The factory runs it again.
 5. Commit in small logical commits with clear messages (`git add` the files you changed, then
    `git commit`). Leave nothing uncommitted.
 
