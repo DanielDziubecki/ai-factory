@@ -183,6 +183,7 @@ refuses "nesting fix: 6.0.5 lacks it" sb nesting_fixed 6.0.5
 refuses "nesting fix: 6.18 lacks it" sb nesting_fixed 6.18.0
 refuses "nesting fix: no version lacks it" sb nesting_fixed ""
 # gpg --with-colons: the primary key's fingerprint, never a subkey's
+# shellcheck disable=SC2034  # read by the eval'd checks below
 colons=$'pub:-:3072:1:82CC8797C838DCFD:1692806400:1913155200::-:\nfpr:::::::::4EFC590696CB15B87C73A3AD82CC8797C838DCFD:\nuid:-::::1692806400::X::Zabbly Kernel Builds::::::::::0:\nsub:-:3072:1:731011EA14FBF651:1692806400:1913155200:::::e::::::23:\nfpr:::::::::877E84F1CA4E4C095F3044D0731011EA14FBF651:'
 check "key fingerprint: the primary key's" eval '[ "$(sb key_fingerprint "$colons")" = 4EFC590696CB15B87C73A3AD82CC8797C838DCFD ]'
 check "key fingerprint: only a subkey gives none" eval '[ -z "$(sb key_fingerprint "${colons#*uid}")" ]'
