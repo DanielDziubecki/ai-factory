@@ -171,6 +171,10 @@ observable.
       `factory stage developer --issue N --post` runs Pi with tools in a worktree in the sandbox; the
       executor checks the commits, pushes the branch and opens the PR. A reviewer's later rounds and the
       tick for development and review come with the review stage.
+- [x] Review (ADR-030): `factory stage reviewer --issue N --post` reviews the factory's PR with the
+      other model, read-only in a worktree at its head, on two axes (spec, standards); `changes` sends
+      it back to development, bounded by `review_rounds`; an approval waits for Daniel's merge. The tick
+      for development and review is next.
 - [ ] Skills per role (ADR-028): `skills:` and `when:` in `models.yml`, `factory/skills/` adapted
       and pinned; refiner and developer first, reviewer with the review stage, planner after an A/B
       run against job-radar#3's plan.

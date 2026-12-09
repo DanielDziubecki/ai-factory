@@ -192,7 +192,7 @@ public sealed class StageTests : IDisposable
             Assert.True(File.Exists(Path.Combine(Paths.Prompts, role.Prompt)), $"{name}: no prompt {role.Prompt}");
             Assert.True(role.Schema is null || File.Exists(Path.Combine(Paths.Schemas, role.Schema)), $"{name}: no schema {role.Schema}");
             Assert.True(budgets.Timeout(role.Budget) > TimeSpan.Zero, $"{name}: no timeout");
-            Assert.Contains(role.Input, (string[])["plan", "issue"]);
+            Assert.Contains(role.Input, (string[])["plan", "issue", "pr"]);
             _ = models.Resolve(name);
         }
     }

@@ -17,7 +17,9 @@ namespace Factory.Cli;
 /// runs nothing. A role with `input: plan` reads the product plan, and --post publishes its
 /// result as a GitHub issue. A role with `input: issue` works on --issue N, only while the issue
 /// is in a status the role moves from (transitions.yml); --post comments the result there and
-/// moves the label. Exit 0 for a valid output (including a question for Daniel), 1 when a human
+/// moves the label. A role with `input: pr` (the reviewer, ADR-030) works on the issue's open PR by
+/// the factory, in a worktree at the PR's head; --post comments the review on the PR and the issue.
+/// Exit 0 for a valid output (including a question for Daniel), 1 when a human
 /// has to look.
 /// </summary>
 public static class StageCommand
@@ -44,15 +46,17 @@ public static class StageCommand
         // the factory's GitHub token (ADR-022): to read an issue, and for --post; checked before any model runs
         IGh? gh = null;
         IGitHubTokenSource? tokens = null;
-        if (o.ContainsKey("post") || roleConfig.Input == "issue")
+        if (o.ContainsKey("post") || roleConfig.ReadsIssue)
         {
             tokens = FactoryState.GitHub()
                 ?? throw new InvalidOperationException($"this needs the factory's GitHub token in {FactoryState.GitHubEnvPath()} (bash scripts/setup-github.sh)");
             gh = new GhCli(tokens);
         }
 
-        // a role with a tool set changes code: it needs an issue and the workspace checks (ADR-026)
-        var develops = roleConfig.Tools is not null;
+        // a role with a tool set changes code: it needs an issue and the workspace checks (ADR-026);
+        // a PR's reviewer has read-only tools (models.yml checks it) and changes nothing (ADR-030)
+        var reviews = roleConfig.Input == RoleConfig.PrInput;
+        var develops = roleConfig.Tools is not null && !reviews;
         if (develops && roleConfig.Input != "issue")
         {
             throw new FormatException($"models.yml: role {role} has tools, so it must work on an issue (input: issue)");
@@ -60,7 +64,7 @@ public static class StageCommand
 
         // the injection gate's key (ADR-024): an issue stage never runs without the gate
         string? openRouterKey = null;
-        if (roleConfig.Input == "issue" && !o.ContainsKey("dry-run"))
+        if (roleConfig.ReadsIssue && !o.ContainsKey("dry-run"))
         {
             openRouterKey = FactoryState.OpenRouterKey()
                 ?? throw new InvalidOperationException($"an issue stage needs the injection gate's OpenRouter key in {FactoryState.OpenRouterEnvPath()} (bash scripts/setup-jev.sh)");
@@ -69,13 +73,14 @@ public static class StageCommand
         IssueStage? issueStage = null;
         string? status = null;
         string issueTitle = "";
+        PullRequestSnapshot? pr = null;
         List<StageInput> inputs;
         switch (roleConfig.Input)
         {
             case "plan":
                 inputs = [await sources.PlanAsync(product, cancellationToken)];
                 break;
-            case "issue":
+            case RoleConfig.IssueInput or RoleConfig.PrInput:
                 if (issue == 0)
                 {
                     throw new ArgumentException($"the {role} works on an issue: give --issue N");
@@ -99,9 +104,18 @@ public static class StageCommand
                 }
 
                 inputs.Add(await sources.FileListAsync(product, cancellationToken));
+                if (reviews)
+                {
+                    // ADR-030: the one open PR the factory opened for the issue, its diff and its comments
+                    pr = await PullRequests.FindAsync(gh!, product.MainRepo, issue, tokens!.Login, cancellationToken);
+                    var diff = await PullRequests.DiffAsync(gh!, product.MainRepo, pr.Number, cancellationToken);
+                    var prWriters = await RepoWriters.AmongAsync(gh!, product.MainRepo, [pr.Author, .. pr.Comments.Select(c => c.Author)], cancellationToken);
+                    inputs.AddRange(PullRequests.Inputs(product.MainRepo, pr, diff, prWriters));
+                }
+
                 break;
             default:
-                throw new FormatException($"models.yml: role {role} has unknown input '{roleConfig.Input}' (plan or issue)");
+                throw new FormatException($"models.yml: role {role} has unknown input '{roleConfig.Input}' (plan, issue or pr)");
         }
 
         if (o.ContainsKey("dry-run"))
@@ -110,7 +124,8 @@ public static class StageCommand
             var rolePrompt = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, roleConfig.Prompt), cancellationToken);
             var prompt = PromptBuilder.Build(common, rolePrompt, roleConfig.Schema is null ? null : schemas.Text(roleConfig.Schema), inputs);
             var args = PiArguments.For(models.Harness, provider, model, roleConfig.Tools is { } set ? models.Tools[set] : null, "<prompt>");
-            var where = develops ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} on {Workspace.For(product, issue, issueTitle).Branch}" : "";
+            var where = develops ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} on {Workspace.For(product, issue, issueTitle).Branch}"
+                : pr is not null ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} at {pr.Url} head {pr.HeadSha}" : "";
             Console.WriteLine($"sandbox: {product.Sandbox}\nmodel:   {model}\ntimeout: {budgets.Timeout(roleConfig.Budget)}{where}\npi {string.Join(' ', args)}\n\n{prompt}");
             return 0;
         }
@@ -181,6 +196,15 @@ public static class StageCommand
             Console.Error.WriteLine($"worktree: {work.Worktree} on {work.Branch}, from main at {baseSha[..12]}");
         }
 
+        // ADR-030: the issue's worktree rebuilt at the PR's head, where the reviewer reads with its tools
+        if (pr is not null)
+        {
+            work = Workspace.For(product, issue, issueTitle);
+            await new ReviewWorkspace(new IncusSandbox()).PrepareAsync(product, work, pr, cancellationToken);
+            request = request with { WorkingDirectory = work.Worktree };
+            Console.Error.WriteLine($"worktree: {work.Worktree} at {pr.Url} head {pr.HeadSha[..12]}");
+        }
+
         using var tracing = Telemetry.Start(Console.Error);
         var result = await new StageRunner(paths, models, budgets, schemas, runner, events)
             .RunAsync(request, cancellationToken);
@@ -202,6 +226,12 @@ public static class StageCommand
         {
             var development = new DevelopmentRun(TransitionRules.Load(paths), issueStage!, gh!, tokens!, workspace, work!, baseSha!, budgets.Timeout("check"));
             return await FinishDevelopmentAsync(development, request, result, status!, o.ContainsKey("post"), notifier, model, cancellationToken);
+        }
+
+        if (pr is not null)
+        {
+            var review = new ReviewRun(issueStage!, gh!, events, tokens!.Login);
+            return await FinishReviewAsync(review, request, result, status!, pr, o.ContainsKey("post"), notifier, model, cancellationToken);
         }
 
         if (issueStage is not null)
@@ -311,6 +341,38 @@ public static class StageCommand
             var link = new Uri($"https://github.com/{repo}/issues/{request.Issue.ToString(CultureInfo.InvariantCulture)}");
             var failed = new Diagnosis(request.Product.Name, repo, request.Role, DevelopmentRun.ChecksFailed, result.Attempts, model, outcome.Check.Reason, null, null, null, result.TraceId, []);
             await FactoryState.NotifyAsync(notifier, failed.ToNotification(link), Console.Error, cancellationToken);
+        }
+
+        return 0;
+    }
+
+    /// <summary>
+    /// A review's end (ADR-030): shown (without --post), or commented on the PR and the issue with the
+    /// move transitions.yml gives for the verdict; an approval moves nothing and waits for a human's
+    /// merge. A push when it now waits for a human.
+    /// </summary>
+    private static async Task<int> FinishReviewAsync(ReviewRun review, StageRequest request, StageResult result, string from, PullRequestSnapshot pr,
+        bool post, INotifier? notifier, string model, CancellationToken cancellationToken)
+    {
+        var repo = request.Product.MainRepo;
+        var outcome = await review.FinishAsync(request, result, from, pr, post, cancellationToken);
+        var decision = outcome.Decision;
+        var move = decision.To is { } to
+            ? $"status:{from} → status:{to}{string.Concat(decision.Flags.Select(f => $" +{f}"))}"
+            : $"no move: {decision.Reason}";
+        if (!post)
+        {
+            Console.WriteLine(outcome.Comment);
+            Console.Error.WriteLine($"with --post: comment on {pr.Url} and {repo}#{request.Issue}, {move}");
+            return 0;
+        }
+
+        Console.Error.WriteLine($"{pr.Url}: review posted; {repo}#{request.Issue}: {move}");
+        if (decision.To == TransitionRules.NeedsHuman)
+        {
+            var link = new Uri($"https://github.com/{repo}/issues/{request.Issue.ToString(CultureInfo.InvariantCulture)}");
+            var why = decision.Note is null ? result : result with { Error = decision.Reason };
+            await FactoryState.NotifyAsync(notifier, Diagnosis.FromResult(request, why, model).ToNotification(link), Console.Error, cancellationToken);
         }
 
         return 0;

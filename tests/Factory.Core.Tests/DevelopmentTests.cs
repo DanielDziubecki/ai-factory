@@ -425,7 +425,8 @@ public sealed class DevelopmentTests : IDisposable
         Assert.Contains("--tools", args);
         Assert.Equal("read,grep,find,ls,edit,write,bash", args[args.ToList().IndexOf("--tools") + 1]);
         Assert.DoesNotContain("--no-tools", args);
-        Assert.All(Models.Roles.Where(r => r.Key != "developer"), r => Assert.Null(r.Value.Tools));
+        Assert.All(Models.Roles.Where(r => r.Key is not "developer" and not "reviewer"), r => Assert.Null(r.Value.Tools));
+        Assert.Equal("read_only", Models.Roles["reviewer"].Tools);   // reads the PR's worktree (ADR-030)
     }
 
     [Fact]
