@@ -160,11 +160,74 @@ ours() {
 inside() { incus exec "$NAME" -- bash -lc "set -a; [ -f /etc/environment ] && . /etc/environment; set +a; $*"; }
 bridge_ip() { incus network get "$BRIDGE" ipv4.address | cut -d/ -f1; }
 
+# Incus from Zabbly (the Incus maintainers' own packages), its 6.0 LTS line. Ubuntu's 6.0.0
+# doesn't have the AppArmor fix that lets Docker start containers inside a sandbox
+# (lxc/incus#2624, in 6.0.6): runc fails on net.ipv4.ip_unprivileged_port_start. The key is
+# pinned by fingerprint; a key with any other fingerprint is refused.
+ZABBLY_KEY_URL="https://pkgs.zabbly.com/key.asc"
+ZABBLY_FPR="4EFC590696CB15B87C73A3AD82CC8797C838DCFD"
+ZABBLY_KEY=/etc/apt/keyrings/zabbly.asc
+ZABBLY_SOURCES=/etc/apt/sources.list.d/zabbly-incus-lts-6.0.sources
+
+# The primary key's fingerprint in `gpg --show-keys --with-colons` output (not a subkey's).
+key_fingerprint() { awk -F: '$1 == "pub" {p = 1; next} p && $1 == "fpr" {print $10; exit}' <<<"$1"; }
+
+# An Incus version (an epoch and a build suffix allowed) that has the nesting fix: 6.0.6 or
+# later in the 6.0 LTS line, 6.19 or later after it.
+nesting_fixed() {
+    local v=${1#*:}
+    [[ "$v" =~ ^([0-9]+)\.([0-9]+)(\.([0-9]+))? ]] || return 1
+    local major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[4]:-0}
+    if [ "$major" -eq 6 ] && [ "$minor" -eq 0 ]; then
+        [ "$patch" -ge 6 ]
+    else
+        [ "$major" -gt 6 ] || [ "$minor" -ge 19 ]
+    fi
+}
+
+# The apt source for Zabbly's 6.0 LTS line, for one suite and architecture.
+zabbly_sources() {
+    printf 'Enabled: yes\nTypes: deb\nURIs: https://pkgs.zabbly.com/incus/lts-6.0\nSuites: %s\nComponents: main\nArchitectures: %s\nSigned-By: %s\n' \
+        "$1" "$2" "$ZABBLY_KEY"
+}
+
+incus_repo() {
+    local key fpr sources
+    if [ ! -s "$ZABBLY_KEY" ]; then
+        key="$(curl -fsSL "$ZABBLY_KEY_URL")" || fail "couldn't download $ZABBLY_KEY_URL"
+        fpr="$(key_fingerprint "$(gpg --show-keys --with-colons <<<"$key" 2>/dev/null)")"
+        [ "$fpr" = "$ZABBLY_FPR" ] || fail "the key at $ZABBLY_KEY_URL has fingerprint ${fpr:-none}, not $ZABBLY_FPR; not adding it"
+        install -d -m 755 /etc/apt/keyrings
+        printf '%s\n' "$key" > "$ZABBLY_KEY"
+        chmod 644 "$ZABBLY_KEY"
+    fi
+    # the file already there is checked too: apt trusts whatever it holds for this source
+    fpr="$(key_fingerprint "$(gpg --show-keys --with-colons "$ZABBLY_KEY" 2>/dev/null)")"
+    [ "$fpr" = "$ZABBLY_FPR" ] || fail "$ZABBLY_KEY has fingerprint ${fpr:-none}, not $ZABBLY_FPR; remove it and run install again"
+    # shellcheck source=/dev/null
+    sources="$(zabbly_sources "$(. /etc/os-release && echo "$VERSION_CODENAME")" "$(dpkg --print-architecture)")"
+    if [ "$(cat "$ZABBLY_SOURCES" 2>/dev/null)" != "$sources" ]; then
+        say "apt source: Incus 6.0 LTS from Zabbly"
+        printf '%s\n' "$sources" > "$ZABBLY_SOURCES"
+    fi
+}
+
 # Incus, its storage and network, and the firewall rules its network needs on this VPS.
 cmd_install() {
-    if ! command -v incus >/dev/null; then
-        say "installing Incus"
+    incus_repo
+    local before after
+    before="$(dpkg-query -W -f='${Version}' incus 2>/dev/null || true)"
+    if [ -z "$before" ] || ! nesting_fixed "$before"; then
+        say "installing Incus 6.0 LTS from Zabbly${before:+ (replacing $before)}"
+        DEBIAN_FRONTEND=noninteractive apt-get update -q
         DEBIAN_FRONTEND=noninteractive apt-get install -y -q incus
+        after="$(dpkg-query -W -f='${Version}' incus)"
+        nesting_fixed "$after" || fail "Incus $after still lacks the fix for Docker inside a sandbox (6.0.6 or later)"
+        if [ -n "$before" ]; then
+            local running
+            running="$(running_instances "$(incus list --format csv -c n,s)")"
+            [ -z "$running" ] || say "restart running instances to get the fix: $(tr '\n' ' ' <<<"$running")(incus restart <name>)"
+        fi
     fi
     if [ -z "$(incus storage list --format csv 2>/dev/null)" ]; then
         say "first-time Incus setup: a storage pool and the $BRIDGE network"
@@ -393,6 +456,9 @@ cmd_status() {
     inside 'curl -fsSI --max-time 5 https://github.com >/dev/null 2>&1' \
         && echo "internet: ok" || echo "internet: NOT reachable (see install)"
     inside "id $AGENT >/dev/null 2>&1" && echo "agent user: ok" || echo "agent user: missing (run provision)"
+    # Testcontainers needs this: the agent in the docker group, and Docker able to start a container
+    incus exec "$NAME" -- su -l "$AGENT" -c "docker run --rm hello-world >/dev/null 2>&1" \
+        && echo "docker: runs containers as $AGENT" || echo "docker: can't run a container as $AGENT (see install)"
     if [ "$(incus network get "$BRIDGE" security.acls)" = "$ACL" ]; then
         echo "network: locked down, $(count_lines "$PROXY_FILTER") hosts allowed"
     else
