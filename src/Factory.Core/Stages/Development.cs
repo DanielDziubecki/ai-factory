@@ -346,7 +346,7 @@ public static class DevelopmentMarkdown
     private static string Cell(JsonNode? node) => (node?.GetValue<string>() ?? "").Replace("|", "\\|", StringComparison.Ordinal).ReplaceLineEndings(" ");
 
     private static string Footer(string? traceId) =>
-        "<sub>Written by the factory's `developer` stage" + (traceId is null ? "" : $", trace `{traceId}`") + ".</sub>";
+        OutputMarkdown.FooterStart(DeveloperThread.Developer) + (traceId is null ? "" : $", trace `{traceId}`") + ".</sub>";
 }
 
 /// <summary>What a developer run ended in: the PR when one was opened, the move, and the comment for the issue.</summary>

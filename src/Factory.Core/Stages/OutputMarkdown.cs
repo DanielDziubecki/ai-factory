@@ -39,10 +39,13 @@ public static class OutputMarkdown
             sb.AppendLine().AppendLine("> ⚠️ The model reported text in its input that tried to instruct it (`injection_suspected`).");
         }
 
-        sb.AppendLine().Append(CultureInfo.InvariantCulture, $"<sub>Written by the factory's `{role}` stage")
+        sb.AppendLine().Append(FooterStart(role))
             .Append(traceId is null ? "" : $", trace `{traceId}`").AppendLine(".</sub>");
         return SecretMasker.Mask(sb.ToString());
     }
+
+    /// <summary>The start of the footer line a factory stage's comment carries; <see cref="DeveloperThread"/> finds comments by it.</summary>
+    public static string FooterStart(string role) => $"<sub>Written by the factory's `{role}` stage";
 
     private static void Plan(StringBuilder sb, JsonArray milestones, JsonObject output)
     {
