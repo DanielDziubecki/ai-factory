@@ -160,11 +160,19 @@ Logged in with `ssh vps-dev`, in `~/src/ai-factory`, after `git pull`. Once per 
 sudo bash scripts/sandbox.sh install
 ```
 
-It installs Incus, the firewall rules its network needs, and adds you to `incus-admin` (equal to
-root on the VPS; log out and in again). It also creates the `sandboxes` storage pool: btrfs in
+It installs Incus 6.0 LTS from Zabbly, the Incus maintainers' own packages (ADR-029: Ubuntu's 6.0.0
+can't run Docker containers inside a sandbox; the key is pinned by fingerprint), the firewall
+rules its network needs, and adds you to `incus-admin` (equal to root on the VPS; log out and in
+again). It also creates the `sandboxes` storage pool: btrfs in
 one 80 GiB file, so sandboxes can never fill the VPS's own disk (ADR-016). For another size, run
 it as `sudo SANDBOX_POOL_SIZE=60GiB bash scripts/sandbox.sh install`; it refuses unless 15 GiB
-stay free for the VPS. Then, per product:
+stay free for the VPS.
+
+**Upgrading Incus on a VPS set up earlier** (Ubuntu's 6.0.0): run `install` again. It switches to
+Zabbly's 6.0 LTS packages and names the running sandboxes; restart each one (`incus restart
+<product>`), then `sandbox.sh status <product>` should say `docker: runs containers as agent`.
+
+Then, per product:
 
 ```bash
 sudo bash scripts/sandbox.sh create <product>
