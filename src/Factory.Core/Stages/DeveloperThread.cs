@@ -44,7 +44,7 @@ public static class DeveloperThread
         var review = -1;
         for (var i = comments.Count - 1; i > spec; i--)
         {
-            if (trusted.Contains(comments[i].Author) && By(comments[i].Body, Reviewer))
+            if (trusted.Contains(comments[i].Author) && IsReview(comments[i].Body))
             {
                 review = i;
                 break;
@@ -67,6 +67,10 @@ public static class DeveloperThread
     /// <summary>A refined spec as <see cref="OutputMarkdown"/> writes it: its first line `## Spec`, and the refiner's footer.</summary>
     public static bool IsSpec(string body) =>
         Lines(body).FirstOrDefault(l => l.Trim().Length > 0) == "## Spec" && By(body, Refiner);
+
+    /// <summary>A reviewer's issue comment: its first line `## Review: …` (the reviewer's contract), or the reviewer's footer.</summary>
+    public static bool IsReview(string body) =>
+        Lines(body).FirstOrDefault(l => l.Trim().Length > 0)?.StartsWith("## Review:", StringComparison.Ordinal) == true || By(body, Reviewer);
 
     /// <summary>Whether a line of the comment, from its first column, is the footer of the factory's <paramref name="role"/> stage.</summary>
     public static bool By(string body, string role)
