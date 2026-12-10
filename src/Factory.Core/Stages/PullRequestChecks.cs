@@ -18,7 +18,7 @@ public enum CiState
     Failed,
 }
 
-/// <summary>One check on a PR, as `gh pr checks --json name,bucket,link` shows it.</summary>
+/// <summary>One check on a PR's head: its name, where it stands (pass, fail, cancel or pending) and its page.</summary>
 public sealed record CiCheck(string Name, string Bucket, string Link);
 
 /// <summary>
@@ -36,43 +36,54 @@ public static partial class PullRequestChecks
     /// <summary>The most failed jobs whose logs a send-back carries; the rest are named.</summary>
     public const int LoggedJobs = 3;
 
-    public static async Task<IReadOnlyList<CiCheck>> ReadAsync(IGh gh, string repo, int pr, CancellationToken cancellationToken)
+    /// <summary>
+    /// The check runs on the PR's head commit, the latest of each, from the REST API: `gh pr checks
+    /// --json` needs a newer gh than Ubuntu's, and the API answers the same with any.
+    /// </summary>
+    public static async Task<IReadOnlyList<CiCheck>> ReadAsync(IGh gh, string repo, string headSha, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(gh);
-
-        // gh exits non-zero while checks fail or run, and still prints them
-        var result = await gh.RunAsync(repo, ["pr", "checks", pr.ToString(CultureInfo.InvariantCulture), "--repo", repo, "--json", "name,bucket,link"], null, cancellationToken);
-        var text = result.Stdout.Trim();
-        if (text.Length == 0 && result.Stderr.Contains("no checks reported", StringComparison.OrdinalIgnoreCase))
+        if (!PullRequests.IsSha(headSha))
         {
-            return [];
+            throw new ArgumentException("the checks are read for a full commit");
         }
 
-        try
+        var result = await gh.RunAsync(repo, ["api", $"repos/{repo}/commits/{headSha}/check-runs?per_page=100"], null, cancellationToken);
+        if (result.ExitCode != 0)
         {
-            return Parse(text);
+            throw new InvalidOperationException($"reading the PR's checks failed: {SecretMasker.Mask(result.Stderr.Trim())}");
         }
-        catch (InvalidOperationException) when (result.ExitCode != 0)
-        {
-            throw new InvalidOperationException($"gh pr checks failed: {SecretMasker.Mask(result.Stderr.Trim())}");
-        }
+
+        return Parse(result.Stdout);
     }
 
+    /// <summary>Parses the check-runs response (`check_runs[]` with name, status, conclusion, html_url).</summary>
     public static IReadOnlyList<CiCheck> Parse(string json)
     {
         try
         {
-            return JsonNode.Parse(json) is JsonArray checks
-                ? checks.OfType<JsonObject>()
-                    .Select(c => new CiCheck(S(c, "name"), S(c, "bucket"), S(c, "link")))
+            return JsonNode.Parse(json)?["check_runs"] is JsonArray runs
+                ? runs.OfType<JsonObject>()
+                    .Select(r => new CiCheck(S(r, "name"), Bucket(S(r, "status"), S(r, "conclusion")), S(r, "html_url")))
                     .ToList()
-                : throw new InvalidOperationException("gh pr checks returned no list");
+                : throw new InvalidOperationException("the check-runs answer has no check_runs list");
         }
         catch (JsonException ex)
         {
-            throw new InvalidOperationException("gh pr checks returned no list", ex);
+            throw new InvalidOperationException("the check-runs answer isn't JSON", ex);
         }
     }
+
+    /// <summary>A run not completed (or stale) is pending; success, neutral and skipped pass; cancelled is cancel; anything else fails.</summary>
+    public static string Bucket(string status, string conclusion) =>
+        status != "completed" ? "pending"
+        : conclusion switch
+        {
+            "success" or "neutral" or "skipped" => "pass",
+            "cancelled" => "cancel",
+            "stale" => "pending",
+            _ => "fail",
+        };
 
     /// <summary>A failed or cancelled check fails the PR; else any running check makes it wait.</summary>
     public static CiState State(IReadOnlyList<CiCheck> checks)
