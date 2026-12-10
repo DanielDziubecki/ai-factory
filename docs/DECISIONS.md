@@ -715,8 +715,8 @@ Decision:
   arguments or query text.
 Consequences: closes the BUILD_PLAN Step 3 board item. Moves by `factory-commands` (Daniel's
 `/answer`, `/approve`) show at the next tick, up to 15 minutes later. Columns are the built-in
-Status field; GitHub's API can't create views, so the first time Daniel switches the project's
-view to Board once. With `project`, a leaked token could also edit the agent account's own
+Status field; the sync turns the project's first view into a board view, "Pipeline", when none
+has the board layout. With `project`, a leaked token could also edit the agent account's own
 projects; that is no more than its write access to the product repo already allows. Without the
 `project` scope, the tick logs "board: not synced" and works as before.
 

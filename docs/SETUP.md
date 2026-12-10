@@ -484,8 +484,7 @@ once, on the VPS as `dev`:
 dotnet run --project src/Factory.Cli -- board --product job-radar --create --apply
 ```
 
-It prints the project's URL. Open it, and once switch the view to **Board** (GitHub's API can't
-make views); the columns are its Status field. From then on every tick moves the cards. The
+It prints the project's URL; the project opens as a board, "Pipeline", with a column per status. From then on every tick moves the cards. The
 labels stay the truth: a card moved by hand goes back at the next tick. Without `--apply` the
 command shows what it would change.
 

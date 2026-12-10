@@ -154,6 +154,50 @@ public sealed class BoardSync(IGh gh, string owner)
             """, new JsonObject { ["id"] = project, ["about"] = $"Where every issue of {repo} stands; the factory mirrors the status labels here." }, cancellationToken);
     }
 
+    public const string ViewName = "Pipeline";
+
+    /// <summary>
+    /// Makes sure the project opens as a board: a view in board layout (columns by Status, GitHub's
+    /// default for a board). A new project has one table view; it becomes the board. Returns what
+    /// it did, or null when a board view exists.
+    /// </summary>
+    public async Task<string?> EnsureBoardViewAsync(string repo, string projectId, bool apply, CancellationToken cancellationToken)
+    {
+        var data = await QueryAsync(repo, """
+            query($id: ID!) { node(id: $id) { ... on ProjectV2 { views(first: 20) { nodes { id name layout } } } } }
+            """, new JsonObject { ["id"] = projectId }, cancellationToken);
+        var views = data["node"]?["views"]?["nodes"]?.AsArray().Where(v => v is not null).Select(v => v!).ToList() ?? [];
+        if (views.Any(v => v["layout"]?.GetValue<string>() == "BOARD_LAYOUT"))
+        {
+            return null;
+        }
+
+        if (views.FirstOrDefault() is { } first)
+        {
+            if (apply)
+            {
+                await QueryAsync(repo, """
+                    mutation($view: ID!, $name: String!) {
+                      updateProjectV2View(input: { viewId: $view, name: $name, layout: BOARD_LAYOUT }) { clientMutationId }
+                    }
+                    """, new JsonObject { ["view"] = Str(first, "id"), ["name"] = ViewName }, cancellationToken);
+            }
+
+            return $"the view '{first["name"]?.GetValue<string>()}' becomes the board '{ViewName}'";
+        }
+
+        if (apply)
+        {
+            await QueryAsync(repo, """
+                mutation($project: ID!, $name: String!) {
+                  createProjectV2View(input: { projectId: $project, name: $name, layout: BOARD_LAYOUT }) { clientMutationId }
+                }
+                """, new JsonObject { ["project"] = projectId, ["name"] = ViewName }, cancellationToken);
+        }
+
+        return $"a board view '{ViewName}' is created";
+    }
+
     public async Task SetOptionsAsync(string repo, string fieldId, IReadOnlyList<BoardOptionInput> options, CancellationToken cancellationToken)
     {
         var list = new JsonArray();
