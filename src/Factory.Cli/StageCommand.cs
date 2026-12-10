@@ -211,7 +211,7 @@ public static class StageCommand
         }
 
         using var tracing = Telemetry.Start(Console.Error);
-        var result = await new StageRunner(paths, models, budgets, schemas, runner, events)
+        var result = await new StageRunner(paths, models, budgets, schemas, runner, events, runFiles: new RunFiles(FactoryState.RunsPath()))
             .RunAsync(request, cancellationToken);
         tracing?.ForceFlush();
 

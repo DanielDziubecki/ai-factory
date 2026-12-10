@@ -211,9 +211,11 @@ observable.
 - Acceptance: one factory fix proposed from real logs, reviewed by Daniel and merged.
 
 ### Alongside — a live view of the agents (separate concern)
+- [x] `factory watch`: every model run's Pi events go to a run file as they happen; the command
+      follows the newest run in a Herdr or tmux pane. A window onto the agents, never a
+      dependency of the pipeline.
 - [ ] Try Happier (self-hosted relay on the VPS behind Tailscale, pinned version, its host on the
-      allowlist by PR) or Herdr on named tmux sessions per stage run. A window onto the agents,
-      never a dependency of the pipeline.
+      allowlist by PR) for the same view on the phone.
 
 ---
 

@@ -12,6 +12,9 @@ public static class FactoryState
     public static string PlansPath() => Path.Combine(StateDir(), "plans");
 
     /// <summary>Held by the running `factory tick`, so two never run at once (ADR-023).</summary>
+    /// <summary>Pi's events per model run, for `factory watch`.</summary>
+    public static string RunsPath() => Path.Combine(StateDir(), "runs");
+
     public static string TickLockPath() => Path.Combine(StateDir(), "tick.lock");
 
     /// <summary>The executor's bare clones, where a developer's commits are checked and pushed from (ADR-026).</summary>

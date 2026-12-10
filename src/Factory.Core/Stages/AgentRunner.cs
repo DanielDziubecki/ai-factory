@@ -3,8 +3,9 @@ namespace Factory.Core.Stages;
 /// <summary>
 /// One model run: Pi's arguments (the prompt last), how long it may take, and the directory inside
 /// the sandbox Pi starts in (Pi works in its current directory; the agent's home when null).
+/// StreamTo, when set, is a file that gets Pi's stdout line by line as it comes (<see cref="RunFiles"/>).
 /// </summary>
-public sealed record AgentCall(string Sandbox, IReadOnlyList<string> PiArguments, TimeSpan Timeout, string? WorkingDirectory = null);
+public sealed record AgentCall(string Sandbox, IReadOnlyList<string> PiArguments, TimeSpan Timeout, string? WorkingDirectory = null, string? StreamTo = null);
 
 public sealed record AgentResult(int ExitCode, string Stdout, string Stderr, bool TimedOut, TimeSpan Duration);
 
