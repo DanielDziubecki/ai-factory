@@ -612,7 +612,7 @@ A change the spec needs in `.github/` or `factory/` is never pushed. The PR list
 needs one in `ci.yml`). A failed check moves the issue to `needs-human` with what failed:
 `/answer <what to do>` sends it back to `in-dev`.
 
-## 16. You: the merge gate (Phase 2 step 4, ADR-013, ADR-034)
+## 16. You: the merge gate (Phase 2 step 4, ADR-013, ADR-035)
 
 Until you switch it on, every approved PR waits for your merge, as before. The gate decides which
 approved PRs need you and merges the rest itself: every deterministic brake first (risk `low` or

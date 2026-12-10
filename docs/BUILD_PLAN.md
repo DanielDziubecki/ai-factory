@@ -197,7 +197,7 @@ observable.
 - [ ] `factory-attention.yml`: `pull_request_target` on a GitHub-hosted runner, no checkout of
       the PR, the OpenRouter key from an Environment limited to `main` (ADR-012).
 - [ ] Notifications only for `attention:needs-human`; `attention:fyi` in the daily summary.
-- [x] Jev's merge gate (ADR-013, ADR-034): the tick's last step, `factory merge-gate`. Approved at
+- [x] Jev's merge gate (ADR-013, ADR-035): the tick's last step, `factory merge-gate`. Approved at
       the head and green → `ready-to-merge`; every deterministic brake, then Jev's `no_attention`
       → `gh pr merge --match-head-commit` as the agent account; anything else waits for Daniel in
       `ready-to-merge` with `attention:needs-human` and a push. Per product, off by default

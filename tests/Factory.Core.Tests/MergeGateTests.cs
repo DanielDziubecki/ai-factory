@@ -9,7 +9,7 @@ using Xunit;
 
 namespace Factory.Core.Tests;
 
-// The merge gate (ADR-013, ADR-034): its config, the PR facts it reads, every deterministic brake,
+// The merge gate (ADR-013, ADR-035): its config, the PR facts it reads, every deterministic brake,
 // the fail-closed reading of Jev's answers, and the answer key. Pure; the run is in MergeGateRunTests.
 
 public sealed class MergeGateTests

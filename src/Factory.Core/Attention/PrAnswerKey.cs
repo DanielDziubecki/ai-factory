@@ -17,7 +17,7 @@ public sealed record PrCaseResult(PrCase Case, IReadOnlyList<MergeVerdict> Verdi
 }
 
 /// <summary>
-/// The merge gate's answer key (ADR-013, ADR-034; factory/evals/attention/pr-cases.jsonl, or the
+/// The merge gate's answer key (ADR-013, ADR-035; factory/evals/attention/pr-cases.jsonl, or the
 /// private cases): each case is a PR's facts (title, body, files, diff), sent to Jev as the very
 /// state the gate builds, with the risk tier from the same rules, after every check passed and the
 /// review approved. Jev is asked even about cases a brake would stop first: the key proves Jev's

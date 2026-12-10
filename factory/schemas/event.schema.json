@@ -129,12 +129,12 @@
       ]
     },
     "head_sha": {
-      "description": "The PR's head commit: the one a review approved, or the merge gate judged (ADR-034).",
+      "description": "The PR's head commit: the one a review approved, or the merge gate judged (ADR-035).",
       "type": "string",
       "pattern": "^[0-9a-f]{40}$"
     },
     "reason": {
-      "description": "Why the merge gate decided as it did, in the factory's words (ADR-034).",
+      "description": "Why the merge gate decided as it did, in the factory's words (ADR-035).",
       "type": "string"
     },
     "jev": {

@@ -18,8 +18,8 @@ namespace Factory.Cli;
 /// factory status --product NAME [--events N] [--root DIR]                          (where the pipeline stands)
 /// factory board --product NAME [--create] [--apply] [--root DIR]                  (the GitHub Projects board, ADR-033)
 /// factory watch [--once]                                                          (the agents at work, live)
-/// factory jev-eval [--pr] [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]   (ADR-024, ADR-034)
-/// factory merge-gate --product NAME [--issue N] [--apply] [--root DIR]              (ADR-013, ADR-034)
+/// factory jev-eval [--pr] [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]   (ADR-024, ADR-035)
+/// factory merge-gate --product NAME [--issue N] [--apply] [--root DIR]              (ADR-013, ADR-035)
 /// </summary>
 public static class Program
 {
