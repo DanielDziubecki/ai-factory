@@ -10,7 +10,7 @@ namespace Factory.Cli;
 /// <summary>
 /// factory jev-eval [--pr] [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]
 ///
-/// With --pr it runs the merge gate's answer key instead (ADR-013, ADR-034; default attention.yml
+/// With --pr it runs the merge gate's answer key instead (ADR-013, ADR-035; default attention.yml
 /// `auto_merge.answer_key`, k = `auto_merge.pass_k`): each PR case is sent as the state the gate
 /// builds, and passes only if every run gives an accepted label. A case that needs Daniel but would
 /// have merged in any run is marked UNSAFE. Exit 0 only when every case passed: the evidence a PR

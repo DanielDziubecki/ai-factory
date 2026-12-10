@@ -27,7 +27,7 @@ public sealed record StageEvent
     public bool? InjectionSuspected { get; init; }
     public string? Error { get; init; }
 
-    /// <summary>The PR's head commit: the one a review approved, or the merge gate judged (ADR-034).</summary>
+    /// <summary>The PR's head commit: the one a review approved, or the merge gate judged (ADR-035).</summary>
     public string? HeadSha { get; init; }
 
     /// <summary>The deterministic risk tier the merge gate computed.</summary>

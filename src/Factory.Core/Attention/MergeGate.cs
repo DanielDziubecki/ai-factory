@@ -40,7 +40,7 @@ public sealed record PrFile(string Path, int Added, int Deleted, string ChangeTy
 }
 
 /// <summary>
-/// What the merge gate knows about a PR, all gathered by code from GitHub (ADR-034): the PR's own
+/// What the merge gate knows about a PR, all gathered by code from GitHub (ADR-035): the PR's own
 /// text and diff are untrusted and only ever reach Jev as data, never a decision.
 /// </summary>
 public sealed record PrFacts(int Number, string Title, string Body, string HeadSha, IReadOnlyList<PrFile> Files,
@@ -154,7 +154,7 @@ public sealed record MergeVerdict(string Label, string Reason, JevMergeRecord? R
 }
 
 /// <summary>
-/// The merge gate's rules (ADR-013, ADR-034), pure: the deterministic brakes, the state Jev reads,
+/// The merge gate's rules (ADR-013, ADR-035), pure: the deterministic brakes, the state Jev reads,
 /// and the fail-closed reading of Jev's answers. Every brake wins over Jev: Jev is asked only when
 /// all of them hold, and only its clear <c>no_attention</c> merges.
 /// </summary>
@@ -185,7 +185,7 @@ public static class MergeGate
     /// <summary>
     /// The approval the issue's last reviewer event gives, or null: the last event of stage
     /// <c>reviewer</c> must be an <c>approve</c> naming a PR and a head commit. Approvals recorded
-    /// before the commit was (ADR-034) name none, so they merge only by a human.
+    /// before the commit was (ADR-035) name none, so they merge only by a human.
     /// </summary>
     public static ReviewApproval? ApprovalOf(IReadOnlyList<JsonObject> events, string repo, int issue)
     {

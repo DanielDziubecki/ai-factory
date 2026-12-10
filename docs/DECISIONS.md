@@ -140,10 +140,10 @@ per decision). OpenRouter's Decisions API is alpha, so the client sits behind an
 its tests catch a changed answer shape. A diff, even with zero retention, leaves the VPS for
 OpenRouter and TypeSafe.
 *Extended* by ADR-024: Jev also gates every issue stage's input, asked from the executor on the VPS.
-*Amended* by ADR-034: the merge gate asks Jev about approved factory PRs from the tick on the VPS, not
+*Amended* by ADR-035: the merge gate asks Jev about approved factory PRs from the tick on the VPS, not
 from a `pull_request_target` workflow, and never sends a cut diff.
 
-## ADR-013 Jev-gated merges before Phase 4 — accepted (amended by ADR-034)
+## ADR-013 Jev-gated merges before Phase 4 — accepted (amended by ADR-035)
 Context: Phases 1–3 planned "merge still requires your click" for every PR. Daniel chose to
 let routine PRs merge without him from the start, and to look only at what needs him.
 **This weakens a brake** (human review of every merge), so it is written down with the gates
@@ -592,7 +592,7 @@ needs each running sandbox restarted. Rejected: downgrading containerd in the sa
 back a runc security bug), turning AppArmor off for the sandbox (weakens the isolation ADR-011 is
 for), and skipping tests that need Docker (weakens a brake; Postgres tests are in most tickets).
 
-## ADR-030 The reviewer reads the factory's PR at its head with read-only tools; an approval waits for a human — accepted (amended by ADR-034)
+## ADR-030 The reviewer reads the factory's PR at its head with read-only tools; an approval waits for a human — accepted (amended by ADR-035)
 Context: the developer stage opens a PR and moves the issue to `in-review` (ADR-026). The next
 stage judges that PR with the other model family (ADR-004), on two axes (ADR-028). transitions.yml
 already has `in-review → in-dev` by the reviewer on `changes` (bounded by `review_rounds`), `→
@@ -722,7 +722,7 @@ has the board layout. With `project`, a leaked token could also edit the agent a
 projects; that is no more than its write access to the product repo already allows. Without the
 `project` scope, the tick logs "board: not synced" and works as before.
 
-## ADR-034 Jev's merge gate runs in the tick after review; a PR it keeps waits in ready-to-merge for Daniel — accepted (amends ADR-012, ADR-013, ADR-030)
+## ADR-035 Jev's merge gate runs in the tick after review; a PR it keeps waits in ready-to-merge for Daniel — accepted (amends ADR-012, ADR-013, ADR-030)
 Context: an approved review left every issue in `in-review` until Daniel merged it (ADR-030,
 ADR-032). ADR-013 lets a PR merge without him when the deterministic gates and Jev agree, and
 BUILD_PLAN Step 4 builds it. ADR-012 placed Jev's PR questions in a `pull_request_target` workflow

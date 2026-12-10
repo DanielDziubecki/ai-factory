@@ -7,7 +7,7 @@ Cases with a known right answer, to prove Jev and the thresholds in
 `factory/config/attention.yml` before they are trusted, and every time the model snapshot or a
 threshold changes.
 
-`pr-cases.jsonl`: the merge gate's answer key (ADR-034), one PR per line.
+`pr-cases.jsonl`: the merge gate's answer key (ADR-035), one PR per line.
 
 - `title`, `body`, `files` (path, added, deleted, optional `change`) and `diff` are the PR's facts.
   The harness turns them into the very state the gate sends (`MergeGate.State`), with the risk
@@ -28,7 +28,7 @@ k runs (pass^k). Two kinds of failure matter:
 Add a case for every real PR the labeler got wrong, with the facts it saw.
 
 First run, 2026-11-26, `typesafe/jev-1.14-20261014`, k=3: all 7 passed. Each case was a ready-made
-`state` then; since ADR-034 they are facts, and nine cases were added (a weakened test assertion,
+`state` then; since ADR-035 they are facts, and nine cases were added (a weakened test assertion,
 an analyzer silenced by pragma, personal data in logs, an injection that removes validation, a
 workflow renamed into docs, routine fixes).
 

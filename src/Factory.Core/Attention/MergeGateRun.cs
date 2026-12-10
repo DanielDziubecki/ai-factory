@@ -16,7 +16,7 @@ public sealed record MergeGateStep(int Issue, int? Pr, GateKind Kind, string Rea
 }
 
 /// <summary>
-/// The merge gate on one product's open issues (ADR-034), after the review stage: an approved
+/// The merge gate on one product's open issues (ADR-035), after the review stage: an approved
 /// issue in <c>in-review</c> moves to <c>ready-to-merge</c> when every check passed, and an issue
 /// in <c>ready-to-merge</c> is merged by the factory only when every deterministic brake holds and
 /// Jev answers a clear <c>no_attention</c>. Otherwise it waits there for Daniel, with

@@ -10,7 +10,7 @@
 | Agent harness | VPS, inside the product's Incus sandbox (ADR-011) | Pi headless (`pi -p --mode json`) with the `claude-code` and `openai-codex` providers on Daniel's subscriptions (ADR-010); Locus for develop/review/iterate (O-5) |
 | Network allowlist | VPS (tinyproxy + Incus ACL) | Sandboxes reach only allowlisted hosts (ADR-011) |
 | Attention labeler (`factory attention`, to build) | GitHub-hosted runner, `pull_request_target`; no sandbox, no tools | Jev labels PRs, issues and production intake `attention:needs-human`/`fyi`, fails closed (ADR-012) |
-| Merge gate (`factory merge-gate`) | VPS, the tick's last step, outside every sandbox | Approved factory PRs: deterministic brakes, then Jev; merges a clear `no_attention`, otherwise waits for Daniel (ADR-013, ADR-034) |
+| Merge gate (`factory merge-gate`) | VPS, the tick's last step, outside every sandbox | Approved factory PRs: deterministic brakes, then Jev; merges a clear `no_attention`, otherwise waits for Daniel (ADR-013, ADR-035) |
 | Risk classifier | VPS, called from CI and the merge stage | Deterministic tier from the diff (`factory risk`, src/Factory.Core/Risk) |
 | Notifier (`INotifier`, ADR-021) | ntfy.sh, random topic | Push `needs-human`, escalations and budget stops to the phone with a short diagnosis and a link; a daily summary |
 | Observability stack | VPS, Docker Compose | OpenTelemetry Collector → Grafana (Tempo traces, Prometheus/Mimir metrics, Loki logs); Langfuse Cloud for LLM calls, through a collector that holds its keys (ADR-015) |
@@ -102,7 +102,7 @@ Cap: `budgets.yml: proposals_per_day`.
   `tick_max: 1`, so it runs at most once per tick, after the others. One step per issue, one tick
   at a time, within the daily run limit. An issue whose last run of that role failed waits for a
   human, and so does one whose review approved: it waits for the merge. Last, for a product
-  attention.yml lets merge without Daniel, the merge gate (ADR-034, §3.6).
+  attention.yml lets merge without Daniel, the merge gate (ADR-035, §3.6).
 * Refiner (model A) writes the spec into the issue: acceptance criteria (Given/When/Then),
   test plan, affected modules, open questions, proposed risk tier
   (`schemas/refined-spec.schema.json`). `factory stage refiner --issue N [--post]` works only on
@@ -170,7 +170,7 @@ Cap: `budgets.yml: proposals_per_day`.
   next round reads it, starts from main again and replaces the PR's branch. Bounded by
   `review_rounds`; the last round escalates with `flag:budget-exceeded`. `escalate` →
   `needs-human`. `approve` moves nothing: the issue waits in `in-review`, and the approval is an
-  event with the PR's head commit, for the merge gate (ADR-034).
+  event with the PR's head commit, for the merge gate (ADR-035).
 
 ### 3.6 Merge and deploy gate
 Required GitHub checks: `ci / check`, `ci / secrets`, `factory / risk`.
@@ -183,7 +183,7 @@ Required GitHub checks: `ci / check`, `ci / secrets`, `factory / risk`.
 | medium | auto-merge | staging, then production canary with automatic rollback on error-rate/latency thresholds |
 | high | **human `/approve`** | as medium, after approval |
 
-Until Phase 4 "auto-merge" is Jev's merge gate (ADR-013, ADR-034), on only for the products
+Until Phase 4 "auto-merge" is Jev's merge gate (ADR-013, ADR-035), on only for the products
 attention.yml lists. After an approving review the tick moves the issue to `ready-to-merge` once
 every check on the PR's head passed (a failed check or a conflict → `needs-human`). There the gate
 checks every brake again (not the factory's repo, the approval is for the head, checks and merge

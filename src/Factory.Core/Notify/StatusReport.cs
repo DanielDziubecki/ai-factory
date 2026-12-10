@@ -85,7 +85,7 @@ public static class StatusReport
         return sb.ToString();
     }
 
-    // the merge gate's hold (ADR-034): ready-to-merge with attention.yml's needs_human label
+    // the merge gate's hold (ADR-035): ready-to-merge with attention.yml's needs_human label
     private static bool Held(StatusIssue issue) =>
         issue.Statuses is ["ready-to-merge"] && issue.Labels.Contains("attention:needs-human", StringComparer.Ordinal);
 

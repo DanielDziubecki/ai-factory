@@ -1,5 +1,5 @@
 # What needs Daniel's attention, decided by Jev (ADR-012), and when a PR may merge without him
-# (ADR-013, ADR-034), and whether a stage's input may reach a model (ADR-024). Read by the factory CLI
+# (ADR-013, ADR-035), and whether a stage's input may reach a model (ADR-024). Read by the factory CLI
 # (the injection gate, the merge gate; `factory attention` later). Changing this file is risk:high: it is a brake.
 
 jev:
@@ -86,7 +86,7 @@ labels:
   fyi: attention:fyi                   # in the daily summary
   # no_attention: no label
 
-# ADR-013, ADR-034: a PR merges without Daniel only when every condition holds. The tick asks after
+# ADR-013, ADR-035: a PR merges without Daniel only when every condition holds. The tick asks after
 # the review approved (`factory merge-gate`); code checks every condition, Jev answers the last one.
 auto_merge:
   enabled: false     # for every product; switch on in a PR that shows the answer key passing pass^k; off = kill switch

@@ -89,7 +89,7 @@ public sealed class JevConfig
     /// <summary>The most text one question sends; a longer state is not sent, and the gate fails closed.</summary>
     public int MaxStateChars { get; init; }
 
-    /// <summary>The most of a PR's diff the merge gate sends; a longer diff is cut, and a cut diff never merges (ADR-034).</summary>
+    /// <summary>The most of a PR's diff the merge gate sends; a longer diff is cut, and a cut diff never merges (ADR-035).</summary>
     public int MaxDiffChars { get; init; }
 
     /// <summary>The checks that must have passed before a diff leaves the VPS for Jev (the secret scan, ADR-012).</summary>
@@ -140,7 +140,7 @@ public sealed class AttentionLabels
 }
 
 /// <summary>
-/// attention.yml <c>auto_merge</c> (ADR-013, ADR-034): whether, and for which products, a PR may
+/// attention.yml <c>auto_merge</c> (ADR-013, ADR-035): whether, and for which products, a PR may
 /// merge without Daniel. <c>requires</c> states the gate's conditions so a reader sees them next to
 /// the switch; the code enforces them whatever the file says, and loading fails if the file asks
 /// for less (a high tier, a fork, red checks, no review, any answer but <c>no_attention</c>). It

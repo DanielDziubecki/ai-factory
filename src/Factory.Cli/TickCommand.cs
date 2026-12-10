@@ -14,7 +14,7 @@ namespace Factory.Cli;
 /// factory PR a human merged move to merged (ADR-032), then the scheduler
 /// (planned → refining, ready → in-dev), then each role models.yml marks `tick: true` on the issues in a status
 /// it moves from (src/Factory.Core/Stages/Tick), each run as `factory stage ROLE --issue N --post`.
-/// Last, for a product attention.yml lets merge without Daniel, Jev's merge gate (`factory merge-gate`, ADR-034).
+/// Last, for a product attention.yml lets merge without Daniel, Jev's merge gate (`factory merge-gate`, ADR-035).
 /// One tick at a time (a lock file); it stops at the daily run limit without a notification per
 /// issue. Without --apply it only shows what it would do. factory-tick.yml calls it on a schedule.
 /// Exit 0, or 1 when a stage failed (the stage itself notified).
@@ -134,7 +134,7 @@ public static class TickCommand
             Console.Error.WriteLine("nothing ran; --apply runs them");
         }
 
-        // after the stages, so a review that approved this tick is gated in it: Jev's merge gate (ADR-034),
+        // after the stages, so a review that approved this tick is gated in it: Jev's merge gate (ADR-035),
         // only for a product attention.yml lets merge without Daniel; for any other, nothing
         var gated = false;
         try
