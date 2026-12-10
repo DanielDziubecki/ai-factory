@@ -162,6 +162,29 @@ public sealed class NotifyTests : IDisposable
         Assert.DoesNotContain("THE PLAN TEXT", n.Body, StringComparison.Ordinal);               // ntfy.sh is a public server
     }
 
+    // job-radar #9: the push said "spec_critic for job-radar: done after 1 attempt(s)" and nothing
+    // about which issue, or what to answer
+    [Fact]
+    public void A_push_for_an_issue_names_it_and_says_what_to_answer()
+    {
+        var d = Failed() with { Outcome = "done", Cause = "round 3 of 3 still asks for changes, so a human decides" };
+
+        var n = d.ToNotification(new Uri("https://github.com/me/shop/issues/9"), 9, "Telemetry\nbaseline\u0007 " + new string('x', 200));
+
+        Assert.Equal("#9 planner needs you (shop)", n.Title);
+        var lines = n.Body.Split('\n');
+        Assert.StartsWith("#9 Telemetry baseline", lines[0], StringComparison.Ordinal);    // one line, no control characters
+        Assert.EndsWith("…", lines[0].TrimEnd(), StringComparison.Ordinal);
+        Assert.True(lines[0].TrimEnd().Length <= "#9 ".Length + Diagnosis.IssueTitleCap);
+        Assert.Contains("planner for shop: ran after 2 attempt(s).", n.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain(": done", n.Body, StringComparison.Ordinal);
+        Assert.Contains("Cause: round 3 of 3", n.Body, StringComparison.Ordinal);
+        Assert.Contains("/answer <what to do>", n.Body, StringComparison.Ordinal);
+        Assert.Equal("#9 Question from planner (shop)", (d with { Outcome = "escalate" }).ToNotification(null, 9, "t").Title);
+        Assert.Contains("/answer <your answer>", (d with { Outcome = "escalate" }).ToNotification(null, 9, "t").Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("/answer", (d with { Outcome = "budget_exceeded" }).ToNotification(null, 9, "t").Body, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_question_and_a_budget_refusal_have_their_own_titles()
     {

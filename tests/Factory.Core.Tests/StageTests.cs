@@ -281,9 +281,17 @@ public sealed class StageTests : IDisposable
         /// <summary>Pi's stdout instead of a generated answer, e.g. a fixture of a provider error.</summary>
         public string? Stdout { get; init; }
 
+        /// <summary>Throws as Process.Start does when Linux refuses the command line (E2BIG).</summary>
+        public bool CantStart { get; init; }
+
         public Task<AgentResult> RunAsync(AgentCall request, CancellationToken cancellationToken)
         {
             Calls.Add(request);
+            if (CantStart)
+            {
+                throw new System.ComponentModel.Win32Exception(7, "Argument list too long");
+            }
+
             var text = answers[Math.Min(_next++, answers.Length - 1)];
             var line = JsonSerializer.Serialize(new
             {
@@ -365,6 +373,35 @@ public sealed class StageTests : IDisposable
         Assert.Contains("Your previous answer was rejected", fake.Calls[1].PiArguments[^1], StringComparison.Ordinal);
         Assert.DoesNotContain("Your previous answer was rejected", fake.Calls[0].PiArguments[^1], StringComparison.Ordinal);
         Assert.Equal(2, OnlyEvent(events)["attempt"]!.GetValue<int>());
+    }
+
+    // job-radar PR #26: the reviewer's prompt (a whole diff) was one argument; Linux refused it and the
+    // exception left no event, so the tick tried again every 15 minutes
+    [Fact]
+    public async Task Pi_that_cant_start_is_recorded_so_the_tick_waits()
+    {
+        var fake = new FakeRunner(ValidPlan) { CantStart = true };
+        var (runner, events) = Runner(fake);
+
+        var result = await runner.RunAsync(Planner(), CancellationToken.None);
+
+        Assert.Equal(StageOutcome.NeedsHuman, result.Outcome);
+        var e = OnlyEvent(events);
+        Assert.Equal("needs_human", e["outcome"]!.GetValue<string>());
+        Assert.NotNull(e["model"]);   // a failed run of the role: Tick.Plan makes the issue wait
+        Assert.Contains("couldn't start pi: Argument list too long", e["error"]!.GetValue<string>(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_prompt_goes_on_stdin_never_on_the_command_line()
+    {
+        var prompt = new string('x', 300_000);
+
+        var (command, stdin) = IncusAgentRunner.PiCommand("900", ["--mode", "json", "-p", prompt]);
+
+        Assert.Equal(["timeout", "--kill-after=30", "900", "pi", "--mode", "json", "-p"], command);
+        Assert.Same(prompt, stdin);
+        Assert.Throws<ArgumentException>(() => IncusAgentRunner.PiCommand("900", []));
     }
 
     // The first developer --post run on a real ticket: a 77-character title, rejected twice, because the

@@ -3,7 +3,8 @@ namespace Factory.Core.Stages;
 /// <summary>
 /// Pi's command line for a stage: headless JSON mode, nothing loaded implicitly (ADR-010) except
 /// the extensions the role's provider needs, the role's model, no tools unless the role has a tool set
-/// (`--tools a,b,c`, ADR-026), and the prompt as the last argument. The prompt is one argument, never parsed by a shell.
+/// (`--tools a,b,c`, ADR-026), and the prompt last. The sandbox runner sends that last item on Pi's stdin
+/// (<see cref="IncusAgentRunner.PiCommand"/>), so its size has no limit and no shell parses it.
 /// The model check before a run lists models with the same load flags as the run (ADR-018).
 /// </summary>
 public static class PiArguments
