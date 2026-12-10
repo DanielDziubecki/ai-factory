@@ -21,9 +21,24 @@ public sealed class IncusAgentRunner : IAgentRunner
     public async Task<AgentResult> RunAsync(AgentCall request, CancellationToken cancellationToken)
     {
         var seconds = ((int)request.Timeout.TotalSeconds).ToString(CultureInfo.InvariantCulture);
-        var command = new List<string> { "timeout", "--kill-after=30", seconds, "pi" };
-        command.AddRange(request.PiArguments);
-        return await ExecAsAgentAsync(request.Sandbox, command, request.Timeout + TimeSpan.FromMinutes(1), cancellationToken, workingDirectory: request.WorkingDirectory);
+        var (command, prompt) = PiCommand(seconds, request.PiArguments);
+        return await ExecAsAgentAsync(request.Sandbox, command, request.Timeout + TimeSpan.FromMinutes(1), cancellationToken, prompt, request.WorkingDirectory);
+    }
+
+    /// <summary>
+    /// Pi's command line and its stdin. The prompt (the last of <see cref="PiArguments"/>) goes on stdin,
+    /// which Pi reads as the first message when it isn't a terminal: Linux refuses one argument over
+    /// 128 KiB, and a reviewer's prompt holds a PR's whole diff (E2BIG on the first review of a real PR).
+    /// </summary>
+    public static (IReadOnlyList<string> Command, string Prompt) PiCommand(string timeoutSeconds, IReadOnlyList<string> piArguments)
+    {
+        if (piArguments.Count == 0)
+        {
+            throw new ArgumentException("Pi's arguments end with the prompt", nameof(piArguments));
+        }
+
+        List<string> command = ["timeout", "--kill-after=30", timeoutSeconds, "pi", .. piArguments.Take(piArguments.Count - 1)];
+        return (command, piArguments[^1]);
     }
 
     public async Task<string> ListModelsAsync(string sandbox, IReadOnlyList<string> piArguments, CancellationToken cancellationToken)
