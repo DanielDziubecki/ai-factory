@@ -56,6 +56,11 @@ public static class BoardCommand
             return false;
         }
 
+        if (await board.EnsureBoardViewAsync(repo, state.ProjectId, apply, cancellationToken) is { } view)
+        {
+            log.WriteLine($"board: {(apply ? "" : "would: ")}{view}");
+        }
+
         if (BoardPlan.Options(BoardPlan.Columns(StatusCommand.Order(rules)), state.Options) is { } options)
         {
             log.WriteLine($"board: {(apply ? "setting" : "would set")} the Status columns to {string.Join(", ", options.Select(x => x.Name))}");
