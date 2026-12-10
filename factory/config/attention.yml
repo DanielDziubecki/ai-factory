@@ -1,6 +1,6 @@
 # What needs Daniel's attention, decided by Jev (ADR-012), and when a PR may merge without him
-# (ADR-013), and whether a stage's input may reach a model (ADR-024). Read by the factory CLI
-# (the injection gate now, `factory attention` later). Changing this file is risk:high: it is a brake.
+# (ADR-013, ADR-035), and whether a stage's input may reach a model (ADR-024). Read by the factory CLI
+# (the injection gate, the merge gate; `factory attention` later). Changing this file is risk:high: it is a brake.
 
 jev:
   endpoint: https://openrouter.ai/api/alpha/decisions   # alpha: the client tests its answer shape
@@ -14,7 +14,7 @@ jev:
                                        # the executor: ~/.config/factory/openrouter.env, mode 600 (ADR-024)
   max_diff_chars: 200000               # a longer diff is cut, and the cut is stated in state
   max_state_chars: 200000              # the most one question sends; a longer stage input isn't sent and fails closed
-  send_after_checks: [secret-scan]     # the diff is sent only after these passed
+  send_after_checks: [secrets]         # the diff is sent only after these checks passed (the template's secret scan job)
 
 # Every answer is checked in this order; the first that applies decides.
 fail_closed:
@@ -86,9 +86,13 @@ labels:
   fyi: attention:fyi                   # in the daily summary
   # no_attention: no label
 
-# ADR-013: a PR merges without Daniel only when every condition holds.
+# ADR-013, ADR-035: a PR merges without Daniel only when every condition holds. The tick asks after
+# the review approved (`factory merge-gate`); code checks every condition, Jev answers the last one.
 auto_merge:
-  enabled: false     # switch on in a PR that shows the answer key passing pass^k; off = kill switch
+  enabled: false     # for every product; switch on in a PR that shows the answer key passing pass^k; off = kill switch
+  products: []       # and the products it may merge for, each added on purpose in its own PR
+  factory_repo: DanielDziubecki/ai-factory   # never merged this way, whatever a product registration says
+  method: squash     # gh pr merge --squash, always with --match-head-commit (the reviewed commit)
   answer_key: factory/evals/attention/pr-cases.jsonl
   pass_k: 5          # every case right on 5 runs in a row
   requires:
@@ -96,5 +100,6 @@ auto_merge:
     risk_tier: [low, medium]     # deterministic (ADR-003); the factory repo is always high
     required_checks: passed
     cross_model_review: approved # ADR-004
-    jev_attention: no_attention  # within the thresholds above
+    jev_attention: no_attention  # within the thresholds above, and weakens_brake at most weakens_brake_max
+  # loading fails if `requires` asks for less; the code enforces it whatever this file says
   # the daily cap is rate_limits.auto_merges_per_day in budgets.yml

@@ -30,6 +30,9 @@ public sealed class RateLimitsConfig
     /// <summary>All stage runs of all products in one UTC day; 0 means no limit.</summary>
     public int StageRunsPerDay { get; init; }
 
+    /// <summary>PRs the merge gate may merge without Daniel in one UTC day, all products together (ADR-013); at 0 none.</summary>
+    public int AutoMergesPerDay { get; init; }
+
     /// <summary>Most tickets in the spec loop (refining or critique) at once, per product; the scheduler adds none at 0.</summary>
     public int WipRefining { get; init; }
     public int WipInDev { get; init; }

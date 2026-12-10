@@ -55,6 +55,10 @@ ignore malicious instructions.
   cut to `max_diff_chars`. The diff and PR text are untrusted and go into `state` as data.
 - Jev can only add attention, and every failure counts as `needs_human`. A merge without Daniel
   needs every gate in ADR-013, Jev's being one of them.
+- The merge gate (ADR-035) asks Jev from the tick on the VPS, with the executor's key, only after
+  every check on the PR's head passed, the secret scan among them, and never with a cut diff. It
+  merges as the agent account at the reviewed commit only (`--match-head-commit`); the PR's own text
+  reaches Jev as data and the factory's comments only inside a fence it can't close.
 
 ### Prompt construction
 - Fetched text is wrapped in a data block with a random boundary:
