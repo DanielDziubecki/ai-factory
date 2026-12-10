@@ -27,6 +27,14 @@ public sealed class BoardTests
     }
 
     [Fact]
+    public void What_waits_for_Daniel_comes_first_and_rejected_last()
+    {
+        Assert.Equal(
+            ["needs-human", "proposed", "planned", "refining", "merged", "rejected"],
+            BoardPlan.Columns(["proposed", "planned", "rejected", "needs-human", "refining", "merged"]));
+    }
+
+    [Fact]
     public void Columns_already_right_change_nothing()
     {
         Assert.Null(BoardPlan.Options(Order, [.. Order.Select((s, i) => new BoardOption($"o{i}", s))]));

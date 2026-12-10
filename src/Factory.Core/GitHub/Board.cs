@@ -76,6 +76,17 @@ public static class BoardPlan
         return moves;
     }
 
+    /// <summary>
+    /// The board's columns: what waits for Daniel first, then the pipeline in order, what was
+    /// rejected last.
+    /// </summary>
+    public static IReadOnlyList<string> Columns(IReadOnlyList<string> pipeline) =>
+    [
+        .. pipeline.Where(s => s == "needs-human"),
+        .. pipeline.Where(s => s is not ("needs-human" or "rejected")),
+        .. pipeline.Where(s => s == "rejected"),
+    ];
+
     /// <summary>Red where Daniel acts, green when done, gray when stopped, blue while the factory works.</summary>
     public static string Color(string status) => status switch
     {

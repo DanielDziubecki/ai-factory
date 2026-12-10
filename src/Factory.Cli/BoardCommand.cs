@@ -56,7 +56,7 @@ public static class BoardCommand
             return false;
         }
 
-        if (BoardPlan.Options(StatusCommand.Order(rules), state.Options) is { } options)
+        if (BoardPlan.Options(BoardPlan.Columns(StatusCommand.Order(rules)), state.Options) is { } options)
         {
             log.WriteLine($"board: {(apply ? "setting" : "would set")} the Status columns to {string.Join(", ", options.Select(x => x.Name))}");
             if (!apply)
