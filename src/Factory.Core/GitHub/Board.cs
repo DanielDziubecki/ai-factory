@@ -121,21 +121,20 @@ public sealed class BoardSync(IGh gh, string owner)
         return new BoardState(id, Str(project, "url"), Str(field, "id"), options, await ItemsAsync(repo, id, cancellationToken));
     }
 
-    /// <summary>Creates the board, public (the repo is public), and links it to the repo.</summary>
+    /// <summary>
+    /// Creates the board, public (the repo is public). Not linked to the repo: GitHub links a project
+    /// only to repos of its own owner, and cards are added by issue id without a link.
+    /// </summary>
     public async Task CreateAsync(string repo, string title, CancellationToken cancellationToken)
     {
-        var parts = repo.Split('/');
         var ids = await QueryAsync(repo, """
-            query($login: String!, $owner: String!, $name: String!) {
-              user(login: $login) { id }
-              repository(owner: $owner, name: $name) { id }
-            }
-            """, new JsonObject { ["login"] = owner, ["owner"] = parts[0], ["name"] = parts[1] }, cancellationToken);
+            query($login: String!) { user(login: $login) { id } }
+            """, new JsonObject { ["login"] = owner }, cancellationToken);
         var created = await QueryAsync(repo, """
-            mutation($owner: ID!, $title: String!, $repo: ID!) {
-              createProjectV2(input: { ownerId: $owner, title: $title, repositoryId: $repo }) { projectV2 { id } }
+            mutation($owner: ID!, $title: String!) {
+              createProjectV2(input: { ownerId: $owner, title: $title }) { projectV2 { id } }
             }
-            """, new JsonObject { ["owner"] = Str(ids["user"]!, "id"), ["title"] = title, ["repo"] = Str(ids["repository"]!, "id") }, cancellationToken);
+            """, new JsonObject { ["owner"] = Str(ids["user"]!, "id"), ["title"] = title }, cancellationToken);
         var project = Str(created["createProjectV2"]!["projectV2"]!, "id");
         await QueryAsync(repo, """
             mutation($id: ID!, $about: String!) {

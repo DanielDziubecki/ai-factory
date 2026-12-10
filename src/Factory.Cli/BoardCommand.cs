@@ -29,7 +29,7 @@ public static class BoardCommand
         {
             if (!apply)
             {
-                Console.WriteLine($"would create the public project '{title}' of {tokens.Login}, linked to {product.MainRepo}");
+                Console.WriteLine($"would create the public project '{title}' of {tokens.Login}");
                 return 0;
             }
 
