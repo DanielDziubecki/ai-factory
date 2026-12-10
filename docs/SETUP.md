@@ -355,6 +355,18 @@ The lock file keeps it to one tick at a time, so the workflow can stay as a back
 hand. Cron runs what is checked out: after a merge to `main`, `git pull` in `~/src/ai-factory`
 before the factory picks it up. To pause the factory, comment the line out.
 
+**Where the pipeline stands.** One command shows whether a tick runs now, today's stage runs
+against the daily limit, the open issues per status with the last thing that happened to each,
+what waits for you (a `needs-human` with its cause, or an approved review to merge), and the
+latest events:
+
+```bash
+dotnet run --project src/Factory.Cli -- status --product job-radar
+```
+
+`--events 30` shows more events. It only reads. For a stopped run, `diagnose --trace <id>` shows
+why.
+
 **Langfuse traces (ADR-015, ADR-020).** In your Langfuse project `ai-factory` (EU region, Hobby),
 under Settings → API Keys, create a key with the permission **Application** (it sends traces
 and can't read them) and an expiry of one year; the read-only Viewer key comes with
