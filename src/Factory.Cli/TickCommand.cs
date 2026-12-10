@@ -115,7 +115,8 @@ public static class TickCommand
                     failed++;
                 }
             }
-            catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException or HttpRequestException or IOException)
+            catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException or HttpRequestException or IOException
+                or System.ComponentModel.Win32Exception)
             {
                 // one issue's failure doesn't stop the others; the next tick tries it again
                 failed++;
