@@ -387,7 +387,7 @@ Consequences: resolves O-10 for one product. The token expires every 90 days (se
 shows the date; renewing is the same script). The agent account must stay a collaborator with
 write, never admin, and only on product repos.
 
-## ADR-023 Stages run from a periodic tick, not from label events — accepted
+## ADR-023 Stages run from a periodic tick, not from label events — accepted (extended by ADR-032)
 Context: ADR-002 planned label events to start stage workflows (`factory-stage.yml`, a skeleton
 until now). Label events would chain stages, but they arrive once and may be missed or duplicated
 (ADR-001), the workflow would have to trust the event's actor, and every stage would be one
@@ -660,6 +660,33 @@ Decision:
 Consequences: a shorter, unambiguous input. A comment by a stranger with a real point after the
 spec doesn't reach the developer; Daniel carries it over with `/answer`. The factory's footer
 format is now an interface (`OutputMarkdown.FooterStart`), tested from both sides.
+
+## ADR-032 The tick runs development and review, one development run per tick, and records human merges — accepted
+Context: ADR-023's tick ran the spec loop only. The developer (ADR-026) and the reviewer (ADR-030)
+ran by hand. On 2026-12-10 Daniel merged the first factory PR (job-radar#23). Its issue stayed
+`in-review`, closed. The scheduler counts a dependency met only at `merged` or `deployed`, so
+nothing after #7 could start, and no part of the factory noticed the merge.
+Decision:
+- `models.yml` marks `developer` and `reviewer` `tick: true`. The tick runs every role that reads
+  an issue (`input: issue` or `pr`) on the issues in a status the role moves from, as before.
+- `tick_max: N` limits how many runs of a role one tick starts. The developer gets 1. Roles with
+  a limit run after every role without one, so a tick is the quick stages, then at most one
+  development run of up to two 60-minute attempts and the 15-minute check. `factory-tick.yml`
+  allows 180 minutes. Ticks still run one at a time, and the next waits.
+- An approving review moves nothing (ADR-030). The tick lets that issue wait for a human's merge
+  instead of reviewing it again every tick. A new PR round reviews again.
+- A failed developer run (no valid output, a provider error such as a rate limit) waits for a
+  human like any other role (ADR-023).
+- The tick starts by recording merges (src/Factory.Core/Stages/Merges): for each of the 50 newest
+  merged PRs whose branch is a factory branch (`factory/N-slug`, the name the executor gives it,
+  never PR text) and that isn't from a fork, issue N moves from `in-review` or `ready-to-merge` to
+  `merged`, by `system` on `pr_merged` (new transitions.yml rows). Any other status is left alone.
+- `pr_merged` records a fact, not a decision, so it is never a way out of `needs-human`.
+  `/approve` after an escalation from review still can't mark an unmerged PR merged.
+Consequences: the pipeline moves itself from `planned` to a PR; Daniel approves plans, answers
+escalations and merges. A tick with a development run takes up to about two and a half hours,
+and the spec loop waits behind it. Development of several issues is serial (one per tick); the
+`wip_in_dev` limit of two still holds. Merging stays a human's until ADR-013's Jev gate (Step 4).
 
 ## Open decisions (resolve in the phase noted)
 

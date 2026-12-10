@@ -50,6 +50,11 @@ public sealed class ModelsConfig
                 throw new FormatException($"models.yml: role {name} has unknown input '{role.Input}' ({string.Join(", ", RoleConfig.Inputs)})");
             }
 
+            if (role.TickMax is { } max && (max < 1 || !role.Tick || role.Input == RoleConfig.PlanInput))
+            {
+                throw new FormatException($"models.yml: role {name} has tick_max {max}; it needs `tick: true`, an issue or pr input and a value of at least 1");
+            }
+
             // a reviewer reads; it never writes, runs commands or pushes (ADR-030)
             if (role.Input == RoleConfig.PrInput && role.Tools is { } reviewSet
                 && config.Tools[reviewSet].FirstOrDefault(t => !RoleConfig.ReadOnlyTools.Contains(t)) is { } writer)
@@ -142,6 +147,12 @@ public sealed class RoleConfig
 
     /// <summary>`factory tick` runs this role on every issue in a status it moves from (ADR-023); off unless set.</summary>
     public bool Tick { get; init; }
+
+    /// <summary>
+    /// How many runs of this role one tick may start (ADR-032); no limit when null. A long role (the
+    /// developer: up to an hour per attempt) gets 1, and the tick runs it after every unlimited role.
+    /// </summary>
+    public int? TickMax { get; init; }
 
     /// <summary>The role's tool set (a key of `tools`); none when null, so Pi runs with `--no-tools`.</summary>
     public string? Tools { get; init; }

@@ -30,6 +30,9 @@ public sealed class TransitionRules
     public const string Rejected = "rejected";
     public const string HumanActor = "human";
     public const string SystemActor = "system";
+
+    /// <summary>Outcomes that record a fact, never a decision: no exit from needs-human may follow them (ADR-032).</summary>
+    public static readonly IReadOnlySet<string> Observed = new HashSet<string>(StringComparer.Ordinal) { "pr_merged" };
     private const string StatusPrefix = "status:";
 
     private readonly HashSet<string> statuses;
@@ -218,7 +221,9 @@ public sealed class TransitionRules
             return No($"no escalation comes from '{origin}' in transitions.yml, so it can't be the origin");
         }
 
-        return to == origin || All.Any(t => t.From == origin && t.To == to)
+        // a row that only records what happened outside (a human merged the PR) is not a decision a
+        // command can make: /approve after a review escalation must not mark an unmerged PR merged
+        return to == origin || All.Any(t => t.From == origin && t.To == to && !Observed.Contains(t.On))
             ? Yes($"{from} -> {to} by {by} on {on}, back to where the escalation came from ({origin})")
             : No($"the escalation came from '{origin}'; {NeedsHuman} may return only there, to a status '{origin}' moves to, or to {Rejected}");
     }

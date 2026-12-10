@@ -324,8 +324,11 @@ with `flag:budget-exceeded`. From `needs-human` after the critic: `/approve` acc
 it is (`status:ready`), `/answer` sends it back for more rounds, `/reject` ends it. Remove a
 `flag:*` label yourself once you've looked at it.
 
-**The tick (ADR-023)** does the three steps above on its own: the scheduler, then the refiner on
-every issue in `refining` and the spec critic on every issue in `critique`, one step per issue.
+**The tick (ADR-023, ADR-032)** does all of this on its own. It moves an issue whose factory PR
+you merged to `merged`. Then it runs the scheduler. Then it runs the refiner on `refining`, the
+spec critic on `critique`, the reviewer on `in-review`, and the developer on one issue in `in-dev`
+per tick (up to two hours). One step per issue. Your part: `/approve` a plan, answer escalations,
+add any protected change a PR lists, and merge.
 See what it would do, then let it (the product repo's `factory-tick.yml` runs the second line
 every 15 minutes, §13):
 
