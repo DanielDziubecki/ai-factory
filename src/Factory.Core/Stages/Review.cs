@@ -297,6 +297,7 @@ public sealed class ReviewRun(IssueStage stage, IGh gh, EventLog events, string 
                 Stage = request.Role,
                 Actor = request.Role,
                 Outcome = Approve,
+                HeadSha = pr.HeadSha,   // the commit this review read: the merge gate merges only it (ADR-034)
                 TraceId = result.TraceId,
             });
         }

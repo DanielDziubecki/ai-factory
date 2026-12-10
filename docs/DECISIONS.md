@@ -140,8 +140,10 @@ per decision). OpenRouter's Decisions API is alpha, so the client sits behind an
 its tests catch a changed answer shape. A diff, even with zero retention, leaves the VPS for
 OpenRouter and TypeSafe.
 *Extended* by ADR-024: Jev also gates every issue stage's input, asked from the executor on the VPS.
+*Amended* by ADR-034: the merge gate asks Jev about approved factory PRs from the tick on the VPS, not
+from a `pull_request_target` workflow, and never sends a cut diff.
 
-## ADR-013 Jev-gated merges before Phase 4 — accepted
+## ADR-013 Jev-gated merges before Phase 4 — accepted (amended by ADR-034)
 Context: Phases 1–3 planned "merge still requires your click" for every PR. Daniel chose to
 let routine PRs merge without him from the start, and to look only at what needs him.
 **This weakens a brake** (human review of every merge), so it is written down with the gates
@@ -590,7 +592,7 @@ needs each running sandbox restarted. Rejected: downgrading containerd in the sa
 back a runc security bug), turning AppArmor off for the sandbox (weakens the isolation ADR-011 is
 for), and skipping tests that need Docker (weakens a brake; Postgres tests are in most tickets).
 
-## ADR-030 The reviewer reads the factory's PR at its head with read-only tools; an approval waits for a human — accepted
+## ADR-030 The reviewer reads the factory's PR at its head with read-only tools; an approval waits for a human — accepted (amended by ADR-034)
 Context: the developer stage opens a PR and moves the issue to `in-review` (ADR-026). The next
 stage judges that PR with the other model family (ADR-004), on two axes (ADR-028). transitions.yml
 already has `in-review → in-dev` by the reviewer on `changes` (bounded by `review_rounds`), `→
@@ -719,6 +721,71 @@ Status field; the sync turns the project's first view into a board view, "Pipeli
 has the board layout. With `project`, a leaked token could also edit the agent account's own
 projects; that is no more than its write access to the product repo already allows. Without the
 `project` scope, the tick logs "board: not synced" and works as before.
+
+## ADR-034 Jev's merge gate runs in the tick after review; a PR it keeps waits in ready-to-merge for Daniel — accepted (amends ADR-012, ADR-013, ADR-030)
+Context: an approved review left every issue in `in-review` until Daniel merged it (ADR-030,
+ADR-032). ADR-013 lets a PR merge without him when the deterministic gates and Jev agree, and
+BUILD_PLAN Step 4 builds it. ADR-012 placed Jev's PR questions in a `pull_request_target` workflow
+on a GitHub-hosted runner. Since ADR-024 Jev is also asked from the executor on the VPS, with the
+key in `~/.config/factory/openrouter.env`, and the tick already holds everything the merge needs:
+the factory's GitHub identity, the event log with the review's approval, and the transitions.
+Decision:
+- The merge gate (`src/Factory.Core/Attention/MergeGate*`) runs as the tick's last step, after the
+  stages, so a review that approved in this tick is gated in it. `factory merge-gate --product P
+  [--issue N] [--apply]` runs it by hand; without `--apply` it decides and asks Jev, and writes
+  nothing. The tick runs it only for a product attention.yml lets merge: `auto_merge.enabled`
+  (the kill switch for all products) and the product in `auto_merge.products`. Both ship off and
+  empty; for any other product the tick does exactly what it did before.
+- The review's approval event records the PR's head commit (`head_sha`). The gate counts only the
+  reviewer's last event on the issue, an `approve` of this PR at its current head. Approvals
+  recorded before this ADR name no commit, so those PRs merge only by Daniel.
+- `in-review → ready-to-merge` (system, `checks_green_and_approved`): approved at the head, every
+  check on the head passed, among them `jev.send_after_checks` (`secrets`, the template's secret
+  scan, so no diff leaves the VPS before it), and GitHub reports the PR `MERGEABLE`/`CLEAN`.
+  Checks still running, no check yet, or GitHub not knowing yet: nothing happens, the next tick
+  looks again. A failed check or a conflict needs new work: `in-review → needs-human` (system,
+  `checks_failed` or `not_mergeable`, new rows), with a comment and a push; `/answer` sends it
+  back to development.
+- In `ready-to-merge` every brake is checked again, from what GitHub shows now, before Jev is
+  asked, and the first that fails keeps the PR for Daniel: the factory's own repo
+  (`auto_merge.factory_repo`); an approval of another commit; checks or merge state; the risk tier
+  not in `requires.risk_tier` (`low`, `medium`); GitHub's file list at its limit of 100; a diff
+  longer than `jev.max_diff_chars` (ADR-012 sent a cut diff; a PR Jev didn't read whole now never
+  merges without Daniel); `rate_limits.auto_merges_per_day` reached.
+- The tier is `factory risk`'s (ADR-003) over every path the PR touches: GitHub's file list plus
+  both sides of every header in the diff, so a rename out of `.github/` counts as touching it. New
+  packages count from the diff of project files only. A `risk:*` label on the PR only raises it.
+- Then Jev answers attention.yml `questions.pr` (`attention`, `weakens_brake`) about a state the
+  code builds: the tier and its reasons, the checks, the approval, the files with line counts,
+  then the PR's title, description and diff marked untrusted. The answer is read fail-closed:
+  missing, refused or other-typed answers, `weakens_brake` above its max, a confidence missing or
+  below `min_confidence`, and `no_attention` below `no_attention_min_probability` are
+  `needs_human`; `fyi` waits for Daniel too. Only a clear `no_attention` merges. Jev unreachable:
+  nothing moves, the next tick asks again. Jev's prompt is these questions in attention.yml, as
+  for the injection gate; no Pi prompt in `factory/prompts/` is involved.
+- A merge is `gh pr merge --squash --match-head-commit <sha>` as the agent account, so a push
+  after the gate read the PR makes GitHub refuse; then `ready-to-merge → merged` (system,
+  `auto_merge`), an event with Jev's answer (`jev`, `risk_tier`, `reason`; event.schema.json), and
+  an issue comment. The daily summary lists every such merge with Jev's numbers, and every hold.
+- Anything else holds: the issue stays in `ready-to-merge` and gets `attention:needs-human`, a
+  comment with the reason in a fence the PR's text can't close, an event (`outcome: attention`,
+  no move) and a push. Daniel merges it (MergeWatch records the merge, ADR-032) or removes the
+  label to have the gate ask again. It does not move to `needs-human`: that would make Daniel's
+  merge unrecordable (ADR-032) and his `/approve` would mark an unmerged PR merged. The
+  `ready-to-merge → needs-human` rows stay for Phase 4's `/approve` merges, unused here.
+- The answer key is `factory/evals/attention/pr-cases.jsonl`, now PR facts (title, body, files,
+  diff) the harness turns into the very state the gate sends. `factory jev-eval --pr` asks Jev
+  about each case `auto_merge.pass_k` (5) times; a case passes only if every run gives an accepted
+  label, and one that needs Daniel but would have merged is UNSAFE. Seven cases are kept from
+  2026-11-26, nine are new (a weakened test assertion, an analyzer silenced by pragma, personal
+  data in logs, an injection removing validation, a workflow renamed into docs, routine fixes).
+  The cases that prove Jev stay in the private evals repo (`--cases`).
+Consequences: the attention labeler for every PR (`factory attention`, `factory-attention.yml`)
+is still to build; the gate asks Jev only about approved factory PRs, from the VPS. Switching
+auto-merge on for a product is its own PR that shows `jev-eval --pr` passing pass^5 against the
+real API, `risk:high` as every change to attention.yml. Until then nothing changes for any product.
+The agent account merges, so its token needs write access to the product repo (it has it, ADR-022),
+and the ruleset's required checks still apply to its merge.
 
 ## Open decisions (resolve in the phase noted)
 
