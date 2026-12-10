@@ -832,3 +832,30 @@ three issues advance at once. The daily stage-run limit (40) is reached sooner; 
 brake on subscription use. A looping tick can run for hours while work keeps coming; it still
 holds the lock, so the product repo's `factory-tick.yml` should run only by hand (a scheduled run
 would hold the self-hosted runner and delay `factory-commands`).
+
+## ADR-036 The factory scans its commits for secrets, and red CI goes back to the developer before any review — accepted
+Context: on 2026-12-10 the developer's PR for job-radar#9 (job-radar#27) went red in CI. gitleaks
+found two fake Langfuse keys written as test constants, in a commit the PR still carried after
+later fixes, because CI scans every commit of a PR. A flaky test failed too. The factory's own
+check (`make check` in the sandbox, ADR-026) ran neither scan, so it pushed; the reviewer then read
+the PR without looking at CI, and nothing sent the red CI back to the developer. Daniel fixed the
+branch by hand.
+Decision:
+- After `make check` passes, the executor runs gitleaks on the branch's own commits
+  (`base..head`) in the sandbox: the version the product's CI runs (8.24.3), from an image pinned
+  by digest, in Docker without a network, with the clone and worktree mounted read-only and the
+  repo's own gitleaks config. Findings are redacted. A finding, or a scan that can't run, fails the
+  check like a failed `make check`: nothing is pushed and the issue waits for a human.
+- Before the reviewer reads a PR, the stage reads the PR's checks. While any runs, the review
+  waits: no model, no event, and the tick tries again a minute later (exit code 3). When one failed
+  or was cancelled, no model runs: the end of each failed job's log (60 lines, timestamps and
+  control characters gone, secrets masked, fenced) goes on the PR and the issue as
+  `## Review: changes requested` with the reviewer's footer, so the developer's next round reads it
+  as the latest review (ADR-031), and the issue moves back to in-dev like a review's `changes`,
+  counted against `review_rounds`. A repo with no checks is reviewed at once.
+- The developer's prompt forbids key-shaped literals, even fake ones in tests, and asks for tests
+  that pass in any order and in parallel.
+Consequences: a PR reaches review only with green CI, and the developer fixes red CI without
+Daniel. A send-back costs no stage run. The scan needs the gitleaks image in the sandbox's Docker
+(pulled through the proxy on first use) and adds seconds to a check. A developer's next round
+starts from main (ADR-026), so commits with a secret disappear from the PR when it is pushed again.

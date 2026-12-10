@@ -149,7 +149,8 @@ Cap: `budgets.yml: proposals_per_day`.
   model never pushes; its output (`development.schema.json`) is the PR's title, summary, the test
   per acceptance criterion, proposals, and changes it may not make (`protected_changes`).
 * The executor checks the work itself: a clean worktree with commits, its own `make check` in the
-  sandbox, then the commits as a git bundle into its own bare repo, where they must build on
+  sandbox, a gitleaks scan of the branch's own commits there (pinned image, no network, ADR-036),
+  then the commits as a git bundle into its own bare repo, where they must build on
   `main` and touch no `models.yml workspace.protected_paths` (`.github/**`, `factory/**`). Then it
   pushes the branch as `ddagents-ai` and opens the PR (`Closes #N`): `pr_opened` → `in-review`.
   A failed check → `needs-human` by `system` on `checks_failed`, with what failed; nothing is
@@ -162,6 +163,10 @@ Cap: `budgets.yml: proposals_per_day`.
   Its inputs are the issue's, plus the PR's title and body, its diff (cut at 80,000 characters) and
   its comments, gated like every issue stage. The executor rebuilds `~/work/<repo>-<N>` detached at
   the PR's head; Pi runs there with read-only tools (`models.yml tools.read_only`).
+* First the PR's checks (ADR-036): while any runs, the review waits (no model; the tick tries again
+  a minute later). When one failed, no model runs: the failed jobs' log tails go on the PR and the
+  issue as `## Review: changes requested`, and the issue moves `in-review → in-dev` like a review's
+  `changes`, within `review_rounds`.
 * Output `schemas/review.schema.json`: `approve | changes | escalate`, a summary, each acceptance
   criterion with evidence, and two finding lists (spec, standards) with file, line and severity,
   and an optional `risk_raise`. An approval with a blocker or major finding, or a criterion not

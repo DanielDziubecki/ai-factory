@@ -143,6 +143,15 @@ public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceCo
             return Fail($"`{string.Join(' ', config.Check)}` failed (exit {check.ExitCode.ToString(CultureInfo.InvariantCulture)})", check.Stdout + check.Stderr);
         }
 
+        // ADR-036: the product's CI scans every commit of the PR for secrets, so the factory does too, before anything leaves
+        var scan = await sandbox.ExecAsync(box, SecretScan.Command(w, baseSha, head), w.Worktree, SecretScan.Timeout, cancellationToken);
+        if (scan.TimedOut || scan.ExitCode != 0)
+        {
+            return Fail(scan.ExitCode == SecretScan.LeaksExit
+                ? "the secret scan (gitleaks, as the product's CI runs it) found key-shaped text in the branch's commits: build such test values at run time, and rewrite every commit that holds one"
+                : $"the secret scan couldn't run (exit {scan.ExitCode.ToString(CultureInfo.InvariantCulture)}{(scan.TimedOut ? ", timed out" : "")})", scan.Stdout + scan.Stderr);
+        }
+
         var bundle = await sandbox.ExecAsync(box, ["git", "bundle", "create", "-q", w.Bundle, $"refs/heads/{w.Branch}", "^" + baseSha], w.Worktree, GitTimeout, cancellationToken);
         if (bundle.ExitCode != 0)
         {
@@ -465,5 +474,39 @@ public static class SandboxGit
             await work();
             return true;
         }, cancellationToken);
+    }
+}
+
+/// <summary>
+/// The secret scan of a developer's commits (ADR-036): gitleaks, the version the product's CI runs
+/// (gitleaks-action), from an image pinned by digest, in the sandbox's Docker without a network.
+/// It reads the clone and the worktree read-only and scans only the branch's own commits, with the
+/// repo's own gitleaks config; findings print with their secrets redacted.
+/// </summary>
+public static class SecretScan
+{
+    /// <summary>gitleaks 8.24.3.</summary>
+    public const string Image = "zricethezav/gitleaks@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055";
+
+    /// <summary>The exit code for findings; any other non-zero exit means the scan didn't run.</summary>
+    public const int LeaksExit = 3;
+
+    public static readonly TimeSpan Timeout = TimeSpan.FromMinutes(5);
+
+    // the paths and commits are the factory's own, passed as arguments to the script, never spliced into it
+    private const string Script =
+        "exec docker run --rm --network none --user \"$(id -u):$(id -g)\" -e HOME=/tmp "
+        + "-v \"$1:$1:ro\" -v \"$2:$2:ro\" -w \"$2\" \"$3\" "
+        + "git . --log-opts=\"$4..$5\" --redact --no-banner --no-color --verbose --exit-code 3";
+
+    public static IReadOnlyList<string> Command(Workspace w, string baseSha, string head)
+    {
+        ArgumentNullException.ThrowIfNull(w);
+        if (!PullRequests.IsSha(baseSha) || !PullRequests.IsSha(head))
+        {
+            throw new ArgumentException("the secret scan needs two full commits");
+        }
+
+        return ["sh", "-c", Script, "secret-scan", w.RepoDir, w.Worktree, Image, baseSha, head];
     }
 }

@@ -205,6 +205,50 @@ public sealed class DevelopmentTests : IDisposable
         Assert.Empty(box.Pulled);
     }
 
+    // ADR-036: the secret scan, as the product's CI runs it, before anything leaves the sandbox
+
+    [Fact]
+    public async Task The_secret_scan_reads_only_the_branchs_commits_offline_from_the_pinned_image()
+    {
+        var (box, git) = Good();
+
+        Assert.True((await Check(box, git)).Passed);
+
+        var scan = Assert.Single(box.Calls, c => c.Command[0] == "sh" && c.Command.Contains(SecretScan.Image));
+        Assert.Equal("/home/agent/work/shop-7", scan.Cwd);
+        var script = scan.Command[2];
+        Assert.Contains("--network none", script, StringComparison.Ordinal);
+        Assert.Contains(":ro\"", script, StringComparison.Ordinal);
+        Assert.Contains("--redact", script, StringComparison.Ordinal);
+        Assert.Contains("@sha256:", SecretScan.Image, StringComparison.Ordinal);
+        // the commits and paths are arguments, never part of the script
+        Assert.DoesNotContain(Base, script, StringComparison.Ordinal);
+        Assert.Equal([Base, Head], scan.Command.Skip(scan.Command.Count - 2));
+        // after the product's check, before the bundle
+        var order = box.Calls.Select(c => string.Join(' ', c.Command)).ToList();
+        Assert.True(order.FindIndex(c => c == "make check") < order.FindIndex(c => c.StartsWith("sh -c", StringComparison.Ordinal)));
+        Assert.True(order.FindIndex(c => c.StartsWith("sh -c", StringComparison.Ordinal)) < order.FindIndex(c => c.StartsWith("git bundle", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData(3, "found key-shaped text")]
+    [InlineData(125, "couldn't run (exit 125)")]
+    public async Task A_secret_or_a_scan_that_cant_run_fails_and_nothing_leaves(int exit, string reason)
+    {
+        var (box, git) = Good();
+        box.Rules["sh -c"] = new AgentResult(exit, "Finding:     SecretKey = \"REDACTED\"\nRuleID:      generic-api-key\n", "", false, TimeSpan.Zero);
+
+        var check = await Check(box, git);
+
+        Assert.False(check.Passed);
+        Assert.Contains(reason, check.Reason, StringComparison.Ordinal);
+        Assert.Empty(box.Pulled);
+    }
+
+    [Fact]
+    public void The_secret_scan_takes_only_full_commits() =>
+        Assert.Throws<ArgumentException>(() => SecretScan.Command(Work, "main", Head));
+
     [Theory]
     [InlineData(".github/workflows/ci.yml")]
     [InlineData(".GitHub/workflows/run.yml")]   // matched case-insensitively: the safe side
