@@ -38,7 +38,7 @@ public sealed record TickStep(int Issue, string? Role, string Reason);
 
 /// <summary>
 /// What one tick runs (ADR-023): for each open issue whose one status a role moves from in
-/// transitions.yml, that role, if models.yml lets the tick run it (`tick: true`, `input: issue`).
+/// transitions.yml, that role, if models.yml lets the tick run it (`tick: true`, `input: issue` or `pr`), roles with `tick_max` last and only up to it (ADR-032).
 /// Statuses only humans or the system leave are not the tick's. The plan reads the issues GitHub
 /// shows now and the factory's own event log, never issue text, and runs a role at most once per
 /// issue. An issue whose last event is a failed run of that role waits for a human, so a broken
@@ -49,9 +49,12 @@ public static class Tick
     /// <summary>The outcome StageRunner records for a run with no valid output.</summary>
     public const string FailedRun = "needs_human";
 
+    /// <summary>The outcome a review that approves records, with no move (ADR-030).</summary>
+    public const string Approved = "approve";
+
     public static IReadOnlyList<TickStep> Plan(string repo, IReadOnlyList<OpenIssue> issues, TransitionRules rules, ModelsConfig models, EventReader history)
     {
-        var tickRoles = models.Roles.Where(r => r.Value.Tick && r.Value.Input == "issue").Select(r => r.Key).ToHashSet(StringComparer.Ordinal);
+        var tickRoles = models.Roles.Where(r => r.Value.Tick && r.Value.ReadsIssue).Select(r => r.Key).ToHashSet(StringComparer.Ordinal);
         var events = history.All().Where(e => e["repo"]?.ToString() == repo).ToList();
         var steps = new List<TickStep>();
         foreach (var issue in issues)
@@ -87,10 +90,38 @@ public static class Tick
                 continue;
             }
 
+            // an approving review moves nothing (ADR-030): the issue waits for a human's merge, not another review
+            if (last is not null && last["stage"]?.ToString() == role && last["outcome"]?.ToString() == Approved)
+            {
+                steps.Add(new(issue.Number, null, $"the {role} approved its PR; it waits for a human's merge"));
+                continue;
+            }
+
             steps.Add(new(issue.Number, role, $"status:{statuses[0]}"));
         }
 
-        return steps;
+        return Limit(steps, models);
+    }
+
+    /// <summary>
+    /// Roles with <c>tick_max</c> (ADR-032) run after every role without one, and only up to their
+    /// limit, in issue order; the rest of their issues wait for the next tick.
+    /// </summary>
+    private static List<TickStep> Limit(List<TickStep> steps, ModelsConfig models)
+    {
+        int? MaxOf(string? role) => role is null ? null : models.Roles[role].TickMax;
+        var started = new Dictionary<string, int>(StringComparer.Ordinal);
+        var limited = new List<TickStep>();
+        foreach (var step in steps.Where(s => MaxOf(s.Role) is not null))
+        {
+            var role = step.Role!;
+            var max = MaxOf(role)!.Value;
+            var n = started.GetValueOrDefault(role);
+            limited.Add(n < max ? step : step with { Role = null, Reason = $"this tick already runs {Num(max)} {role} run(s) (models.yml tick_max); the next tick takes it" });
+            started[role] = n + 1;
+        }
+
+        return [.. steps.Where(s => MaxOf(s.Role) is null), .. limited];
     }
 
     private static string Num(int n) => n.ToString(CultureInfo.InvariantCulture);

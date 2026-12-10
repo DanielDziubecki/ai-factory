@@ -173,8 +173,10 @@ observable.
       tick for development and review come with the review stage.
 - [x] Review (ADR-030): `factory stage reviewer --issue N --post` reviews the factory's PR with the
       other model, read-only in a worktree at its head, on two axes (spec, standards); `changes` sends
-      it back to development, bounded by `review_rounds`; an approval waits for Daniel's merge. The tick
-      for development and review is next.
+      it back to development, bounded by `review_rounds`; an approval waits for Daniel's merge.
+- [x] The tick runs development and review (ADR-032): `tick_max: 1` for the developer, run after
+      the quick stages; an approved review waits for the merge; a merged factory PR moves its issue
+      to `merged`, so the scheduler starts what depended on it.
 - [x] Skills per role (ADR-028): `skills:` and `when: {label: …}` in `models.yml`, checked at load;
       `factory/skills/` adapted and pinned (source, commit, MIT). Refiner `to-spec`; developer `tdd`,
       `prove-it-works`, `test-behavior-not-implementation`, and `diagnosing-bugs` on `type:bug`.

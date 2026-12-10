@@ -664,7 +664,7 @@ public sealed class ReviewConfigTests
         Assert.Equal("review.schema.json", reviewer.Schema);
         Assert.All(Models.Tools[reviewer.Tools!], t => Assert.Contains(t, RoleConfig.ReadOnlyTools));
         Assert.NotEqual(Models.Roles["developer"].Provider, reviewer.Provider);
-        Assert.False(reviewer.Tick);   // by hand until the tick runs the review (ADR-030)
+        Assert.True(reviewer.Tick);    // the tick runs the review (ADR-032)
     }
 
     [Fact]

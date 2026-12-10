@@ -10,7 +10,8 @@ namespace Factory.Cli;
 /// <summary>
 /// factory tick --product NAME [--repo OWNER/NAME] [--apply] [--root DIR]
 ///
-/// One step of the pipeline for every open issue of the product (ADR-023): first the scheduler
+/// One step of the pipeline for every open issue of the product (ADR-023): first the issues whose
+/// factory PR a human merged move to merged (ADR-032), then the scheduler
 /// (planned → refining, ready → in-dev), then each role models.yml marks `tick: true` on the issues in a status
 /// it moves from (src/Factory.Core/Stages/Tick), each run as `factory stage ROLE --issue N --post`.
 /// One tick at a time (a lock file); it stops at the daily run limit without a notification per
@@ -45,6 +46,12 @@ public static class TickCommand
         var gh = new GhCli(tokens);
         var events = new EventLog(FactoryState.EventsPath());
         var repo = product.MainRepo;
+
+        // first what humans merged since the last tick, so the scheduler sees those dependencies met (ADR-032)
+        foreach (var m in await new MergeWatch(gh, rules, events).RunAsync(repo, apply, cancellationToken))
+        {
+            Console.WriteLine($"#{Num(m.Issue)}: {(apply ? "moved" : "would move")}, {m.Reason}");
+        }
 
         foreach (var (lane, limit) in ScheduleCommand.Lanes(budgets))
         {
