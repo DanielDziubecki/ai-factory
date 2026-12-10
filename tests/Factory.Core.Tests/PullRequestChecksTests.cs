@@ -19,15 +19,43 @@ public sealed class PullRequestChecksTests
         new(27, "https://github.com/o/shop/pull/27", "Add telemetry", "", "factory/9-telemetry", Head, "factory-bot", true, false, []);
 
     [Fact]
-    public void Checks_parse_from_gh()
+    public void Checks_parse_from_the_check_runs_api()
     {
-        var checks = PullRequestChecks.Parse("""[{"name":"check","bucket":"fail","link":"https://x/actions/runs/1/job/2"},{"name":"secrets","bucket":"pass","link":""}]""");
+        var checks = PullRequestChecks.Parse("""
+            {"total_count":3,"check_runs":[
+              {"name":"check","status":"completed","conclusion":"success","html_url":"https://github.com/o/shop/actions/runs/1/job/2"},
+              {"name":"secrets","status":"completed","conclusion":"failure","html_url":"https://github.com/o/shop/actions/runs/1/job/3"},
+              {"name":"smoke","status":"in_progress","conclusion":null,"html_url":""}]}
+            """);
 
-        Assert.Equal([("check", "fail"), ("secrets", "pass")], checks.Select(c => (c.Name, c.Bucket)));
+        Assert.Equal([("check", "pass"), ("secrets", "fail"), ("smoke", "pending")], checks.Select(c => (c.Name, c.Bucket)));
+        Assert.Equal("https://github.com/o/shop/actions/runs/1/job/3", checks[1].Link);
+    }
+
+    [Theory]
+    [InlineData("queued", "", "pending")]
+    [InlineData("completed", "neutral", "pass")]
+    [InlineData("completed", "skipped", "pass")]
+    [InlineData("completed", "cancelled", "cancel")]
+    [InlineData("completed", "timed_out", "fail")]
+    [InlineData("completed", "action_required", "fail")]
+    [InlineData("completed", "stale", "pending")]
+    public void Each_run_falls_in_one_bucket(string status, string conclusion, string bucket) =>
+        Assert.Equal(bucket, PullRequestChecks.Bucket(status, conclusion));
+
+    [Fact]
+    public async Task Checks_are_read_for_the_heads_full_commit_only() =>
+        await Assert.ThrowsAsync<ArgumentException>(() => PullRequestChecks.ReadAsync(new NoGh(), "o/shop", "main", CancellationToken.None));
+
+    private sealed class NoGh : Factory.Core.GitHub.IGh
+    {
+        public Task<AgentResult> RunAsync(string repo, IReadOnlyList<string> args, string? stdin, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("no call expected");
     }
 
     [Theory]
     [InlineData("{}")]
+    [InlineData("[]")]
     [InlineData("not json")]
     public void Anything_but_a_list_is_an_error(string text) =>
         Assert.Throws<InvalidOperationException>(() => PullRequestChecks.Parse(text));
