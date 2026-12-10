@@ -38,7 +38,8 @@ public sealed record StageRequest(string Role, ProductRegistration Product, int 
 /// Runs one stage: prompt, model, validation, one retry, event, trace. Generic: the role's
 /// prompt, schema, model and timeout come from config; it knows no role or product by name.
 /// </summary>
-public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, BudgetsConfig budgets, SchemaValidator schemas, IAgentRunner runner, EventLog events, TimeProvider? clock = null)
+public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, BudgetsConfig budgets, SchemaValidator schemas, IAgentRunner runner, EventLog events, TimeProvider? clock = null,
+    RunFiles? runFiles = null)
 {
     public static readonly ActivitySource Source = new("Factory.Stage");
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
@@ -77,7 +78,8 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
         string? error = null;
         for (var attempt = 1; attempt <= attempts; attempt++)
         {
-            var call = new AgentCall(request.Product.Sandbox, PiArguments.For(models.Harness, provider, model, tools, prompt), timeout, request.WorkingDirectory);
+            var call = new AgentCall(request.Product.Sandbox, PiArguments.For(models.Harness, provider, model, tools, prompt), timeout, request.WorkingDirectory,
+                StartStream(request, model, attempt, traceId));
             using var generation = Source.StartActivity("model", ActivityKind.Client);
             generation?.SetTag("langfuse.observation.type", "generation");
             generation?.SetTag("gen_ai.request.model", model);
@@ -206,6 +208,19 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
         StageOutcome.Escalate => "escalate",
         _ => "needs_human",
     };
+
+    /// <summary>The run's file for `factory watch`; a failure to make it only means no window onto this run.</summary>
+    private string? StartStream(StageRequest request, string model, int attempt, string? traceId)
+    {
+        try
+        {
+            return runFiles?.Start(request.Product.Name, request.Issue, request.Role, model, attempt, traceId);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 
     private static string Tail(string text) => text.Length <= 500 ? text.Trim() : text[^500..].Trim();
 }

@@ -17,6 +17,7 @@ namespace Factory.Cli;
 /// factory tick --product NAME [--repo R] [--apply] [--root DIR]                     (ADR-023)
 /// factory status --product NAME [--events N] [--root DIR]                          (where the pipeline stands)
 /// factory board --product NAME [--create] [--apply] [--root DIR]                  (the GitHub Projects board, ADR-033)
+/// factory watch [--once]                                                          (the agents at work, live)
 /// factory jev-eval [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]   (ADR-024)
 /// </summary>
 public static class Program
@@ -45,6 +46,7 @@ public static class Program
                 "tick" => await TickCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "status" => await StatusCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "board" => await BoardCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
+                "watch" => await WatchCommand.RunAsync(ParseOptions(args.Skip(1))),
                 "jev-eval" => await JevEvalCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 _ => Usage(),
             };
@@ -116,13 +118,14 @@ public static class Program
               factory tick --product NAME [--repo OWNER/NAME] [--apply] [--root DIR]
               factory status --product NAME [--events N] [--root DIR]
               factory board --product NAME [--create] [--apply] [--root DIR]
+              factory watch [--once]
               factory jev-eval [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]
             """);
         return 2;
     }
 
     // options that take no value
-    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--post", "--dry-run", "--last", "--notify", "--apply", "--variants", "--create" };
+    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--post", "--dry-run", "--last", "--notify", "--apply", "--variants", "--create", "--once" };
 
     private static Dictionary<string, string> ParseOptions(IEnumerable<string> args)
     {
