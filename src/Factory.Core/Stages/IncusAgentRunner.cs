@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 
 namespace Factory.Core.Stages;
 
@@ -22,7 +23,7 @@ public sealed class IncusAgentRunner : IAgentRunner
     {
         var seconds = ((int)request.Timeout.TotalSeconds).ToString(CultureInfo.InvariantCulture);
         var (command, prompt) = PiCommand(seconds, request.PiArguments);
-        return await ExecAsAgentAsync(request.Sandbox, command, request.Timeout + TimeSpan.FromMinutes(1), cancellationToken, prompt, request.WorkingDirectory);
+        return await ExecAsAgentAsync(request.Sandbox, command, request.Timeout + TimeSpan.FromMinutes(1), cancellationToken, prompt, request.WorkingDirectory, request.StreamTo);
     }
 
     /// <summary>
@@ -52,7 +53,8 @@ public sealed class IncusAgentRunner : IAgentRunner
     }
 
     /// <summary>Runs a command as the agent with its login environment, in its home unless another directory is given; stdin is optional text.</summary>
-    public static async Task<AgentResult> ExecAsAgentAsync(string sandbox, IReadOnlyList<string> command, TimeSpan timeout, CancellationToken cancellationToken, string? stdin = null, string? workingDirectory = null)
+    public static async Task<AgentResult> ExecAsAgentAsync(string sandbox, IReadOnlyList<string> command, TimeSpan timeout, CancellationToken cancellationToken, string? stdin = null, string? workingDirectory = null,
+        string? streamTo = null)
     {
         var id = await Run("incus", ["exec", sandbox, "--", "id", "-u", AgentUser], TimeSpan.FromSeconds(30), cancellationToken);
         if (id.ExitCode != 0)
@@ -60,7 +62,7 @@ public sealed class IncusAgentRunner : IAgentRunner
             throw new InvalidOperationException($"no user {AgentUser} in sandbox {sandbox}: run `sandbox.sh provision`");
         }
 
-        return await Run("incus", AgentArguments(sandbox, command, workingDirectory), timeout, cancellationToken, stdin);
+        return await Run("incus", AgentArguments(sandbox, command, workingDirectory), timeout, cancellationToken, stdin, streamTo: streamTo);
     }
 
     /// <summary>
@@ -81,7 +83,7 @@ public sealed class IncusAgentRunner : IAgentRunner
     }
 
     public static async Task<AgentResult> Run(string file, IEnumerable<string> args, TimeSpan timeout, CancellationToken cancellationToken, string? stdin = null,
-        IReadOnlyDictionary<string, string>? environment = null)
+        IReadOnlyDictionary<string, string>? environment = null, string? streamTo = null)
     {
         var psi = new ProcessStartInfo(file)
         {
@@ -108,7 +110,7 @@ public sealed class IncusAgentRunner : IAgentRunner
         }
 
         process.StandardInput.Close();
-        var stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
+        var stdout = streamTo is null ? process.StandardOutput.ReadToEndAsync(cancellationToken) : Tee(process.StandardOutput, streamTo, cancellationToken);
         var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         limit.CancelAfter(timeout);
@@ -127,6 +129,54 @@ public sealed class IncusAgentRunner : IAgentRunner
         // `timeout` inside the sandbox exits 124 (or 137 after --kill-after) when the limit hits
         timedOut |= process.ExitCode is 124 or 137;
         return new AgentResult(process.ExitCode, await stdout, await stderr, timedOut, watch.Elapsed);
+    }
+
+    /// <summary>
+    /// Reads stdout line by line, keeping all of it, and appends each line to the run file at once,
+    /// so `factory watch` sees the run as it happens. A file that can't be written never fails the run.
+    /// </summary>
+    public static async Task<string> Tee(TextReader output, string path, CancellationToken cancellationToken)
+    {
+        var all = new StringBuilder();
+        StreamWriter? file = null;
+        try
+        {
+            file = new StreamWriter(new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // the watch is a window, not part of the stage
+        }
+
+        try
+        {
+            while (await output.ReadLineAsync(cancellationToken) is { } line)
+            {
+                all.Append(line).Append('\n');
+                if (file is not null)
+                {
+                    try
+                    {
+                        await file.WriteLineAsync(line);
+                        await file.FlushAsync(cancellationToken);
+                    }
+                    catch (IOException)
+                    {
+                        await file.DisposeAsync();
+                        file = null;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            if (file is not null)
+            {
+                await file.DisposeAsync();
+            }
+        }
+
+        return all.ToString();
     }
 }
 
