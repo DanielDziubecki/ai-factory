@@ -360,7 +360,7 @@ Consequences: no account, no server to run; the trade-off is that the topic name
 and a leak exposes only short status lines. Rotating it means a new name in `ntfy.env` and a new
 subscription in the app.
 
-## ADR-022 The factory acts on GitHub as the agent account, from the executor only; sandboxes hold no GitHub login — accepted
+## ADR-022 The factory acts on GitHub as the agent account, from the executor only; sandboxes hold no GitHub login — accepted (extended by ADR-033)
 Context: Step 3 moves labels and opens PRs, so the factory needs a GitHub identity other than
 `GITHUB_TOKEN` (its label changes don't trigger workflows) and other than Daniel's (his `/approve`
 must not be forgeable by the factory's own comments). O-10 proposed a GitHub App. Until now the
@@ -687,6 +687,37 @@ Consequences: the pipeline moves itself from `planned` to a PR; Daniel approves 
 escalations and merges. A tick with a development run takes up to about two and a half hours,
 and the spec loop waits behind it. Development of several issues is serial (one per tick); the
 `wip_in_dev` limit of two still holds. Merging stays a human's until ADR-013's Jev gate (Step 4).
+
+## ADR-033 A Projects board mirrors the status labels; the agent token gains the `project` scope — accepted (extends ADR-022)
+Context: Daniel wants one view of where every ticket stands, also from his phone. ARCHITECTURE.md
+has promised a GitHub Projects board grouped by `status:*` since the start, and BUILD_PLAN Step 3
+lists it. `factory status` answers the same question in a terminal. Projects v2 is reachable only
+through GraphQL, and writing to it needs the classic scope `project`, which ADR-022's token
+(exactly `public_repo`) doesn't have.
+Decision:
+- The board is a public project of the factory's account, titled "{product} pipeline", linked to
+  the product repo. Its built-in Status field has one option per status, in the order
+  `transitions.yml` first names them. The project is public because the repo and its issues
+  already are, so Daniel sees it without being added. Owning it from the agent account means the
+  new scope reaches nothing of Daniel's.
+- The labels stay the only truth (ARCHITECTURE §4). The board mirrors them: every issue with a
+  `status:` label gets a card in that column, open or closed. A card moved by hand moves back at
+  the next sync. Issues without a status label and cards of other repos are left alone.
+- The tick syncs the board after the scheduler and again after its stages, so a long developer run
+  doesn't hide the scheduler's moves. A sync that fails is a line in the tick's log and never stops a
+  stage. `factory board --product P --create --apply` creates the board the first time;
+  without `--apply` it shows what would change.
+- The token's scopes are `public_repo` (or `repo`) plus, optionally, `project`, and nothing else.
+  `setup-github.sh` sorts the scopes before it checks them. `project` alone, `read:project`, and
+  `workflow` are refused.
+- GraphQL goes to `gh api graphql --input -` as JSON on stdin. Ids and titles are variables, never
+  arguments or query text.
+Consequences: closes the BUILD_PLAN Step 3 board item. Moves by `factory-commands` (Daniel's
+`/answer`, `/approve`) show at the next tick, up to 15 minutes later. Columns are the built-in
+Status field; GitHub's API can't create views, so the first time Daniel switches the project's
+view to Board once. With `project`, a leaked token could also edit the agent account's own
+projects; that is no more than its write access to the product repo already allows. Without the
+`project` scope, the tick logs "board: not synced" and works as before.
 
 ## Open decisions (resolve in the phase noted)
 
