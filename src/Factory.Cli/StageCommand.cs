@@ -24,6 +24,9 @@ namespace Factory.Cli;
 /// </summary>
 public static class StageCommand
 {
+    /// <summary>The exit code of a stage that didn't run yet and asks to be tried again soon: a review whose PR's CI still runs (ADR-036).</summary>
+    public const int Waits = 3;
+
     public static async Task<int> RunAsync(string role, Dictionary<string, string> o, CancellationToken cancellationToken)
     {
         var paths = FactoryPaths.Discover(o.GetValueOrDefault("root", Directory.GetCurrentDirectory()));
@@ -138,6 +141,22 @@ public static class StageCommand
         var runner = new IncusAgentRunner();
         var notifier = FactoryState.Notifier(http, Console.Error);
         var request = new StageRequest(role, product, issue, inputs, Labels: issueLabels, Title: issueTitle);
+
+        // ADR-036: a review reads only a PR whose checks passed; red CI goes back to the developer without a model run
+        if (pr is not null)
+        {
+            var checks = await PullRequestChecks.ReadAsync(gh!, product.MainRepo, pr.Number, cancellationToken);
+            switch (PullRequestChecks.State(checks))
+            {
+                case CiState.Pending:
+                    Console.Error.WriteLine($"{pr.Url}: CI still runs on the PR; the {role} waits for it");
+                    return Waits;
+                case CiState.Failed:
+                    return await SendBackForCiAsync(issueStage!, gh!, request, status!, pr, checks, o.ContainsKey("post"), notifier, cancellationToken);
+                default:
+                    break;
+            }
+        }
 
         // budgets.yml rate_limits.stage_runs_per_day: checked before any model runs (ADR-010)
         var limit = budgets.RateLimits.StageRunsPerDay;
@@ -358,6 +377,65 @@ public static class StageCommand
     /// move transitions.yml gives for the verdict; an approval moves nothing and waits for a human's
     /// merge. A push when it now waits for a human.
     /// </summary>
+    /// <summary>
+    /// Red CI on the factory's PR (ADR-036): the failed jobs' log tails go on the PR and the issue as the
+    /// latest review, and the issue moves back to in-dev like a review's <c>changes</c>, bounded by
+    /// review_rounds. No model runs, so it isn't a stage run against the daily limit.
+    /// </summary>
+    private static async Task<int> SendBackForCiAsync(IssueStage stage, IGh gh, StageRequest request, string from, PullRequestSnapshot pr,
+        IReadOnlyList<CiCheck> checks, bool post, INotifier? notifier, CancellationToken cancellationToken)
+    {
+        var repo = request.Product.MainRepo;
+        var failed = PullRequestChecks.Failed(checks);
+        var tails = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var check in failed.Take(PullRequestChecks.LoggedJobs))
+        {
+            if (PullRequestChecks.JobId(check.Link) is not { } job)
+            {
+                continue;
+            }
+
+            var log = await gh.RunAsync(repo, ["run", "view", "--job", job, "--log-failed", "--repo", repo], null, cancellationToken);
+            if (log.ExitCode == 0)
+            {
+                tails[check.Link] = PullRequestChecks.Tail(log.Stdout);
+            }
+        }
+
+        var comment = PullRequestChecks.SendBack(pr, failed, tails, request.Role);
+        var result = PullRequestChecks.ChangesResult();
+        var decision = stage.Decide(repo, request.Issue, from, request.Role, result);
+        if (decision.To is not { } to)
+        {
+            throw new InvalidOperationException($"transitions.yml has no move for a review's changes: {decision.Reason}");
+        }
+
+        var move = $"status:{from} → status:{to}{string.Concat(decision.Flags.Select(f => $" +{f}"))}";
+        if (!post)
+        {
+            Console.WriteLine(comment);
+            Console.Error.WriteLine($"CI failed; with --post: comment on {pr.Url} and {repo}#{request.Issue}, {move}");
+            return 0;
+        }
+
+        var posted = await gh.RunAsync(repo, ["pr", "comment", pr.Number.ToString(CultureInfo.InvariantCulture), "--repo", repo, "--body-file", "-"], comment, cancellationToken);
+        if (posted.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"gh pr comment failed: {SecretMasker.Mask(posted.Stderr.Trim())}");
+        }
+
+        await stage.ApplyAsync(repo, request.Issue, request.Role, from, decision, comment, cancellationToken);
+        Console.Error.WriteLine($"{pr.Url}: CI failed, sent back; {repo}#{request.Issue}: {move}");
+        if (to == TransitionRules.NeedsHuman)
+        {
+            var link = new Uri($"https://github.com/{repo}/issues/{request.Issue.ToString(CultureInfo.InvariantCulture)}");
+            var why = result with { Error = decision.Reason };
+            await FactoryState.NotifyAsync(notifier, Diagnosis.FromResult(request, why, "none").ToNotification(link, request.Issue, request.Title), Console.Error, cancellationToken);
+        }
+
+        return 0;
+    }
+
     private static async Task<int> FinishReviewAsync(ReviewRun review, StageRequest request, StageResult result, string from, PullRequestSnapshot pr,
         bool post, INotifier? notifier, string model, CancellationToken cancellationToken)
     {

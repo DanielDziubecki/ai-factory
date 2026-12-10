@@ -61,7 +61,8 @@ public static class TickCommand
         // stages that run at once write to one log: each line names its issue
         var output = IssueLines.Install();
 
-        var running = new Dictionary<int, (string Role, Task<bool> Run)>();
+        var running = new Dictionary<int, (string Role, Task<int> Run)>();
+        var waiting = new HashSet<int>();
         var ranAt = new Dictionary<int, string>();
         var failed = 0;
         var first = true;
@@ -141,14 +142,34 @@ public static class TickCommand
             using var poll = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var tick = Task.Delay(Poll, poll.Token);
             await Task.WhenAny(running.Values.Select(r => (Task)r.Run).Append(tick));
+            var polled = tick.IsCompletedSuccessfully;
             await poll.CancelAsync();
+            if (polled)
+            {
+                // a stage that asked to wait (a review waiting for CI, ADR-036) may run again a minute later
+                foreach (var issue in waiting)
+                {
+                    ranAt.Remove(issue);
+                }
+
+                waiting.Clear();
+            }
+
             foreach (var (issue, run) in running.Where(r => r.Value.Run.IsCompleted).ToList())
             {
                 running.Remove(issue);
-                changed = true;
-                if (!await run.Run)
+                switch (await run.Run)
                 {
-                    failed++;
+                    case 0:
+                        changed = true;
+                        break;
+                    case StageCommand.Waits:
+                        waiting.Add(issue);
+                        break;
+                    default:
+                        changed = true;
+                        failed++;
+                        break;
                 }
             }
 
@@ -216,8 +237,8 @@ public static class TickCommand
             : throw new InvalidOperationException($"gh issue list failed: {SecretMasker.Mask(list.Stderr.Trim())}");
     }
 
-    /// <summary>One stage on its own thread, its lines marked with the issue; false when it failed.</summary>
-    private static Task<bool> RunStageAsync(IssueLines output, string root, string product, int issue, string role, CancellationToken cancellationToken) =>
+    /// <summary>One stage on its own thread, its lines marked with the issue; its exit code, 1 when it threw.</summary>
+    private static Task<int> RunStageAsync(IssueLines output, string root, string product, int issue, string role, CancellationToken cancellationToken) =>
         Task.Run(async () =>
         {
             using var mark = output.For(issue);
@@ -230,14 +251,14 @@ public static class TickCommand
             };
             try
             {
-                return await StageCommand.RunAsync(role, stage, cancellationToken) == 0;
+                return await StageCommand.RunAsync(role, stage, cancellationToken);
             }
             catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException or HttpRequestException or IOException
                 or System.ComponentModel.Win32Exception)
             {
                 // one issue's failure doesn't stop the others; the next tick tries it again
                 Console.Error.WriteLine($"{role} failed: {ex.Message}");
-                return false;
+                return 1;
             }
         }, cancellationToken);
 
