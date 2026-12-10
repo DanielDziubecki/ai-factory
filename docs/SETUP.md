@@ -343,6 +343,18 @@ dotnet run --project src/Factory.Cli -- tick --product <product> --apply
 An issue whose last run had no valid output waits (the tick says so) until you run that stage by
 hand or move the issue; at the daily run limit the tick stops until tomorrow.
 
+**The tick from cron.** GitHub delays or skips schedules in a quiet repo (on 2026-12-09 the
+workflow ran three times in a day), so the VPS runs the tick itself every 15 minutes. As `dev`,
+`crontab -e` and add:
+
+```
+*/15 * * * * cd $HOME/src/ai-factory && bash -lc 'dotnet run --project src/Factory.Cli -- tick --product job-radar --apply' >> $HOME/.local/state/factory/tick.log 2>&1
+```
+
+The lock file keeps it to one tick at a time, so the workflow can stay as a backup and for runs by
+hand. Cron runs what is checked out: after a merge to `main`, `git pull` in `~/src/ai-factory`
+before the factory picks it up. To pause the factory, comment the line out.
+
 **Where the pipeline stands.** One command shows whether a tick runs now, today's stage runs
 against the daily limit, the open issues per status with the last thing that happened to each,
 what waits for you (a `needs-human` with its cause, or an approved review to merge), and the

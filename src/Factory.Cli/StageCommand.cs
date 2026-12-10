@@ -137,7 +137,7 @@ public static class StageCommand
 
         var runner = new IncusAgentRunner();
         var notifier = FactoryState.Notifier(http, Console.Error);
-        var request = new StageRequest(role, product, issue, inputs, Labels: issueLabels);
+        var request = new StageRequest(role, product, issue, inputs, Labels: issueLabels, Title: issueTitle);
 
         // budgets.yml rate_limits.stage_runs_per_day: checked before any model runs (ADR-010)
         var limit = budgets.RateLimits.StageRunsPerDay;
@@ -222,7 +222,9 @@ public static class StageCommand
             Console.Error.WriteLine($"needs a human: {result.Error}");
             // the diagnosis comes from the executor's own result: instant, and it doesn't wait for
             // Langfuse to ingest the trace (ADR-020); `factory diagnose --trace` reads Langfuse later
-            await FactoryState.NotifyAsync(notifier, Diagnosis.FromResult(request, result, model).ToNotification(null), Console.Error, cancellationToken);
+            await FactoryState.NotifyAsync(notifier, Diagnosis.FromResult(request, result, model).ToNotification(
+                request.Issue > 0 ? new Uri($"https://github.com/{request.Product.MainRepo}/issues/{request.Issue.ToString(CultureInfo.InvariantCulture)}") : null,
+                request.Issue > 0 ? request.Issue : null, request.Title), Console.Error, cancellationToken);
             return 1;
         }
 
@@ -316,7 +318,7 @@ public static class StageCommand
         Console.Error.WriteLine($"{repo}#{request.Issue}: commented, status:{from} → status:{to} +{IssueStage.InjectionLabel}");
         var link = new Uri($"https://github.com/{repo}/issues/{request.Issue.ToString(CultureInfo.InvariantCulture)}");
         var stopped = new Diagnosis(request.Product.Name, repo, request.Role, IssueStage.InjectionOutcome, null, verdict.Model ?? "jev", verdict.Reason, null, null, null, null, []);
-        await FactoryState.NotifyAsync(notifier, stopped.ToNotification(link), Console.Error, cancellationToken);
+        await FactoryState.NotifyAsync(notifier, stopped.ToNotification(link, request.Issue, request.Title), Console.Error, cancellationToken);
         return 0;
     }
 
@@ -345,7 +347,7 @@ public static class StageCommand
         {
             var link = new Uri($"https://github.com/{repo}/issues/{request.Issue.ToString(CultureInfo.InvariantCulture)}");
             var failed = new Diagnosis(request.Product.Name, repo, request.Role, DevelopmentRun.ChecksFailed, result.Attempts, model, outcome.Check.Reason, null, null, null, result.TraceId, []);
-            await FactoryState.NotifyAsync(notifier, failed.ToNotification(link), Console.Error, cancellationToken);
+            await FactoryState.NotifyAsync(notifier, failed.ToNotification(link, request.Issue, request.Title), Console.Error, cancellationToken);
         }
 
         return 0;
@@ -377,7 +379,7 @@ public static class StageCommand
         {
             var link = new Uri($"https://github.com/{repo}/issues/{request.Issue.ToString(CultureInfo.InvariantCulture)}");
             var why = decision.Note is null ? result : result with { Error = decision.Reason };
-            await FactoryState.NotifyAsync(notifier, Diagnosis.FromResult(request, why, model).ToNotification(link), Console.Error, cancellationToken);
+            await FactoryState.NotifyAsync(notifier, Diagnosis.FromResult(request, why, model).ToNotification(link, request.Issue, request.Title), Console.Error, cancellationToken);
         }
 
         return 0;
@@ -411,7 +413,7 @@ public static class StageCommand
         {
             var link = new Uri($"https://github.com/{repo}/issues/{request.Issue.ToString(CultureInfo.InvariantCulture)}");
             var why = decision.Note is null ? result : result with { Error = decision.Reason };
-            await FactoryState.NotifyAsync(notifier, Diagnosis.FromResult(request, why, model).ToNotification(link), Console.Error, cancellationToken);
+            await FactoryState.NotifyAsync(notifier, Diagnosis.FromResult(request, why, model).ToNotification(link, request.Issue, request.Title), Console.Error, cancellationToken);
         }
 
         return 0;
