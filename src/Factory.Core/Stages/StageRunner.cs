@@ -84,7 +84,20 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
             generation?.SetTag("gen_ai.prompt", SecretMasker.Mask(prompt));
             generation?.SetTag("attempt", attempt);
 
-            var result = await runner.RunAsync(call, cancellationToken);
+            AgentResult result;
+            try
+            {
+                result = await runner.RunAsync(call, cancellationToken);
+            }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
+            {
+                // Pi never started (a missing binary, E2BIG): record it, so the tick waits for a human
+                // instead of trying every 15 minutes
+                generation?.SetStatus(ActivityStatusCode.Error, "start failed");
+                return Finish(request, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId,
+                    $"couldn't start pi: {Tail(SecretMasker.Mask(ex.Message))}");
+            }
+
             if (result.TimedOut)
             {
                 generation?.SetStatus(ActivityStatusCode.Error, "timeout");
