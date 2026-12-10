@@ -343,6 +343,18 @@ dotnet run --project src/Factory.Cli -- tick --product <product> --apply
 An issue whose last run had no valid output waits (the tick says so) until you run that stage by
 hand or move the issue; at the daily run limit the tick stops until tomorrow.
 
+**Where the pipeline stands.** One command shows whether a tick runs now, today's stage runs
+against the daily limit, the open issues per status with the last thing that happened to each,
+what waits for you (a `needs-human` with its cause, or an approved review to merge), and the
+latest events:
+
+```bash
+dotnet run --project src/Factory.Cli -- status --product job-radar
+```
+
+`--events 30` shows more events. It only reads. For a stopped run, `diagnose --trace <id>` shows
+why.
+
 **Langfuse traces (ADR-015, ADR-020).** In your Langfuse project `ai-factory` (EU region, Hobby),
 under Settings → API Keys, create a key with the permission **Application** (it sends traces
 and can't read them) and an expiry of one year; the read-only Viewer key comes with
