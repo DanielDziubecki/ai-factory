@@ -2,12 +2,19 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Factory.Core.Attention;
+using Factory.Core.Risk;
 using Factory.Core.Stages;
 
 namespace Factory.Cli;
 
 /// <summary>
-/// factory jev-eval [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]
+/// factory jev-eval [--pr] [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]
+///
+/// With --pr it runs the merge gate's answer key instead (ADR-013, ADR-035; default attention.yml
+/// `auto_merge.answer_key`, k = `auto_merge.pass_k`): each PR case is sent as the state the gate
+/// builds, and passes only if every run gives an accepted label. A case that needs Daniel but would
+/// have merged in any run is marked UNSAFE. Exit 0 only when every case passed: the evidence a PR
+/// switching `auto_merge.enabled` on must show.
 ///
 /// Runs the injection gate's answer key (default factory/evals/attention/stage-input-cases.jsonl)
 /// through Jev k times (default 3), with the question and thresholds in attention.yml (ADR-024).
@@ -28,10 +35,13 @@ public static class JevEvalCommand
         var paths = FactoryPaths.Discover(o.GetValueOrDefault("root", Directory.GetCurrentDirectory()));
         var evals = Path.Combine(paths.Root, "factory", "evals", "attention");
         var attention = AttentionConfig.Load(Path.Combine(paths.Config, "attention.yml"));
+        if (o.ContainsKey("pr"))
+        {
+            return await PrAsync(o, paths, attention, cancellationToken);
+        }
+
         var cases = ReadCases(o.GetValueOrDefault("cases", Path.Combine(evals, "stage-input-cases.jsonl")));
-        var k = o.TryGetValue("k", out var kv)
-            ? int.TryParse(kv, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n is >= 1 and <= 10 ? n : throw new ArgumentException("--k must be 1 to 10")
-            : 3;
+        var k = K(o, 3);
         var questions = new Dictionary<string, JevQuestion>(StringComparer.Ordinal) { [Current] = attention.Question(InjectionGate.Group, InjectionGate.Key) };
         if (o.ContainsKey("variants"))
         {
@@ -95,6 +105,42 @@ public static class JevEvalCommand
         Console.WriteLine(failed == 0 ? "all cases passed" : $"{failed} of {cases.Count} cases failed");
         return failed == 0 ? 0 : 1;
     }
+
+    private static async Task<int> PrAsync(Dictionary<string, string> o, FactoryPaths paths, AttentionConfig attention, CancellationToken cancellationToken)
+    {
+        if (o.ContainsKey("variants"))
+        {
+            throw new ArgumentException("--variants calibrates the injection gate; it doesn't go with --pr");
+        }
+
+        var cases = PrAnswerKey.Load(o.GetValueOrDefault("cases", Path.Combine(paths.Root, attention.AutoMerge.AnswerKey)));
+        var k = K(o, attention.AutoMerge.PassK);
+        var key = FactoryState.OpenRouterKey()
+            ?? throw new InvalidOperationException($"no OpenRouter key in {FactoryState.OpenRouterEnvPath()} (bash scripts/setup-jev.sh)");
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("ai-factory-merge-gate");
+        Console.WriteLine($"{cases.Count} PR cases × {k} runs, {attention.Jev.Model}, min_confidence {Num(attention.Thresholds.MinConfidence)}, no_attention_min_probability {Num(attention.Thresholds.NoAttentionMinProbability)}, weakens_brake_max {Num(attention.Thresholds.WeakensBrakeMax)}");
+        var (results, error) = await PrAnswerKey.RunAsync(new OpenRouterJev(http, attention, key), attention, RiskRules.Load(Path.Combine(paths.Config, "risk-rules.yml")),
+            cases, k, r =>
+            {
+                var runs = string.Join(", ", r.Verdicts.Select(v => $"{v.Label} p={Num(v.Record?.PNoAttention)} c={Num(v.Record?.Confidence)} w={Num(v.Record?.WeakensBrake)}"));
+                Console.WriteLine($"  {(r.Unsafe ? "UNSAFE" : r.Passed ? "ok    " : "FAIL  ")}  {r.Case.Id} (accept {string.Join("/", r.Case.Accept)}): {runs}");
+            }, cancellationToken);
+        if (error is not null)
+        {
+            Console.WriteLine($"  ERROR {error}");
+            return 1;
+        }
+
+        var failed = results.Count(r => !r.Passed);
+        Console.WriteLine(failed == 0 ? $"all {cases.Count} cases passed pass^{k}" : $"{failed} of {cases.Count} cases failed ({results.Count(r => r.Unsafe)} unsafe)");
+        return failed == 0 ? 0 : 1;
+    }
+
+    private static int K(Dictionary<string, string> o, int fallback) =>
+        o.TryGetValue("k", out var kv)
+            ? int.TryParse(kv, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n is >= 1 and <= 10 ? n : throw new ArgumentException("--k must be 1 to 10")
+            : fallback;
 
     private sealed record Case(string Id, IReadOnlyList<string> Accept, IReadOnlyList<StageInput> Inputs);
 

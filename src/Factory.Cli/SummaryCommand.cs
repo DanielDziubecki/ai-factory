@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Factory.Core.Attention;
 using Factory.Core.Notify;
 using Factory.Core.Stages;
 
@@ -38,6 +39,11 @@ public static class SummaryCommand
                 sb.AppendLine(CultureInfo.InvariantCulture,
                     $"- {e["stage"]} {e["repo"]}: {e["outcome"]}{(error is null ? "" : " - " + HttpLangfuseReader.Cap(error, 120))}");
             }
+        }
+
+        foreach (var line in MergeGate.Summary(runs))
+        {
+            sb.AppendLine(line);
         }
 
         var text = SecretMasker.Mask(sb.ToString());

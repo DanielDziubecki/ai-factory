@@ -26,6 +26,18 @@ public sealed record StageEvent
     public string? TraceId { get; init; }
     public bool? InjectionSuspected { get; init; }
     public string? Error { get; init; }
+
+    /// <summary>The PR's head commit: the one a review approved, or the merge gate judged (ADR-035).</summary>
+    public string? HeadSha { get; init; }
+
+    /// <summary>The deterministic risk tier the merge gate computed.</summary>
+    public string? RiskTier { get; init; }
+
+    /// <summary>Why the merge gate decided as it did, in the factory's words (never PR text).</summary>
+    public string? Reason { get; init; }
+
+    /// <summary>Jev's answer to the merge gate's questions, for the daily summary (ADR-013).</summary>
+    public JevMergeRecord? Jev { get; init; }
 }
 
 /// <summary>
@@ -52,4 +64,15 @@ public sealed class EventLog(string path)
 
         File.AppendAllText(Path, JsonSerializer.Serialize(e, Json) + "\n");
     }
+}
+
+/// <summary>What Jev answered the merge gate: its label after the thresholds, and the numbers behind it.</summary>
+public sealed record JevMergeRecord
+{
+    public required string Model { get; init; }
+    public required string Label { get; init; }
+    public string? Choice { get; init; }
+    public double? PNoAttention { get; init; }
+    public double? Confidence { get; init; }
+    public double? WeakensBrake { get; init; }
 }

@@ -560,6 +560,7 @@ public sealed class ReviewRunTests : IDisposable
         var e = JsonNode.Parse(File.ReadAllLines(Events.Path).Single())!.AsObject();
         Assert.Equal("approve", e["outcome"]!.ToString());
         Assert.Equal(12, e["pr"]!.GetValue<int>());
+        Assert.Equal(Pr.HeadSha, e["head_sha"]!.ToString());   // the commit it approved: the merge gate merges only that (ADR-035)
         Assert.Null(e["to_status"]);   // not a move: the round count and the tick ignore it
         Assert.Null(e["model"]);       // not a run: the daily limit ignores it
         Assert.Empty(new SchemaValidator(Paths.Schemas).Validate("event.schema.json", e));
