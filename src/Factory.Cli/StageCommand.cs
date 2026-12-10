@@ -145,7 +145,7 @@ public static class StageCommand
         // ADR-036: a review reads only a PR whose checks passed; red CI goes back to the developer without a model run
         if (pr is not null)
         {
-            var checks = await PullRequestChecks.ReadAsync(gh!, product.MainRepo, pr.Number, cancellationToken);
+            var checks = await PullRequestChecks.ReadAsync(gh!, product.MainRepo, pr.HeadSha, cancellationToken);
             switch (PullRequestChecks.State(checks))
             {
                 case CiState.Pending:
