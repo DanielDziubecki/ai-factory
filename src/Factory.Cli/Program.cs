@@ -18,7 +18,8 @@ namespace Factory.Cli;
 /// factory status --product NAME [--events N] [--root DIR]                          (where the pipeline stands)
 /// factory board --product NAME [--create] [--apply] [--root DIR]                  (the GitHub Projects board, ADR-033)
 /// factory watch [--once]                                                          (the agents at work, live)
-/// factory jev-eval [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]   (ADR-024)
+/// factory jev-eval [--pr] [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]   (ADR-024, ADR-035)
+/// factory merge-gate --product NAME [--issue N] [--apply] [--root DIR]              (ADR-013, ADR-035)
 /// </summary>
 public static class Program
 {
@@ -48,6 +49,7 @@ public static class Program
                 "board" => await BoardCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "watch" => await WatchCommand.RunAsync(ParseOptions(args.Skip(1))),
                 "jev-eval" => await JevEvalCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
+                "merge-gate" => await MergeGateCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 _ => Usage(),
             };
         }
@@ -119,13 +121,14 @@ public static class Program
               factory status --product NAME [--events N] [--root DIR]
               factory board --product NAME [--create] [--apply] [--root DIR]
               factory watch [--once]
-              factory jev-eval [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]
+              factory jev-eval [--pr] [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]
+              factory merge-gate --product NAME [--issue N] [--apply] [--root DIR]
             """);
         return 2;
     }
 
     // options that take no value
-    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--post", "--dry-run", "--last", "--notify", "--apply", "--variants", "--create", "--once" };
+    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--post", "--dry-run", "--last", "--notify", "--apply", "--variants", "--create", "--once", "--pr" };
 
     private static Dictionary<string, string> ParseOptions(IEnumerable<string> args)
     {

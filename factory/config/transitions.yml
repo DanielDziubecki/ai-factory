@@ -30,15 +30,17 @@ transitions:
   - {from: in-dev,    to: needs-human, by: system,      on: checks_failed}         # the executor's own checks of the work (ADR-026)
   - {from: in-dev,    to: needs-human, by: system,      on: injection_suspected}   # the injection gate (ADR-024)
   - {from: in-review, to: in-dev,      by: reviewer,    on: changes, bound: review_rounds}
-  - {from: in-review, to: ready-to-merge, by: system,   on: checks_green_and_approved}
+  - {from: in-review, to: ready-to-merge, by: system,   on: checks_green_and_approved}   # the merge gate: approved at the head, checks green (ADR-035)
+  - {from: in-review, to: needs-human, by: system,      on: checks_failed}   # the merge gate: a check failed after the approval; /answer sends it back
+  - {from: in-review, to: needs-human, by: system,      on: not_mergeable}   # the merge gate: a conflict, or GitHub won't merge it
   - {from: in-review, to: needs-human, by: reviewer,    on: escalate}
 
-  # merge and deploy (no LLM decides these)
-  - {from: ready-to-merge, to: merged,      by: system, on: auto_merge}      # risk:low|medium and Jev's gate (ADR-013, attention.yml)
+  # merge and deploy (code decides these; Jev can only keep a merge for Daniel, ADR-035)
+  - {from: ready-to-merge, to: merged,      by: system, on: auto_merge}      # every brake holds and Jev says no_attention (ADR-013, ADR-035, attention.yml)
   - {from: in-review,      to: merged,      by: system, on: pr_merged}       # a human merged the factory's PR; the tick records it (ADR-032)
   - {from: ready-to-merge, to: merged,      by: system, on: pr_merged}
-  - {from: ready-to-merge, to: needs-human, by: system, on: attention}       # Jev or its fail-closed rules say Daniel should look
-  - {from: ready-to-merge, to: needs-human, by: system, on: high_risk}
+  - {from: ready-to-merge, to: needs-human, by: system, on: attention}       # not used by the merge gate: it holds the PR in
+  - {from: ready-to-merge, to: needs-human, by: system, on: high_risk}       # ready-to-merge with attention:needs-human (ADR-035)
   - {from: merged,         to: deployed,    by: system, on: deploy_healthy}
   - {from: merged,         to: needs-human, by: system, on: rollback_failed}
 
