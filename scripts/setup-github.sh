@@ -7,12 +7,12 @@
 #
 # What it does:
 #  1. ~/.config/factory/github.env (mode 600): asks for the agent account's classic token (not
-#     shown) and checks it: scope `public_repo` (or `repo`) only, not your own account, write but not admin on every
+#     shown) and checks it: scope `public_repo` (or `repo`), and `project` for the board (ADR-033), nothing else, not your own account, write but not admin on every
 #     registered product repo; shows when it expires
 #  2. every product's sandbox (products/*/sandbox.env): logs the agent out of GitHub and removes
 #     git's credential helper, so nothing in a sandbox can act on GitHub
 # Create the token as the agent account (ddagents-ai): Settings → Developer settings → Personal
-# access tokens → Tokens (classic), scope `public_repo` only (under `repo`), 90 days. Type it here only.
+# access tokens → Tokens (classic), scopes `public_repo` (under `repo`) and `project`, 90 days. Type it here only.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -33,7 +33,13 @@ valid_login() { [[ "$1" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$ ]]; }
 # Scopes from GitHub's X-OAuth-Scopes header are fine when they are exactly "public_repo"
 # (preferred: public repos only, so no private repo is reachable even by mistake) or "repo"
 # (for private product repos later): no workflow (it could change CI), no admin, no delete_repo.
-scopes_ok() { case "$(tr -d ' \r' <<<"$1")" in public_repo|repo) return 0 ;; *) return 1 ;; esac; }
+# Plus "project" for the board (ADR-033): it reaches only projects the account owns or is added to.
+# GitHub lists scopes in any order, so they are sorted before the check.
+scopes_ok() {
+    local sorted
+    sorted="$(tr -d ' \r' <<<"$1" | tr ',' '\n' | sed '/^$/d' | sort | paste -sd, -)"
+    case "$sorted" in public_repo|repo|project,public_repo|project,repo) return 0 ;; *) return 1 ;; esac
+}
 
 # A header's value from `curl -D` output (case-insensitive name).
 header_value() { tr -d '\r' <<<"$1" | awk -v n="$(tr '[:upper:]' '[:lower:]' <<<"$2")" -F': ' 'tolower($1) == n {print $2; exit}'; }
@@ -80,7 +86,7 @@ check_token() {
     scopes="$(header_value "$head" x-oauth-scopes)"
     expiry="$(header_value "$head" github-authentication-token-expiration)"
     [ -n "$login" ] || fail "GitHub didn't say whose token this is"
-    scopes_ok "$scopes" || fail "the token's scopes are '${scopes:-none}'; make a classic token with only 'public_repo'"
+    scopes_ok "$scopes" || fail "the token's scopes are '${scopes:-none}'; make a classic token with 'public_repo', and 'project' for the board"
     while read -r repo; do
         [ -n "$repo" ] || continue
         owner="${repo%%/*}"

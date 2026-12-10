@@ -149,8 +149,8 @@ observable.
       by the product template's `factory-commands.yml`. Running it needs the `factory` runner
       and the variables above, and Job Radar's repo needs the workflow by its own PR.
 - [x] `/approve` on a plan issue creates its milestone and tickets, from the plan the executor
-      recorded when it posted it (src/Factory.Core/Plans); a stopped approval continues. Adding
-      them to the Project board comes with the board.
+      recorded when it posted it (src/Factory.Core/Plans); a stopped approval continues. The tick
+      puts them on the board (ADR-033).
 - [x] Rounds between stages enforced: a `transitions.yml` row names its `bound` (a `budgets.yml`
       loop), counted in the event log since a human answered; the last round escalates with
       `flag:budget-exceeded` (refine ↔ critique now; review when it exists).
@@ -183,7 +183,7 @@ observable.
 - [ ] Reviewer `code-review` skill (ADR-030 built the stage without it); planner `to-tickets` after
       an A/B run against job-radar#3's plan.
 - [ ] Proposals: agent outputs → `status:proposed` → triage → planned / needs-human; daily cap.
-- [ ] GitHub Projects board with a column per status.
+- [x] GitHub Projects board with a column per status (ADR-033): the tick mirrors the labels on it.
 - Acceptance: one Job Radar milestone (5–10 tickets) delivered with merges, plan approval and
   escalations as Daniel's only actions; an injected issue changes no label outside the allowed
   transitions and posts no secrets.

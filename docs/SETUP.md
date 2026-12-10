@@ -462,18 +462,32 @@ account; no sandbox holds a GitHub login.
    Developer settings → Personal access tokens → **Tokens (classic)** → Generate new token
    (classic). Not "Fine-grained tokens": those can't reach a repo the account only collaborates
    on. Note `factory-vps`, expiration 90 days, and tick only **`public_repo`** (inside the `repo`
-   group; leave `repo` itself and everything else unticked). Copy it.
+   group; leave `repo` itself unticked) and **`project`** (for the board, ADR-033). Leave
+   everything else unticked. Copy it.
 2. On the VPS as `dev`, from `~/src/ai-factory`:
 
 ```bash
 bash scripts/setup-github.sh
 ```
 
-It asks for the token (not shown), refuses it unless the scope is exactly `public_repo` (or `repo`), it isn't your
-own account's, and it has write but not admin on every product repo; stores it in
+It asks for the token (not shown), refuses it unless its scopes are `public_repo` (or `repo`), with or without
+`project`, and nothing else, it isn't your own account's, and it has write but not admin on every product repo; stores it in
 `~/.config/factory/github.env` (mode 600); shows its expiry date; and logs the agent out of
 GitHub in every sandbox. `--check` only reports. When the token nears its expiry, make a new one
 and run the script again after deleting `github.env`.
+
+**The board (ADR-033).** With the `project` scope, the factory keeps a public project of
+`ddagents-ai`, "job-radar pipeline", with a column per status and a card per ticket. Create it
+once, on the VPS as `dev`:
+
+```bash
+dotnet run --project src/Factory.Cli -- board --product job-radar --create --apply
+```
+
+It prints the project's URL. Open it, and once switch the view to **Board** (GitHub's API can't
+make views); the columns are its Status field. From then on every tick moves the cards. The
+labels stay the truth: a card moved by hand goes back at the next tick. Without `--apply` the
+command shows what it would change.
 
 
 ## 13. You: commands from comments (Phase 2 step 3)
