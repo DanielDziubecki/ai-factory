@@ -76,6 +76,17 @@ public static class BoardPlan
         return moves;
     }
 
+    /// <summary>
+    /// The board's columns: what waits for Daniel first, then the pipeline in order, what was
+    /// rejected last.
+    /// </summary>
+    public static IReadOnlyList<string> Columns(IReadOnlyList<string> pipeline) =>
+    [
+        .. pipeline.Where(s => s == "needs-human"),
+        .. pipeline.Where(s => s is not ("needs-human" or "rejected")),
+        .. pipeline.Where(s => s == "rejected"),
+    ];
+
     /// <summary>Red where Daniel acts, green when done, gray when stopped, blue while the factory works.</summary>
     public static string Color(string status) => status switch
     {
@@ -121,27 +132,70 @@ public sealed class BoardSync(IGh gh, string owner)
         return new BoardState(id, Str(project, "url"), Str(field, "id"), options, await ItemsAsync(repo, id, cancellationToken));
     }
 
-    /// <summary>Creates the board, public (the repo is public), and links it to the repo.</summary>
+    /// <summary>
+    /// Creates the board, public (the repo is public). Not linked to the repo: GitHub links a project
+    /// only to repos of its own owner, and cards are added by issue id without a link.
+    /// </summary>
     public async Task CreateAsync(string repo, string title, CancellationToken cancellationToken)
     {
-        var parts = repo.Split('/');
         var ids = await QueryAsync(repo, """
-            query($login: String!, $owner: String!, $name: String!) {
-              user(login: $login) { id }
-              repository(owner: $owner, name: $name) { id }
-            }
-            """, new JsonObject { ["login"] = owner, ["owner"] = parts[0], ["name"] = parts[1] }, cancellationToken);
+            query($login: String!) { user(login: $login) { id } }
+            """, new JsonObject { ["login"] = owner }, cancellationToken);
         var created = await QueryAsync(repo, """
-            mutation($owner: ID!, $title: String!, $repo: ID!) {
-              createProjectV2(input: { ownerId: $owner, title: $title, repositoryId: $repo }) { projectV2 { id } }
+            mutation($owner: ID!, $title: String!) {
+              createProjectV2(input: { ownerId: $owner, title: $title }) { projectV2 { id } }
             }
-            """, new JsonObject { ["owner"] = Str(ids["user"]!, "id"), ["title"] = title, ["repo"] = Str(ids["repository"]!, "id") }, cancellationToken);
+            """, new JsonObject { ["owner"] = Str(ids["user"]!, "id"), ["title"] = title }, cancellationToken);
         var project = Str(created["createProjectV2"]!["projectV2"]!, "id");
         await QueryAsync(repo, """
             mutation($id: ID!, $about: String!) {
               updateProjectV2(input: { projectId: $id, public: true, shortDescription: $about }) { projectV2 { id } }
             }
             """, new JsonObject { ["id"] = project, ["about"] = $"Where every issue of {repo} stands; the factory mirrors the status labels here." }, cancellationToken);
+    }
+
+    public const string ViewName = "Pipeline";
+
+    /// <summary>
+    /// Makes sure the project opens as a board: a view in board layout (columns by Status, GitHub's
+    /// default for a board). A new project has one table view; it becomes the board. Returns what
+    /// it did, or null when a board view exists.
+    /// </summary>
+    public async Task<string?> EnsureBoardViewAsync(string repo, string projectId, bool apply, CancellationToken cancellationToken)
+    {
+        var data = await QueryAsync(repo, """
+            query($id: ID!) { node(id: $id) { ... on ProjectV2 { views(first: 20) { nodes { id name layout } } } } }
+            """, new JsonObject { ["id"] = projectId }, cancellationToken);
+        var views = data["node"]?["views"]?["nodes"]?.AsArray().Where(v => v is not null).Select(v => v!).ToList() ?? [];
+        if (views.Any(v => v["layout"]?.GetValue<string>() == "BOARD_LAYOUT"))
+        {
+            return null;
+        }
+
+        if (views.FirstOrDefault() is { } first)
+        {
+            if (apply)
+            {
+                await QueryAsync(repo, """
+                    mutation($view: ID!, $name: String!) {
+                      updateProjectV2View(input: { viewId: $view, name: $name, layout: BOARD_LAYOUT }) { clientMutationId }
+                    }
+                    """, new JsonObject { ["view"] = Str(first, "id"), ["name"] = ViewName }, cancellationToken);
+            }
+
+            return $"the view '{first["name"]?.GetValue<string>()}' becomes the board '{ViewName}'";
+        }
+
+        if (apply)
+        {
+            await QueryAsync(repo, """
+                mutation($project: ID!, $name: String!) {
+                  createProjectV2View(input: { projectId: $project, name: $name, layout: BOARD_LAYOUT }) { clientMutationId }
+                }
+                """, new JsonObject { ["project"] = projectId, ["name"] = ViewName }, cancellationToken);
+        }
+
+        return $"a board view '{ViewName}' is created";
     }
 
     public async Task SetOptionsAsync(string repo, string fieldId, IReadOnlyList<BoardOptionInput> options, CancellationToken cancellationToken)
