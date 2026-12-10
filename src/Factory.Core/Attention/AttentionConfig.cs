@@ -15,6 +15,8 @@ public sealed class AttentionConfig
     public string CommonInstructions { get; init; } = "";
     public Dictionary<string, Dictionary<string, JevQuestion>> Questions { get; init; } = [];
     public ThresholdsConfig Thresholds { get; init; } = new();
+    public AttentionLabels Labels { get; init; } = new();
+    public AutoMergeConfig AutoMerge { get; init; } = new();
 
     public static AttentionConfig Load(string path) => Parse(File.ReadAllText(path));
 
@@ -25,7 +27,7 @@ public sealed class AttentionConfig
         {
             config = new DeserializerBuilder()
                 .WithNamingConvention(UnderscoredNamingConvention.Instance)
-                .IgnoreUnmatchedProperties()   // the merge gate's sections are read elsewhere
+                .IgnoreUnmatchedProperties()   // `fail_closed` documents the order the code keeps
                 .Build()
                 .Deserialize<AttentionConfig>(yaml);
         }
@@ -65,6 +67,8 @@ public sealed class AttentionConfig
             throw new FormatException("attention.yml: thresholds.injection_min_confidence must be above 0 and at most 1");
         }
 
+        AutoMergeConfig.Check(config);
+
         return config;
     }
 
@@ -84,6 +88,12 @@ public sealed class JevConfig
 
     /// <summary>The most text one question sends; a longer state is not sent, and the gate fails closed.</summary>
     public int MaxStateChars { get; init; }
+
+    /// <summary>The most of a PR's diff the merge gate sends; a longer diff is cut, and a cut diff never merges (ADR-034).</summary>
+    public int MaxDiffChars { get; init; }
+
+    /// <summary>The checks that must have passed before a diff leaves the VPS for Jev (the secret scan, ADR-012).</summary>
+    public List<string> SendAfterChecks { get; init; } = [];
 }
 
 /// <summary>OpenRouter's provider routing: zero data retention and no fallback to another provider (ADR-012).</summary>
@@ -120,4 +130,100 @@ public sealed class ThresholdsConfig
     /// `injection_max` or it silently becomes the stricter threshold.
     /// </summary>
     public double InjectionMinConfidence { get; init; }
+}
+
+/// <summary>The labels Jev's answers become (ADR-012).</summary>
+public sealed class AttentionLabels
+{
+    public string NeedsHuman { get; init; } = "";
+    public string Fyi { get; init; } = "";
+}
+
+/// <summary>
+/// attention.yml <c>auto_merge</c> (ADR-013, ADR-034): whether, and for which products, a PR may
+/// merge without Daniel. <c>requires</c> states the gate's conditions so a reader sees them next to
+/// the switch; the code enforces them whatever the file says, and loading fails if the file asks
+/// for less (a high tier, a fork, red checks, no review, any answer but <c>no_attention</c>). It
+/// may ask for more: <c>risk_tier: [low]</c> keeps medium PRs for Daniel.
+/// </summary>
+public sealed class AutoMergeConfig
+{
+    public static readonly IReadOnlySet<string> Methods = new HashSet<string>(StringComparer.Ordinal) { "squash", "merge", "rebase" };
+
+    /// <summary>The kill switch for every product: off, nothing merges without Daniel.</summary>
+    public bool Enabled { get; init; }
+
+    /// <summary>The products whose PRs may merge without Daniel, each added on purpose; none by default.</summary>
+    public List<string> Products { get; init; } = [];
+
+    /// <summary>The factory's own repository: never merged this way, whatever a product registration says.</summary>
+    public string FactoryRepo { get; init; } = "";
+
+    /// <summary>`gh pr merge --squash|--merge|--rebase`, always with `--match-head-commit`.</summary>
+    public string Method { get; init; } = "";
+
+    public string AnswerKey { get; init; } = "";
+    public int PassK { get; init; }
+    public AutoMergeRequires Requires { get; init; } = new();
+
+    /// <summary>Whether the gate may merge this product's PRs: the switch is on and the product is listed.</summary>
+    public bool EnabledFor(string product) => Enabled && Products.Contains(product, StringComparer.Ordinal);
+
+    /// <summary>Whether owner/name is the factory's own repository. GitHub names ignore case.</summary>
+    public bool IsFactoryRepo(string repo) => string.Equals(FactoryRepo, repo, StringComparison.OrdinalIgnoreCase);
+
+    internal static void Check(AttentionConfig config)
+    {
+        var a = config.AutoMerge;
+        if (!a.FactoryRepo.Contains('/', StringComparison.Ordinal))
+        {
+            throw new FormatException("attention.yml: auto_merge.factory_repo must name the factory's repository (owner/name)");
+        }
+
+        if (!Methods.Contains(a.Method))
+        {
+            throw new FormatException("attention.yml: auto_merge.method must be squash, merge or rebase");
+        }
+
+        if (a.PassK is < 1 or > 10 || string.IsNullOrWhiteSpace(a.AnswerKey))
+        {
+            throw new FormatException("attention.yml: auto_merge needs an answer_key and a pass_k from 1 to 10");
+        }
+
+        var r = a.Requires;
+        var weaker = r.HeadRepo != "same" ? "head_repo must be same (never a fork)"
+            : r.RiskTier.Count == 0 || r.RiskTier.Any(t => t is not ("low" or "medium")) ? "risk_tier may hold only low and medium"
+            : r.RequiredChecks != "passed" ? "required_checks must be passed"
+            : r.CrossModelReview != "approved" ? "cross_model_review must be approved"
+            : r.JevAttention != "no_attention" ? "jev_attention must be no_attention"
+            : null;
+        if (weaker is not null)
+        {
+            throw new FormatException($"attention.yml: auto_merge.requires asks for less than ADR-013: {weaker}");
+        }
+
+        // the merge gate reads these, in a dry run too: any of them missing fails closed at load
+        var t = config.Thresholds;
+        var missing = config.Jev.MaxDiffChars <= 0 ? "jev.max_diff_chars"
+            : config.Jev.SendAfterChecks.Count == 0 ? "jev.send_after_checks"
+            : t.MinConfidence is <= 0 or > 1 ? "thresholds.min_confidence"
+            : t.NoAttentionMinProbability is <= 0.5 or > 1 ? "thresholds.no_attention_min_probability"
+            : t.WeakensBrakeMax is <= 0 or >= 0.5 ? "thresholds.weakens_brake_max"
+            : string.IsNullOrWhiteSpace(config.Labels.NeedsHuman) ? "labels.needs_human"
+            : null;
+        if (missing is not null)
+        {
+            throw new FormatException($"attention.yml: auto_merge needs {missing}");
+        }
+    }
+}
+
+/// <summary>The conditions ADR-013 lists, as attention.yml states them.</summary>
+public sealed class AutoMergeRequires
+{
+    public string HeadRepo { get; init; } = "";
+    public List<string> RiskTier { get; init; } = [];
+    public string RequiredChecks { get; init; } = "";
+    public string CrossModelReview { get; init; } = "";
+    public string JevAttention { get; init; } = "";
 }

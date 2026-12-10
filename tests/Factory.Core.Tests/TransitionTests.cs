@@ -30,6 +30,8 @@ public class TransitionRulesTests
     [InlineData("in-dev", "needs-human", "developer", "escalate")]
     [InlineData("in-review", "in-dev", "reviewer", "changes")]
     [InlineData("in-review", "ready-to-merge", "system", "checks_green_and_approved")]
+    [InlineData("in-review", "needs-human", "system", "checks_failed")]
+    [InlineData("in-review", "needs-human", "system", "not_mergeable")]
     [InlineData("in-review", "needs-human", "reviewer", "escalate")]
     [InlineData("ready-to-merge", "merged", "system", "auto_merge")]
     [InlineData("ready-to-merge", "needs-human", "system", "attention")]
@@ -45,6 +47,7 @@ public class TransitionRulesTests
     [InlineData("critique", "ready", "refiner", "approve")]       // the author can't approve its own spec
     [InlineData("in-review", "ready-to-merge", "reviewer", "checks_green_and_approved")] // only code decides merges
     [InlineData("ready-to-merge", "merged", "reviewer", "auto_merge")]
+    [InlineData("in-review", "merged", "system", "auto_merge")]           // the gate merges only from ready-to-merge
     [InlineData("in-dev", "in-review", "developer", "done")]      // right move, wrong outcome
     [InlineData("in-dev", "merged", "developer", "pr_opened")]
     [InlineData("deployed", "planned", "system", "picked")]

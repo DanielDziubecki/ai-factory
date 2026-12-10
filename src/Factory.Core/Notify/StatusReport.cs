@@ -55,7 +55,7 @@ public static class StatusReport
             }
         }
 
-        var waiting = withStatus.Where(i => i.Statuses is ["needs-human"] || Approved(byIssue, i)).OrderBy(i => i.Number).ToList();
+        var waiting = withStatus.Where(i => i.Statuses is ["needs-human"] || Approved(byIssue, i) || Held(i)).OrderBy(i => i.Number).ToList();
         sb.AppendLine();
         sb.AppendLine("waits for you:");
         if (waiting.Count == 0)
@@ -68,7 +68,8 @@ public static class StatusReport
             var e = byIssue.GetValueOrDefault(issue.Number);
             var why = Approved(byIssue, issue)
                 ? "the review approved its PR: merge it"
-                : e?["error"]?.ToString() is { Length: > 0 } error ? Line(SecretMasker.Mask(error), ErrorMax) : "see the issue's last comment";
+                : Held(issue) ? "the merge gate held its PR for you: " + Line(SecretMasker.Mask(e?["reason"]?.ToString() ?? "see the issue's last comment"), ErrorMax)
+                : (e?["error"] ?? e?["reason"])?.ToString() is { Length: > 0 } error ? Line(SecretMasker.Mask(error), ErrorMax) : "see the issue's last comment";
             sb.AppendLine(CultureInfo.InvariantCulture, $"  #{Num(issue.Number)} {Line(issue.Title, TitleMax)}: {why}");
         }
 
@@ -83,6 +84,10 @@ public static class StatusReport
 
         return sb.ToString();
     }
+
+    // the merge gate's hold (ADR-034): ready-to-merge with attention.yml's needs_human label
+    private static bool Held(StatusIssue issue) =>
+        issue.Statuses is ["ready-to-merge"] && issue.Labels.Contains("attention:needs-human", StringComparer.Ordinal);
 
     private static bool Approved(Dictionary<int, JsonObject> byIssue, StatusIssue issue) =>
         issue.Statuses is ["in-review"] && byIssue.GetValueOrDefault(issue.Number) is { } e
