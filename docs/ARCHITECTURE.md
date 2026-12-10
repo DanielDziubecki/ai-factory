@@ -94,10 +94,13 @@ Cap: `budgets.yml: proposals_per_day`.
   tickets and their dependencies come from the factory's plan records, never from issue text,
   so an issue the factory didn't create from a plan is never picked. Each move is an event
   (`stage: schedule`). Without `--apply` it only shows what it would do.
-* `factory tick` (ADR-023) drives the loop: every 15 minutes it runs the scheduler, then the
-  refiner on each issue in `refining` and the spec critic on each in `critique` (roles marked
-  `tick: true` in `models.yml`), one step per issue, one tick at a time, within the daily run
-  limit. An issue whose last run of that role failed waits for a human.
+* `factory tick` (ADR-023, ADR-032) drives the loop. Every 15 minutes it first moves the issues
+  whose factory PR a human merged to `merged`, then runs the scheduler, then the role that leaves
+  each open issue's status (roles marked `tick: true` in `models.yml`): refiner on `refining`,
+  spec critic on `critique`, reviewer on `in-review`, and developer on `in-dev`. The developer has
+  `tick_max: 1`, so it runs at most once per tick, after the others. One step per issue, one tick
+  at a time, within the daily run limit. An issue whose last run of that role failed waits for a
+  human, and so does one whose review approved: it waits for the merge.
 * Refiner (model A) writes the spec into the issue: acceptance criteria (Given/When/Then),
   test plan, affected modules, open questions, proposed risk tier
   (`schemas/refined-spec.schema.json`). `factory stage refiner --issue N [--post]` works only on
@@ -235,7 +238,7 @@ command posted while one runs and another waits cancels the waiting one.
 
 ```
 factory-tick.yml (schedule) on the self-hosted runner (one tick at a time)
-  → factory tick: scheduler, then per open issue whose status a tick role leaves
+  → factory tick: record human merges, scheduler, then per open issue whose status a tick role leaves
     → factory stage <name> --issue N --post
         1. load config + prompt + schema, and the role's skills that the issue's labels choose
            (ADR-028); common rules, role, skills and schema come before any input, a prefix the provider can cache
