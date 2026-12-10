@@ -859,3 +859,23 @@ Consequences: a PR reaches review only with green CI, and the developer fixes re
 Daniel. A send-back costs no stage run. The scan needs the gitleaks image in the sandbox's Docker
 (pulled through the proxy on first use) and adds seconds to a check. A developer's next round
 starts from main (ADR-026), so commits with a secret disappear from the PR when it is pushed again.
+
+## ADR-037 The tick puts back status labels a half-done move lost — accepted
+Context: on 2026-12-10, during GitHub's 500 errors, the spec critic approved job-radar#12. Its
+`gh issue edit` removed `status:critique` and failed to add `status:ready`; the event log recorded
+the move. The issue was left open with no status label, which no stage, scheduler or board column
+looks at, so it would have waited for good unless someone noticed. Daniel's go-ahead: repair it.
+Decision:
+- Each round, before it plans, the tick compares the open issues' status labels with the last move
+  the factory's event log records for each (`to_status`, a status `transitions.yml` knows). An
+  issue with no status label gets the recorded one back. An issue with several status labels, one
+  of them the recorded one, loses the others. An issue with exactly one status label is left
+  alone even when the log says otherwise: a human may have moved it. So is one the factory never
+  moved, and one a stage runs on now.
+- A repair is a `gh issue edit` and an event (`stage: status_repair`, `actor: system`,
+  `outcome: status_restored`), with no model: it isn't a stage run. The tick's plan skips repair
+  events when it looks for a stage's last word, so a repaired issue that waited for a human merge
+  still waits. A failed repair is a line in the log; the next round tries again.
+Consequences: a GitHub error during a label move costs a round, not an issue. To take an issue out
+of the pipeline, a human closes it or moves it to `needs-human`; removing its status label no
+longer does, because the tick puts it back.

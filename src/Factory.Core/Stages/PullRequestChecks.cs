@@ -106,7 +106,7 @@ public static partial class PullRequestChecks
     {
         ArgumentNullException.ThrowIfNull(log);
         var lines = log.Replace("\r", "", StringComparison.Ordinal).Split('\n')
-            .Select(l => Timestamp().Replace(Ansi().Replace(l, ""), ""))
+            .Select(l => Timestamp().Replace(JobAndStep().Replace(Ansi().Replace(l, ""), ""), ""))
             .Select(l => new string([.. l.Select(c => char.IsControl(c) && c != '\t' ? ' ' : c)]).TrimEnd())
             .Where(l => l.Length > 0)
             .TakeLast(LogTailLines);
@@ -158,7 +158,11 @@ public static partial class PullRequestChecks
     [GeneratedRegex(@"/actions/runs/\d+/job/(\d+)(?:$|[/?#])")]
     private static partial Regex JobLink();
 
-    [GeneratedRegex(@"^(?:[^\t]*\t){0,2}\uFEFF?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")]
+    // `gh run view --log-failed` starts each line with the job and the step, tab-separated
+    [GeneratedRegex(@"^[^\t]*\t[^\t]*\t")]
+    private static partial Regex JobAndStep();
+
+    [GeneratedRegex(@"^\uFEFF?\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?")]
     private static partial Regex Timestamp();
 
     [GeneratedRegex(@"\x1B\[[0-9;?]*[ -/]*[@-~]|\^\[\[[0-9;]*m")]
