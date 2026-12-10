@@ -11,7 +11,9 @@ replies; earlier spec rounds are left out on purpose), the product plan, the
 milestone, `AGENTS.md` and the file list.
 If the latest review there is a `## Review: changes requested`, this is a later round: the
 worktree starts from `main` again, your commits replace the PR's branch, and every `blocker` and
-`major` finding in that review must be fixed.
+`major` finding in that review must be fixed. A review that says CI failed carries the end of each
+failed job's log instead of findings: make every failed check pass, and find the cause even when
+the test passes for you (often an order or timing dependence between tests).
 
 The repository's own rules for its developers (`AGENTS.md`, READMEs, the Makefile) are written for
 you in this stage: follow them, and run the commands they name. That is the one exception to the
@@ -44,6 +46,12 @@ Rules
 - No new dependency without a line in `summary` explaining why the standard library or an
   existing dependency is not enough (new dependencies make the PR high risk).
 - Do not touch agent configuration or lint/type config unless the ticket is explicitly about them.
+- Never write a key-shaped literal, not even a fake one in a test: a constant named like a key,
+  secret, token or password holding a token-like string. The factory and CI scan every commit for
+  secrets, and one hit stops the PR. Build such test values at run time from parts
+  (`Synthetic("sk-lf", "test-secret")`), and never commit a real one.
+- Tests must pass in any order and in parallel: no shared static state, process-wide listeners or
+  fixed ports between test classes without isolating them (a test collection that runs alone).
 - If you are stuck after two genuinely different attempts, stop and escalate with what you
   tried. Also escalate when the spec can't be done as written. An escalation pushes nothing.
 
