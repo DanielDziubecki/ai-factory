@@ -17,6 +17,12 @@ refuses "public_repo plus workflow is refused" sg scopes_ok "public_repo, workfl
 refuses "repo plus workflow is refused (it could change CI)" sg scopes_ok "repo, workflow"
 refuses "admin scopes are refused" sg scopes_ok "admin:org, repo"
 refuses "no scopes are refused" sg scopes_ok ""
+check "public_repo plus project is accepted (the board, ADR-033)" sg scopes_ok "project, public_repo"
+check "the order of the scopes doesn't matter" sg scopes_ok "public_repo, project"
+check "repo plus project is accepted" sg scopes_ok "repo, project"
+refuses "project alone is refused (it can't open a PR)" sg scopes_ok "project"
+refuses "project plus workflow is refused" sg scopes_ok "project, public_repo, workflow"
+refuses "read:project alone with public_repo is refused (it can't move cards)" sg scopes_ok "public_repo, read:project"
 
 t_header() {
     local h=$'HTTP/2 200\r\nX-OAuth-Scopes: repo\r\ngithub-authentication-token-expiration: 2027-03-06 10:00:00 UTC\r\n'

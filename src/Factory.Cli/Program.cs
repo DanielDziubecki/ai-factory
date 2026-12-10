@@ -16,6 +16,7 @@ namespace Factory.Cli;
 /// factory schedule --product NAME [--apply] [--root DIR]                              (planned → refining)
 /// factory tick --product NAME [--repo R] [--apply] [--root DIR]                     (ADR-023)
 /// factory status --product NAME [--events N] [--root DIR]                          (where the pipeline stands)
+/// factory board --product NAME [--create] [--apply] [--root DIR]                  (the GitHub Projects board, ADR-033)
 /// factory jev-eval [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]   (ADR-024)
 /// </summary>
 public static class Program
@@ -43,6 +44,7 @@ public static class Program
                 "schedule" => await ScheduleCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "tick" => await TickCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "status" => await StatusCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
+                "board" => await BoardCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "jev-eval" => await JevEvalCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 _ => Usage(),
             };
@@ -113,6 +115,7 @@ public static class Program
               factory schedule --product NAME [--apply] [--root DIR]
               factory tick --product NAME [--repo OWNER/NAME] [--apply] [--root DIR]
               factory status --product NAME [--events N] [--root DIR]
+              factory board --product NAME [--create] [--apply] [--root DIR]
               factory jev-eval [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]
             """);
         return 2;

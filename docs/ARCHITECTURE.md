@@ -74,8 +74,8 @@ Input: `docs/PRODUCT_PLAN.md` in the product repo.
    approval that stops halfway says so, and the next `/approve` continues without creating a
    ticket twice. Then the plan issue is closed and loses its status label, and the reply lists
    the tickets by number and key. A plan whose planner reported an injection attempt
-   (`injection_suspected`, also labelled `flag:injection-suspected`) can't be approved. Adding
-   the tickets to the Project board comes with the board.
+   (`injection_suspected`, also labelled `flag:injection-suspected`) can't be approved. The tick
+   puts the tickets on the board (ADR-033).
 
 ### 3.2 Discovered work (agent proposals)
 Any agent may output `proposals[]`. Each becomes an issue with `status:proposed`,

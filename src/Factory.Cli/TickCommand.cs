@@ -65,6 +65,10 @@ public static class TickCommand
             }
         }
 
+        // the board shows the scheduler's moves before a long stage runs, and every move after it (ADR-033)
+        var board = new BoardSync(gh, tokens.Login);
+        await SyncBoardAsync(board, product, rules, apply, cancellationToken);
+
         var list = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "open", "--limit", "1000", "--json", "number,labels"], null, cancellationToken);
         if (list.ExitCode != 0)
         {
@@ -129,7 +133,25 @@ public static class TickCommand
             Console.Error.WriteLine("nothing ran; --apply runs them");
         }
 
+        if (steps.Any(s => s.Role is not null))
+        {
+            await SyncBoardAsync(board, product, rules, apply, cancellationToken);
+        }
+
         return failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>The board only mirrors the labels: a failure is a line in the log, never a stopped tick.</summary>
+    private static async Task SyncBoardAsync(BoardSync board, ProductRegistration product, TransitionRules rules, bool apply, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await BoardCommand.SyncAsync(board, product, rules, apply, Console.Out, cancellationToken);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or IOException or System.ComponentModel.Win32Exception)
+        {
+            Console.Error.WriteLine($"board: not synced, {ex.Message}");
+        }
     }
 
     private static string Num(int n) => n.ToString(CultureInfo.InvariantCulture);
