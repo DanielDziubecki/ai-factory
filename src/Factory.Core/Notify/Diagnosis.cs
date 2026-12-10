@@ -64,11 +64,25 @@ public sealed record Diagnosis(
             observations);
     }
 
-    /// <summary>For the phone: short, plain, and only what it takes to know whether to look now.</summary>
-    public Notification ToNotification(Uri? link)
+    public const int IssueTitleCap = 100;
+
+    /// <summary>
+    /// For the phone: short, plain, and what it takes to act without opening anything else: which
+    /// issue, why it waits, and what to answer. The issue's title is GitHub text, so it is one line,
+    /// capped and masked; the model's answer never goes (ntfy.sh is a public server).
+    /// </summary>
+    public Notification ToNotification(Uri? link, int? issue = null, string? issueTitle = null)
     {
         var body = new StringBuilder();
-        body.Append(CultureInfo.InvariantCulture, $"{Role} for {Product}: {Outcome}");
+        var tag = issue is { } n ? $"#{n.ToString(CultureInfo.InvariantCulture)} " : "";
+        if (issue is not null && !string.IsNullOrWhiteSpace(issueTitle))
+        {
+            body.AppendLine(CultureInfo.InvariantCulture, $"{tag}{OneLine(issueTitle, IssueTitleCap)}");
+        }
+
+        // a stage can end "done" and still leave the issue to a human (a loop out of rounds): then the
+        // cause says why, and "done" would only mislead
+        body.Append(Outcome == "done" ? $"{Role} for {Product}: ran" : $"{Role} for {Product}: {Outcome}");
         if (Attempts is not null)
         {
             body.Append(CultureInfo.InvariantCulture, $" after {Attempts} attempt(s)");
@@ -80,6 +94,13 @@ public sealed record Diagnosis(
             body.AppendLine(CultureInfo.InvariantCulture, $"Cause: {HttpLangfuseReader.Cap(Cause, 600)}");
         }
 
+        if (issue is not null && Outcome != "budget_exceeded")
+        {
+            body.AppendLine(Outcome == "escalate"
+                ? "Do: answer on the issue with /answer <your answer>, or /reject <reason>."
+                : "Do: on the issue, /answer <what to do> sends it back, /reject <reason> stops it.");
+        }
+
         if (TraceId is not null)
         {
             body.AppendLine(CultureInfo.InvariantCulture, $"Trace: {TraceId}");
@@ -88,12 +109,24 @@ public sealed record Diagnosis(
 
         var title = Outcome switch
         {
-            "escalate" => $"Question from {Role} ({Product})",
+            "escalate" => $"{tag}Question from {Role} ({Product})",
             "budget_exceeded" => $"Factory stopped: daily run limit ({Product})",
-            _ => $"{Role} needs you ({Product})",
+            _ => $"{tag}{Role} needs you ({Product})",
         };
         return new Notification(title, SecretMasker.Mask(body.ToString()), Urgency.High, link,
             Outcome == "escalate" ? ["question"] : ["warning"]);
+    }
+
+    private static string OneLine(string text, int cap)
+    {
+        var flat = new StringBuilder(text.Length);
+        foreach (var c in text)
+        {
+            flat.Append(char.IsControl(c) ? ' ' : c);
+        }
+
+        var line = flat.ToString().Trim();
+        return line.Length <= cap ? line : string.Concat(line.AsSpan(0, cap - 1), "…");
     }
 
     /// <summary>The full diagnosis, for the terminal, an issue comment or the factory-ops role.</summary>
