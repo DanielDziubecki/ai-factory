@@ -85,7 +85,10 @@ public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceCo
     /// A fresh worktree on the issue's branch from origin/main, with the factory's account as the
     /// commits' author (the sandbox has no git identity); returns main's commit it starts from.
     /// </summary>
-    public async Task<string> PrepareAsync(ProductRegistration product, Workspace w, string login, CancellationToken cancellationToken)
+    public Task<string> PrepareAsync(ProductRegistration product, Workspace w, string login, CancellationToken cancellationToken) =>
+        SandboxGit.SerialAsync(() => PrepareAloneAsync(product, w, login, cancellationToken), cancellationToken);
+
+    private async Task<string> PrepareAloneAsync(ProductRegistration product, Workspace w, string login, CancellationToken cancellationToken)
     {
         var box = product.Sandbox;
         await RequireAsync(box, ["git", "-C", w.RepoDir, "config", "user.name", login], "git config user.name", cancellationToken);
@@ -158,9 +161,12 @@ public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceCo
         await sandbox.PullAsync(box, w.Bundle, local, cancellationToken);
         try
         {
-            await RequireLocalAsync(["-C", bare, "fetch", "-q", "--no-tags", publicUrl, "+refs/heads/main:refs/heads/main"], "git fetch of main", cancellationToken);
-            await RequireLocalAsync(["-C", bare, "bundle", "verify", "-q", local], "git bundle verify", cancellationToken);
-            await RequireLocalAsync(["-C", bare, "fetch", "-q", "--no-tags", local, $"+refs/heads/{w.Branch}:refs/heads/{w.Branch}"], "git fetch of the bundle", cancellationToken);
+            await SandboxGit.SerialAsync(async () =>
+            {
+                await RequireLocalAsync(["-C", bare, "fetch", "-q", "--no-tags", publicUrl, "+refs/heads/main:refs/heads/main"], "git fetch of main", cancellationToken);
+                await RequireLocalAsync(["-C", bare, "bundle", "verify", "-q", local], "git bundle verify", cancellationToken);
+                await RequireLocalAsync(["-C", bare, "fetch", "-q", "--no-tags", local, $"+refs/heads/{w.Branch}:refs/heads/{w.Branch}"], "git fetch of the bundle", cancellationToken);
+            }, cancellationToken);
         }
         finally
         {
@@ -425,5 +431,39 @@ public sealed class DevelopmentRun(TransitionRules rules, IssueStage stage, IGh 
         }
 
         return create.Stdout.Trim().Split('\n')[^1].Trim();
+    }
+}
+
+/// <summary>
+/// One git setup at a time in a product's sandbox clone and the executor's bare repositories:
+/// stages that run at once (ADR-034) share them, and git's lock files fail a second writer
+/// instead of making it wait.
+/// </summary>
+public static class SandboxGit
+{
+    private static readonly SemaphoreSlim Gate = new(1, 1);
+
+    public static async Task<T> SerialAsync<T>(Func<Task<T>> work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        await Gate.WaitAsync(cancellationToken);
+        try
+        {
+            return await work();
+        }
+        finally
+        {
+            Gate.Release();
+        }
+    }
+
+    public static Task SerialAsync(Func<Task> work, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        return SerialAsync(async () =>
+        {
+            await work();
+            return true;
+        }, cancellationToken);
     }
 }

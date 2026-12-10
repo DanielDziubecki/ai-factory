@@ -5,7 +5,7 @@
 | Component | Runs where | Responsibility |
 | --- | --- | --- |
 | GitHub (public repos, ADR-014; private evals repo) | GitHub | System of record: issues = tickets, labels = state, PRs = deliverables, Projects = board |
-| Factory runner | VPS, self-hosted GitHub Actions runner (label `factory`) | Runs `factory-tick.yml` every 15 minutes (stages, ADR-023) and `factory-commands.yml` on comments |
+| Factory runner | VPS, self-hosted GitHub Actions runner (label `factory`) | Runs `factory tick` from cron every two minutes (stages, ADR-023, ADR-034), `factory-tick.yml` by hand, and `factory-commands.yml` on comments |
 | Stage executor (`factory stage`, Phase 2 step 1) | VPS, outside every sandbox, as the factory's user (ADR-017) | Loads role prompt, schema and config; runs the model work inside the product's sandbox (`incus exec … pi -p`); validates the output; writes the event log and the Langfuse trace; moves the label |
 | Agent harness | VPS, inside the product's Incus sandbox (ADR-011) | Pi headless (`pi -p --mode json`) with the `claude-code` and `openai-codex` providers on Daniel's subscriptions (ADR-010); Locus for develop/review/iterate (O-5) |
 | Network allowlist | VPS (tinyproxy + Incus ACL) | Sandboxes reach only allowlisted hosts (ADR-011) |
@@ -95,13 +95,14 @@ Cap: `budgets.yml: proposals_per_day`.
   tickets and their dependencies come from the factory's plan records, never from issue text,
   so an issue the factory didn't create from a plan is never picked. Each move is an event
   (`stage: schedule`). Without `--apply` it only shows what it would do.
-* `factory tick` (ADR-023, ADR-032) drives the loop. Every 15 minutes it first moves the issues
+* `factory tick` (ADR-023, ADR-032, ADR-034) drives the loop. From cron every two minutes it first moves the issues
   whose factory PR a human merged to `merged`, then runs the scheduler, then the role that leaves
   each open issue's status (roles marked `tick: true` in `models.yml`): refiner on `refining`,
   spec critic on `critique`, reviewer on `in-review`, and developer on `in-dev`. The developer has
-  `tick_max: 1`, so it runs at most once per tick, after the others. One step per issue, one tick
-  at a time, within the daily run limit. An issue whose last run of that role failed waits for a
-  human, and so does one whose review approved: it waits for the merge. Last, for a product
+  `tick_max: 1`, so one runs at a time, after the others. Stages on different issues run at once (up
+  to `tick_parallel`), one stage per issue at a time; when a stage ends, and every minute, the tick
+  looks again and starts what is next. One tick at a time, within the daily run limit. An issue whose last run of that role failed waits for a
+  human, and so does one whose review approved: it waits for the merge. Each round, for a product
   attention.yml lets merge without Daniel, the merge gate (ADR-035, §3.6).
 * Refiner (model A) writes the spec into the issue: acceptance criteria (Given/When/Then),
   test plan, affected modules, open questions, proposed risk tier

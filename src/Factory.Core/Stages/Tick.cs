@@ -37,6 +37,16 @@ public sealed record OpenIssue(int Number, IReadOnlyList<string> Labels)
 public sealed record TickStep(int Issue, string? Role, string Reason);
 
 /// <summary>
+/// What a looping tick (ADR-034) is in the middle of: the stage running on each issue, the status
+/// each issue had when its last run in this tick started, and how many stages may run at once.
+/// </summary>
+public sealed record TickState(IReadOnlyDictionary<int, string> Running, IReadOnlyDictionary<int, string> RanAt, int Parallel)
+{
+    /// <summary>A tick that runs nothing yet, with no cap but the roles' own <c>tick_max</c>.</summary>
+    public static TickState Idle { get; } = new(new Dictionary<int, string>(), new Dictionary<int, string>(), int.MaxValue);
+}
+
+/// <summary>
 /// What one tick runs (ADR-023): for each open issue whose one status a role moves from in
 /// transitions.yml, that role, if models.yml lets the tick run it (`tick: true`, `input: issue` or `pr`), roles with `tick_max` last and only up to it (ADR-032).
 /// Statuses only humans or the system leave are not the tick's. The plan reads the issues GitHub
@@ -52,8 +62,9 @@ public static class Tick
     /// <summary>The outcome a review that approves records, with no move (ADR-030).</summary>
     public const string Approved = "approve";
 
-    public static IReadOnlyList<TickStep> Plan(string repo, IReadOnlyList<OpenIssue> issues, TransitionRules rules, ModelsConfig models, EventReader history)
+    public static IReadOnlyList<TickStep> Plan(string repo, IReadOnlyList<OpenIssue> issues, TransitionRules rules, ModelsConfig models, EventReader history, TickState? state = null)
     {
+        state ??= TickState.Idle;
         var tickRoles = models.Roles.Where(r => r.Value.Tick && r.Value.ReadsIssue).Select(r => r.Key).ToHashSet(StringComparer.Ordinal);
         var events = history.All().Where(e => e["repo"]?.ToString() == repo).ToList();
         var steps = new List<TickStep>();
@@ -83,6 +94,19 @@ public static class Tick
             }
 
             var role = roles[0];
+            if (state.Running.TryGetValue(issue.Number, out var busy))
+            {
+                steps.Add(new(issue.Number, null, $"its {busy} run is still going"));
+                continue;
+            }
+
+            // a run that didn't move the issue doesn't run again in the same tick: no loop on a stuck stage
+            if (state.RanAt.TryGetValue(issue.Number, out var ranAt) && ranAt == statuses[0])
+            {
+                steps.Add(new(issue.Number, null, $"its run in this tick left it in status:{ranAt}; the next tick looks again"));
+                continue;
+            }
+
             var last = events.LastOrDefault(e => e["issue"] is JsonValue n && n.TryGetValue<int>(out var number) && number == issue.Number);
             if (last is not null && last["model"] is not null && last["stage"]?.ToString() == role && last["outcome"]?.ToString() == FailedRun)
             {
@@ -100,28 +124,44 @@ public static class Tick
             steps.Add(new(issue.Number, role, $"status:{statuses[0]}"));
         }
 
-        return Limit(steps, models);
+        return Limit(steps, models, state);
     }
 
     /// <summary>
-    /// Roles with <c>tick_max</c> (ADR-032) run after every role without one, and only up to their
-    /// limit, in issue order; the rest of their issues wait for the next tick.
+    /// Roles with <c>tick_max</c> (ADR-032) come after every role without one and run at most that
+    /// many at once, counting the ones already running (ADR-034); all roles together run at most
+    /// <see cref="TickState.Parallel"/> at once. The rest wait, in issue order, for a run to end.
     /// </summary>
-    private static List<TickStep> Limit(List<TickStep> steps, ModelsConfig models)
+    private static List<TickStep> Limit(List<TickStep> steps, ModelsConfig models, TickState state)
     {
         int? MaxOf(string? role) => role is null ? null : models.Roles[role].TickMax;
-        var started = new Dictionary<string, int>(StringComparer.Ordinal);
-        var limited = new List<TickStep>();
-        foreach (var step in steps.Where(s => MaxOf(s.Role) is not null))
+        var perRole = state.Running.Values.GroupBy(r => r, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        var free = Math.Max(0, state.Parallel - state.Running.Count);
+        var ordered = steps.Where(s => s.Role is not null && MaxOf(s.Role) is null)
+            .Concat(steps.Where(s => MaxOf(s.Role) is not null))
+            .ToList();
+        var result = new List<TickStep>(steps.Where(s => s.Role is null));
+        foreach (var step in ordered)
         {
             var role = step.Role!;
-            var max = MaxOf(role)!.Value;
-            var n = started.GetValueOrDefault(role);
-            limited.Add(n < max ? step : step with { Role = null, Reason = $"this tick already runs {Num(max)} {role} run(s) (models.yml tick_max); the next tick takes it" });
-            started[role] = n + 1;
+            var n = perRole.GetValueOrDefault(role);
+            if (MaxOf(role) is { } max && n >= max)
+            {
+                result.Add(step with { Role = null, Reason = $"{Num(max)} {role} run(s) already go (models.yml tick_max); it starts when one ends" });
+            }
+            else if (free == 0)
+            {
+                result.Add(step with { Role = null, Reason = $"{Num(state.Parallel)} stage(s) already run (budgets.yml rate_limits.tick_parallel); it starts when one ends" });
+            }
+            else
+            {
+                result.Add(step);
+                perRole[role] = n + 1;
+                free--;
+            }
         }
 
-        return [.. steps.Where(s => MaxOf(s.Role) is null), .. limited];
+        return result;
     }
 
     private static string Num(int n) => n.ToString(CultureInfo.InvariantCulture);
