@@ -27,6 +27,14 @@ public sealed class BoardTests
     }
 
     [Fact]
+    public void What_waits_for_Daniel_comes_first_and_rejected_last()
+    {
+        Assert.Equal(
+            ["needs-human", "proposed", "planned", "refining", "merged", "rejected"],
+            BoardPlan.Columns(["proposed", "planned", "rejected", "needs-human", "refining", "merged"]));
+    }
+
+    [Fact]
     public void Columns_already_right_change_nothing()
     {
         Assert.Null(BoardPlan.Options(Order, [.. Order.Select((s, i) => new BoardOption($"o{i}", s))]));
@@ -131,6 +139,28 @@ public sealed class BoardTests
         Assert.Equal("I9", set["item"]!.GetValue<string>());
         Assert.Equal("o2", set["option"]!.GetValue<string>());
         Assert.Equal("F1", set["field"]!.GetValue<string>());
+    }
+
+    // the first board opened as a table: GitHub gives a new project one table view
+    [Fact]
+    public async Task A_projects_table_view_becomes_the_board_once()
+    {
+        var gh = new Gh("""{"data":{"node":{"views":{"nodes":[{"id":"V1","name":"View 1","layout":"TABLE_LAYOUT"}]}}}}""", """{"data":{"updateProjectV2View":{"clientMutationId":null}}}""");
+
+        var did = await new BoardSync(gh, "bot").EnsureBoardViewAsync("me/shop", "P1", apply: true, CancellationToken.None);
+
+        Assert.Equal("the view 'View 1' becomes the board 'Pipeline'", did);
+        Assert.Equal(2, gh.Calls.Count);
+        Assert.Contains("BOARD_LAYOUT", JsonNode.Parse(gh.Calls[1].Stdin!)!["query"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Equal("V1", JsonNode.Parse(gh.Calls[1].Stdin!)!["variables"]!["view"]!.GetValue<string>());
+
+        var already = new Gh("""{"data":{"node":{"views":{"nodes":[{"id":"V1","name":"Pipeline","layout":"BOARD_LAYOUT"}]}}}}""");
+        Assert.Null(await new BoardSync(already, "bot").EnsureBoardViewAsync("me/shop", "P1", apply: true, CancellationToken.None));
+        Assert.Single(already.Calls);
+
+        var dry = new Gh("""{"data":{"node":{"views":{"nodes":[]}}}}""");
+        Assert.Equal("a board view 'Pipeline' is created", await new BoardSync(dry, "bot").EnsureBoardViewAsync("me/shop", "P1", apply: false, CancellationToken.None));
+        Assert.Single(dry.Calls);   // without --apply, only the look
     }
 
     [Fact]

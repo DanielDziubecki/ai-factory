@@ -122,7 +122,7 @@ public static class Program
     }
 
     // options that take no value
-    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--post", "--dry-run", "--last", "--notify", "--apply", "--variants" };
+    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--post", "--dry-run", "--last", "--notify", "--apply", "--variants", "--create" };
 
     private static Dictionary<string, string> ParseOptions(IEnumerable<string> args)
     {

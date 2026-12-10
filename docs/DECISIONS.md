@@ -695,8 +695,9 @@ lists it. `factory status` answers the same question in a terminal. Projects v2 
 through GraphQL, and writing to it needs the classic scope `project`, which ADR-022's token
 (exactly `public_repo`) doesn't have.
 Decision:
-- The board is a public project of the factory's account, titled "{product} pipeline", linked to
-  the product repo. Its built-in Status field has one option per status, in the order
+- The board is a public project of the factory's account, titled "{product} pipeline". It isn't
+  linked to the repo: GitHub links a project only to repos of the same owner, and cards are added
+  by issue id without a link. Its built-in Status field has one option per status, in the order
   `transitions.yml` first names them. The project is public because the repo and its issues
   already are, so Daniel sees it without being added. Owning it from the agent account means the
   new scope reaches nothing of Daniel's.
@@ -714,8 +715,8 @@ Decision:
   arguments or query text.
 Consequences: closes the BUILD_PLAN Step 3 board item. Moves by `factory-commands` (Daniel's
 `/answer`, `/approve`) show at the next tick, up to 15 minutes later. Columns are the built-in
-Status field; GitHub's API can't create views, so the first time Daniel switches the project's
-view to Board once. With `project`, a leaked token could also edit the agent account's own
+Status field; the sync turns the project's first view into a board view, "Pipeline", when none
+has the board layout. With `project`, a leaked token could also edit the agent account's own
 projects; that is no more than its write access to the product repo already allows. Without the
 `project` scope, the tick logs "board: not synced" and works as before.
 
