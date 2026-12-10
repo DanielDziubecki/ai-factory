@@ -32,7 +32,7 @@ public sealed record StageResult(StageOutcome Outcome, JsonObject? Output, int A
 /// started, which choose the role's conditional skills (ADR-028).
 /// </summary>
 public sealed record StageRequest(string Role, ProductRegistration Product, int Issue, IReadOnlyList<StageInput> Inputs, string? WorkingDirectory = null,
-    IReadOnlyCollection<string>? Labels = null);
+    IReadOnlyCollection<string>? Labels = null, string? Title = null);
 
 /// <summary>
 /// Runs one stage: prompt, model, validation, one retry, event, trace. Generic: the role's
