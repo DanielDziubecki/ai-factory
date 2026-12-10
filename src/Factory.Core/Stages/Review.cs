@@ -181,7 +181,10 @@ public sealed class ReviewWorkspace(ISandbox sandbox)
 {
     private static readonly TimeSpan GitTimeout = TimeSpan.FromMinutes(5);
 
-    public async Task PrepareAsync(ProductRegistration product, Workspace w, PullRequestSnapshot pr, CancellationToken cancellationToken)
+    public Task PrepareAsync(ProductRegistration product, Workspace w, PullRequestSnapshot pr, CancellationToken cancellationToken) =>
+        SandboxGit.SerialAsync(() => PrepareAloneAsync(product, w, pr, cancellationToken), cancellationToken);
+
+    private async Task PrepareAloneAsync(ProductRegistration product, Workspace w, PullRequestSnapshot pr, CancellationToken cancellationToken)
     {
         if (!PullRequests.IsFactoryBranch(pr.HeadBranch, w.Issue) || !PullRequests.IsSha(pr.HeadSha))
         {

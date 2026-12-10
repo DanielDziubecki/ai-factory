@@ -356,4 +356,138 @@ public sealed class TickTests : IDisposable
         Assert.False(Rules.Check("needs-human", "merged", "human", "approve", origin: "in-review").Allowed);
         Assert.True(Rules.Check("needs-human", "merged", "human", "approve", origin: "ready-to-merge").Allowed);   // unchanged
     }
+    // ADR-034: one tick loops, and runs stages on different issues at once
+
+    private IReadOnlyList<TickStep> PlanWhile(TickState state, params OpenIssue[] issues) =>
+        Tick.Plan("o/shop", issues, Rules, Models, new EventReader(EventsPath), state);
+
+    private static TickState State(int parallel, Dictionary<int, string>? running = null, Dictionary<int, string>? ranAt = null) =>
+        new(running ?? [], ranAt ?? [], parallel);
+
+    [Fact]
+    public void Stages_on_different_issues_start_together_up_to_the_parallel_cap()
+    {
+        var steps = PlanWhile(State(2), Issue(1, "status:refining"), Issue(2, "status:critique"), Issue(3, "status:refining"));
+
+        Assert.Equal([1, 2], steps.Where(s => s.Role is not null).Select(s => s.Issue));
+        var waits = Assert.Single(steps, s => s.Issue == 3);
+        Assert.Null(waits.Role);
+        Assert.Contains("tick_parallel", waits.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Running_stages_count_against_the_cap()
+    {
+        var steps = PlanWhile(State(2, running: new() { [9] = "refiner" }), Issue(1, "status:refining"), Issue(2, "status:refining"), Issue(9, "status:refining"));
+
+        Assert.Equal([1], steps.Where(s => s.Role is not null).Select(s => s.Issue));
+        Assert.Contains("still going", Assert.Single(steps, s => s.Issue == 9).Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_issue_runs_one_stage_at_a_time()
+    {
+        var step = Assert.Single(PlanWhile(State(5, running: new() { [4] = "refiner" }), Issue(4, "status:critique")));
+
+        Assert.Null(step.Role);
+    }
+
+    [Fact]
+    public void A_running_developer_counts_against_tick_max()
+    {
+        var steps = PlanWhile(State(5, running: new() { [7] = "developer" }), Issue(7, "status:in-dev"), Issue(8, "status:in-dev"), Issue(9, "status:refining"));
+
+        Assert.Equal([(9, "refiner")], steps.Where(s => s.Role is not null).Select(s => (s.Issue, s.Role)));
+        Assert.Contains("tick_max", Assert.Single(steps, s => s.Issue == 8).Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_next_stage_starts_in_the_same_tick_once_the_status_moved()
+    {
+        // the refiner ran from refining and moved the issue to critique: the critic goes on at once
+        var step = Assert.Single(PlanWhile(State(3, ranAt: new() { [4] = "refining" }), Issue(4, "status:critique")));
+
+        Assert.Equal("spec_critic", step.Role);
+    }
+
+    [Fact]
+    public void A_run_that_moved_nothing_doesnt_run_again_in_the_same_tick()
+    {
+        var step = Assert.Single(PlanWhile(State(3, ranAt: new() { [4] = "refining" }), Issue(4, "status:refining")));
+
+        Assert.Null(step.Role);
+        Assert.Contains("next tick", step.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_configured_parallel_cap_is_read_and_keeps_development_alone()
+    {
+        var budgets = BudgetsConfig.Load(Path.Combine(Paths.Config, "budgets.yml"));
+
+        Assert.InRange(budgets.RateLimits.TickParallel, 2, 5);
+        Assert.Equal(1, Models.Roles["developer"].TickMax);   // `make check` runs Docker: one development run at a time
+    }
+
+    [Fact]
+    public async Task Events_appended_at_once_stay_whole_lines()
+    {
+        var log = new EventLog(EventsPath);
+
+        await Task.WhenAll(Enumerable.Range(1, 40).Select(i => Task.Run(() => log.Append(new StageEvent
+        {
+            Ts = DateTimeOffset.UtcNow,
+            Repo = "o/shop",
+            Issue = i,
+            Stage = "refiner",
+            Actor = "refiner",
+            Outcome = "done",
+        }))));
+
+        var lines = File.ReadAllLines(EventsPath);
+        Assert.Equal(40, lines.Length);
+        Assert.All(lines, l => Assert.NotNull(JsonNode.Parse(l)));
+    }
+
+    [Fact]
+    public async Task Git_setup_runs_one_at_a_time()
+    {
+        var inside = 0;
+        var most = 0;
+
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => SandboxGit.SerialAsync(async () =>
+        {
+            most = Math.Max(most, Interlocked.Increment(ref inside));
+            await Task.Delay(5);
+            Interlocked.Decrement(ref inside);
+        }, CancellationToken.None))));
+
+        Assert.Equal(1, most);
+    }
+
+    [Fact]
+    public async Task Each_stage_line_names_its_issue_and_other_lines_stay_as_they_are()
+    {
+        var lines = new IssueLines();
+        using var text = new StringWriter();
+        var writer = lines.Wrap(text);
+
+        writer.WriteLine("tick line");
+        await Task.WhenAll(
+            Task.Run(() =>
+            {
+                using var mark = lines.For(9);
+                writer.WriteLine("refiner done\nsecond line");
+            }),
+            Task.Run(() =>
+            {
+                using var mark = lines.For(12);
+                writer.WriteLine("critic done");
+            }));
+
+        var written = text.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        Assert.Equal("tick line", written[0]);
+        Assert.Contains("#9 refiner done", written);
+        Assert.Contains("#9 second line", written);
+        Assert.Contains("#12 critic done", written);
+    }
 }

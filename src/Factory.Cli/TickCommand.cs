@@ -10,17 +10,25 @@ namespace Factory.Cli;
 /// <summary>
 /// factory tick --product NAME [--repo OWNER/NAME] [--apply] [--root DIR]
 ///
-/// One step of the pipeline for every open issue of the product (ADR-023): first the issues whose
-/// factory PR a human merged move to merged (ADR-032), then the scheduler
-/// (planned → refining, ready → in-dev), then each role models.yml marks `tick: true` on the issues in a status
-/// it moves from (src/Factory.Core/Stages/Tick), each run as `factory stage ROLE --issue N --post`.
-/// Last, for a product attention.yml lets merge without Daniel, Jev's merge gate (`factory merge-gate`, ADR-035).
-/// One tick at a time (a lock file); it stops at the daily run limit without a notification per
-/// issue. Without --apply it only shows what it would do. factory-tick.yml calls it on a schedule.
+/// The pipeline for every open issue of the product (ADR-023), as a loop (ADR-034): first the
+/// issues whose factory PR a human merged move to merged (ADR-032), then the scheduler
+/// (planned → refining, ready → in-dev), then each role models.yml marks `tick: true` on the issues
+/// in a status it moves from (src/Factory.Core/Stages/Tick), each run as
+/// `factory stage ROLE --issue N --post`. Stages on different issues run at once, up to
+/// budgets.yml rate_limits.tick_parallel; when one ends, and every minute while any runs, the tick
+/// looks at GitHub again and starts what is next, so an issue goes on to its next stage at once.
+/// It ends when nothing runs and nothing can start. One tick at a time (a lock file); it stops at
+/// the daily run limit without a notification per issue. Without --apply it only shows what it
+/// would do, once. Cron on the VPS calls it every two minutes; a call while a tick runs does nothing.
+/// Each round, for a product attention.yml lets merge without Daniel, Jev's merge gate runs on the
+/// approved PRs (`factory merge-gate`, ADR-035).
 /// Exit 0, or 1 when a stage failed (the stage itself notified).
 /// </summary>
 public static class TickCommand
 {
+    /// <summary>How often a tick with running stages looks at GitHub for what humans did meanwhile.</summary>
+    public static readonly TimeSpan Poll = TimeSpan.FromMinutes(1);
+
     public static async Task<int> RunAsync(Dictionary<string, string> o, CancellationToken cancellationToken)
     {
         var root = Path.GetFullPath(o.GetValueOrDefault("root", Directory.GetCurrentDirectory()));
@@ -47,11 +55,141 @@ public static class TickCommand
         var gh = new GhCli(tokens);
         var events = new EventLog(FactoryState.EventsPath());
         var repo = product.MainRepo;
+        var board = new BoardSync(gh, tokens.Login);
+        var parallel = Math.Max(1, budgets.RateLimits.TickParallel);
 
-        // first what humans merged since the last tick, so the scheduler sees those dependencies met (ADR-032)
+        // stages that run at once write to one log: each line names its issue
+        var output = IssueLines.Install();
+
+        var running = new Dictionary<int, (string Role, Task<bool> Run)>();
+        var ranAt = new Dictionary<int, string>();
+        var failed = 0;
+        var first = true;
+        var changed = true;
+        var anyRan = false;
+        var limitReached = false;
+        while (true)
+        {
+            changed |= await MoveAsync(gh, rules, events, budgets, repo, apply, cancellationToken);
+            changed |= await MergeGateAsync(paths, product, apply, cancellationToken);
+            if (changed)
+            {
+                // the board shows the moves before a long stage runs, and every move after it (ADR-033)
+                await SyncBoardAsync(board, product, rules, apply, cancellationToken);
+                changed = false;
+            }
+
+            var issues = await OpenIssuesAsync(gh, repo, cancellationToken);
+            var state = new TickState(running.ToDictionary(r => r.Key, r => r.Value.Role), ranAt, apply ? parallel : int.MaxValue);
+            var steps = Tick.Plan(repo, issues, rules, models, new EventReader(events.Path), state);
+            if (first)
+            {
+                if (steps.Count == 0)
+                {
+                    Console.WriteLine("no open issue waits for a stage");
+                }
+
+                foreach (var wait in steps.Where(s => s.Role is null))
+                {
+                    Console.WriteLine($"#{Num(wait.Issue)}: waits, {wait.Reason}");
+                }
+            }
+
+            if (!apply)
+            {
+                foreach (var step in steps.Where(s => s.Role is not null))
+                {
+                    Console.WriteLine($"#{Num(step.Issue)}: would run {step.Role} ({step.Reason})");
+                }
+
+                if (steps.Any(s => s.Role is not null))
+                {
+                    Console.Error.WriteLine("nothing ran; --apply runs them");
+                }
+
+                break;
+            }
+
+            foreach (var step in steps.Where(s => s.Role is not null))
+            {
+                // checked here as well as in the stage: at the limit the stage would notify once per issue, every tick;
+                // the running stages count as runs already, so starting them all at once can't pass the limit
+                var limit = budgets.RateLimits.StageRunsPerDay;
+                if (limit > 0 && !new EventReader(events.Path).WithinDailyRuns(limit - running.Count, DateTimeOffset.UtcNow))
+                {
+                    if (!limitReached)
+                    {
+                        Console.WriteLine($"the daily limit of {Num(limit)} stage runs (budgets.yml rate_limits.stage_runs_per_day) is reached; the rest waits for tomorrow");
+                        limitReached = true;
+                    }
+
+                    break;
+                }
+
+                var role = step.Role!;
+                Console.WriteLine($"#{Num(step.Issue)}: running {role} ({step.Reason})");
+                ranAt[step.Issue] = issues.First(i => i.Number == step.Issue).Statuses.Single();
+                running[step.Issue] = (role, RunStageAsync(output, root, product.Name, step.Issue, role, cancellationToken));
+                anyRan = true;
+            }
+
+            if (running.Count == 0)
+            {
+                break;
+            }
+
+            using var poll = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var tick = Task.Delay(Poll, poll.Token);
+            await Task.WhenAny(running.Values.Select(r => (Task)r.Run).Append(tick));
+            await poll.CancelAsync();
+            foreach (var (issue, run) in running.Where(r => r.Value.Run.IsCompleted).ToList())
+            {
+                running.Remove(issue);
+                changed = true;
+                if (!await run.Run)
+                {
+                    failed++;
+                }
+            }
+
+            first = false;
+        }
+
+        if (anyRan)
+        {
+            await SyncBoardAsync(board, product, rules, apply, cancellationToken);
+        }
+
+        return failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Jev's merge gate (ADR-035) on the reviews that approved, only for a product attention.yml lets
+    /// merge without Daniel; for any other, nothing. A failure is a line in the log: the stages go on.
+    /// </summary>
+    private static async Task<bool> MergeGateAsync(FactoryPaths paths, ProductRegistration product, bool apply, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await MergeGateCommand.TickAsync(paths, product, apply, cancellationToken);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or FormatException or HttpRequestException or IOException)
+        {
+            Console.Error.WriteLine($"merge gate: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>Merges humans made, then the scheduler's lanes; true when anything moved.</summary>
+    private static async Task<bool> MoveAsync(GhCli gh, TransitionRules rules, EventLog events, BudgetsConfig budgets, string repo, bool apply, CancellationToken cancellationToken)
+    {
+        var moved = false;
+
+        // first what humans merged, so the scheduler sees those dependencies met (ADR-032)
         foreach (var m in await new MergeWatch(gh, rules, events).RunAsync(repo, apply, cancellationToken))
         {
             Console.WriteLine($"#{Num(m.Issue)}: {(apply ? "moved" : "would move")}, {m.Reason}");
+            moved = true;
         }
 
         foreach (var (lane, limit) in ScheduleCommand.Lanes(budgets))
@@ -62,98 +200,46 @@ public static class TickCommand
                 if (d.Picked)
                 {
                     Console.WriteLine($"#{Num(d.Issue)} {d.Key}: {(apply ? "moved" : "would move")}, {d.Reason}");
+                    moved = true;
                 }
             }
         }
 
-        // the board shows the scheduler's moves before a long stage runs, and every move after it (ADR-033)
-        var board = new BoardSync(gh, tokens.Login);
-        await SyncBoardAsync(board, product, rules, apply, cancellationToken);
+        return moved;
+    }
 
+    private static async Task<IReadOnlyList<OpenIssue>> OpenIssuesAsync(GhCli gh, string repo, CancellationToken cancellationToken)
+    {
         var list = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "open", "--limit", "1000", "--json", "number,labels"], null, cancellationToken);
-        if (list.ExitCode != 0)
+        return list.ExitCode == 0
+            ? OpenIssue.ParseList(list.Stdout)
+            : throw new InvalidOperationException($"gh issue list failed: {SecretMasker.Mask(list.Stderr.Trim())}");
+    }
+
+    /// <summary>One stage on its own thread, its lines marked with the issue; false when it failed.</summary>
+    private static Task<bool> RunStageAsync(IssueLines output, string root, string product, int issue, string role, CancellationToken cancellationToken) =>
+        Task.Run(async () =>
         {
-            throw new InvalidOperationException($"gh issue list failed: {SecretMasker.Mask(list.Stderr.Trim())}");
-        }
-
-        var steps = Tick.Plan(repo, OpenIssue.ParseList(list.Stdout), rules, models, new EventReader(events.Path));
-        if (steps.Count == 0)
-        {
-            Console.WriteLine("no open issue waits for a stage");
-        }
-
-        var failed = 0;
-        foreach (var step in steps)
-        {
-            if (step.Role is not { } role)
-            {
-                Console.WriteLine($"#{Num(step.Issue)}: waits, {step.Reason}");
-                continue;
-            }
-
-            if (!apply)
-            {
-                Console.WriteLine($"#{Num(step.Issue)}: would run {role} ({step.Reason})");
-                continue;
-            }
-
-            // checked here as well as in the stage: at the limit the stage would notify once per issue, every tick
-            var limit = budgets.RateLimits.StageRunsPerDay;
-            if (!new EventReader(events.Path).WithinDailyRuns(limit, DateTimeOffset.UtcNow))
-            {
-                Console.WriteLine($"the daily limit of {Num(limit)} stage runs (budgets.yml rate_limits.stage_runs_per_day) is reached; the rest waits for tomorrow");
-                break;
-            }
-
-            Console.WriteLine($"#{Num(step.Issue)}: running {role} ({step.Reason})");
+            using var mark = output.For(issue);
             var stage = new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["root"] = root,
-                ["product"] = product.Name,
-                ["issue"] = Num(step.Issue),
+                ["product"] = product,
+                ["issue"] = Num(issue),
                 ["post"] = "true",
             };
             try
             {
-                if (await StageCommand.RunAsync(role, stage, cancellationToken) != 0)
-                {
-                    failed++;
-                }
+                return await StageCommand.RunAsync(role, stage, cancellationToken) == 0;
             }
             catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException or HttpRequestException or IOException
                 or System.ComponentModel.Win32Exception)
             {
                 // one issue's failure doesn't stop the others; the next tick tries it again
-                failed++;
-                Console.Error.WriteLine($"#{Num(step.Issue)}: {role} failed: {ex.Message}");
+                Console.Error.WriteLine($"{role} failed: {ex.Message}");
+                return false;
             }
-        }
-
-        if (!apply && steps.Any(s => s.Role is not null))
-        {
-            Console.Error.WriteLine("nothing ran; --apply runs them");
-        }
-
-        // after the stages, so a review that approved this tick is gated in it: Jev's merge gate (ADR-035),
-        // only for a product attention.yml lets merge without Daniel; for any other, nothing
-        var gated = false;
-        try
-        {
-            gated = await MergeGateCommand.TickAsync(paths, product, apply, cancellationToken);
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or FormatException or HttpRequestException or IOException)
-        {
-            failed++;
-            Console.Error.WriteLine($"merge gate: {ex.Message}");
-        }
-
-        if (steps.Any(s => s.Role is not null) || gated)
-        {
-            await SyncBoardAsync(board, product, rules, apply, cancellationToken);
-        }
-
-        return failed == 0 ? 0 : 1;
-    }
+        }, cancellationToken);
 
     /// <summary>The board only mirrors the labels: a failure is a line in the log, never a stopped tick.</summary>
     private static async Task SyncBoardAsync(BoardSync board, ProductRegistration product, TransitionRules rules, bool apply, CancellationToken cancellationToken)

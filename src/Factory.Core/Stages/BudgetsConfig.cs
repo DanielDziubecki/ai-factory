@@ -36,6 +36,9 @@ public sealed class RateLimitsConfig
     /// <summary>Most tickets in the spec loop (refining or critique) at once, per product; the scheduler adds none at 0.</summary>
     public int WipRefining { get; init; }
     public int WipInDev { get; init; }
+
+    /// <summary>Most stages one tick runs at once (ADR-034); 0 or less means one at a time.</summary>
+    public int TickParallel { get; init; }
 }
 
 /// <summary>budgets.yml `loops`: how often each loop may go round before a human decides.</summary>

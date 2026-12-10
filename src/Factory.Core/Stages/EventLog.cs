@@ -52,6 +52,8 @@ public sealed class EventLog(string path)
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
+    private static readonly Lock Writing = new();
+
     public string Path { get; } = path;
 
     public void Append(StageEvent e)
@@ -62,7 +64,12 @@ public sealed class EventLog(string path)
             Directory.CreateDirectory(dir);
         }
 
-        File.AppendAllText(Path, JsonSerializer.Serialize(e, Json) + "\n");
+        var line = JsonSerializer.Serialize(e, Json) + "\n";
+        lock (Writing)
+        {
+            // stages that run at once (ADR-034) append from several threads; one line at a time
+            File.AppendAllText(Path, line);
+        }
     }
 }
 
