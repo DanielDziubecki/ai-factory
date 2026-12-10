@@ -107,7 +107,9 @@ public static class Tick
                 continue;
             }
 
-            var last = events.LastOrDefault(e => e["issue"] is JsonValue n && n.TryGetValue<int>(out var number) && number == issue.Number);
+            // a status repair (ADR-037) only puts back a label: the last word stays the stage's
+            var last = events.LastOrDefault(e => e["issue"] is JsonValue n && n.TryGetValue<int>(out var number) && number == issue.Number
+                && e["stage"]?.ToString() != StatusRepair.Stage);
             if (last is not null && last["model"] is not null && last["stage"]?.ToString() == role && last["outcome"]?.ToString() == FailedRun)
             {
                 steps.Add(new(issue.Number, null, $"its last {role} run had no valid output; run `factory stage {role}` by hand once that is fixed"));
