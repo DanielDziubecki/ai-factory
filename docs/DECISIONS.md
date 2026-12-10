@@ -661,7 +661,7 @@ Consequences: a shorter, unambiguous input. A comment by a stranger with a real 
 spec doesn't reach the developer; Daniel carries it over with `/answer`. The factory's footer
 format is now an interface (`OutputMarkdown.FooterStart`), tested from both sides.
 
-## ADR-032 The tick runs development and review, one development run per tick, and records human merges — accepted
+## ADR-032 The tick runs development and review, one development run per tick, and records human merges — accepted (the one-step-per-tick part superseded by ADR-034)
 Context: ADR-023's tick ran the spec loop only. The developer (ADR-026) and the reviewer (ADR-030)
 ran by hand. On 2026-12-10 Daniel merged the first factory PR (job-radar#23). Its issue stayed
 `in-review`, closed. The scheduler counts a dependency met only at `merged` or `deployed`, so
@@ -734,3 +734,34 @@ projects; that is no more than its write access to the product repo already allo
 | O-8 | Langfuse self-hosted vs cloud | **Resolved by ADR-015:** Langfuse Cloud, Hobby plan, EU region | 4 |
 | O-9 | Error tracking | GlitchTip self-hosted (Sentry-compatible SDKs) | 5 |
 | O-10 | GitHub App vs tokens for the factory identity | **Resolved by ADR-022:** the agent account's classic token, executor only; a GitHub App from the second product | 2 |
+
+## ADR-034 One tick loops and runs stages on different issues at once; cron calls it every two minutes — accepted (supersedes the one-step-per-tick part of ADR-023 and ADR-032)
+Context: on 2026-12-10, with the tick from cron every 15 minutes, a ticket took about three hours
+from `planned` to a PR. Most of that was waiting: one stage per issue per tick, every stage of a
+tick one after another, and a developer run of 20–60 minutes holding every other issue's stage
+behind it. Daniel asked for parallel work and for the factory to react to events, not a clock.
+Decision:
+- `factory tick` is a loop. Each round it records human merges, runs the scheduler, syncs the
+  board when anything moved, reads the open issues and starts every stage the plan allows. It then
+  waits until a stage ends or a minute passes, and looks at GitHub again, so an issue goes on to
+  its next stage as soon as the last one moved it, and a human's `/answer` or merge counts within
+  a minute while stages run. The tick ends when nothing runs and nothing can start.
+- Stages on different issues run at once, at most `budgets.yml rate_limits.tick_parallel` (3).
+  One issue runs one stage at a time. `tick_max` now caps the role's runs at once, counting the
+  running ones; the developer stays at 1, because `make check` runs Docker in the shared sandbox.
+- A stage that ended without moving its issue doesn't run again in the same tick, so a stuck
+  stage can't loop. The daily run limit counts running stages as runs, so starting several at once
+  can't pass it.
+- What parallel stages share is serialized: git setup in the sandbox clone and the executor's bare
+  repositories (one at a time, `SandboxGit`), and event-log appends (one line at a time). Each line
+  a stage writes to the tick's log starts with its issue (`#N `).
+- Cron on the VPS calls the tick every two minutes; a call while one runs does nothing (the lock).
+  An idle tick costs a few GitHub API calls. True push events were rejected: a webhook needs a port
+  open on the VPS, and a workflow triggered by issue events would run on the self-hosted runner for
+  events anyone can cause, which ADR-014 keeps to schedule and manual runs. Polling every one or
+  two minutes is close enough to events for a pipeline whose stages take minutes.
+Consequences: a ticket moves through the spec loop in minutes instead of quarter hours, and up to
+three issues advance at once. The daily stage-run limit (40) is reached sooner; it remains the
+brake on subscription use. A looping tick can run for hours while work keeps coming; it still
+holds the lock, so the product repo's `factory-tick.yml` should run only by hand (a scheduled run
+would hold the self-hosted runner and delay `factory-commands`).

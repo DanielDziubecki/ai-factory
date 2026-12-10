@@ -327,10 +327,10 @@ it is (`status:ready`), `/answer` sends it back for more rounds, `/reject` ends 
 **The tick (ADR-023, ADR-032)** does all of this on its own. It moves an issue whose factory PR
 you merged to `merged`. Then it runs the scheduler. Then it runs the refiner on `refining`, the
 spec critic on `critique`, the reviewer on `in-review`, and the developer on one issue in `in-dev`
-per tick (up to two hours). One step per issue. Your part: `/approve` a plan, answer escalations,
+at a time (up to two hours). Stages on different issues run at once (up to three), and an issue goes
+on to its next stage as soon as one moves it; the tick ends when nothing is left to start (ADR-034). Your part: `/approve` a plan, answer escalations,
 add any protected change a PR lists, and merge.
-See what it would do, then let it (the product repo's `factory-tick.yml` runs the second line
-every 15 minutes, §13):
+See what it would do, then let it (cron runs the second line every two minutes, below):
 
 ```bash
 dotnet run --project src/Factory.Cli -- tick --product <product>
@@ -344,15 +344,17 @@ An issue whose last run had no valid output waits (the tick says so) until you r
 hand or move the issue; at the daily run limit the tick stops until tomorrow.
 
 **The tick from cron.** GitHub delays or skips schedules in a quiet repo (on 2026-12-09 the
-workflow ran three times in a day), so the VPS runs the tick itself every 15 minutes. As `dev`,
+workflow ran three times in a day), so the VPS runs the tick itself every two minutes (ADR-034). As
+`dev`,
 `crontab -e` and add:
 
 ```
-*/15 * * * * cd $HOME/src/ai-factory && bash -lc 'dotnet run --project src/Factory.Cli -- tick --product job-radar --apply' >> $HOME/.local/state/factory/tick.log 2>&1
+*/2 * * * * cd $HOME/src/ai-factory && bash -lc 'dotnet run --project src/Factory.Cli -- tick --product job-radar --apply' >> $HOME/.local/state/factory/tick.log 2>&1
 ```
 
-The lock file keeps it to one tick at a time, so the workflow can stay as a backup and for runs by
-hand. Cron runs what is checked out: after a merge to `main`, `git pull` in `~/src/ai-factory`
+The lock file keeps it to one tick at a time: a call while a tick runs does nothing, and the running
+tick itself looks at GitHub every minute. Keep the product repo's `factory-tick.yml` for runs by hand
+only: a scheduled run of a looping tick would hold the self-hosted runner. Cron runs what is checked out: after a merge to `main`, `git pull` in `~/src/ai-factory`
 before the factory picks it up. To pause the factory, comment the line out.
 
 **Where the pipeline stands.** One command shows whether a tick runs now, today's stage runs

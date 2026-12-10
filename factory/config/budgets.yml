@@ -37,6 +37,7 @@ rate_limits:
   production_issues_per_hour: 3
   wip_in_dev: 2             # max tickets in status:in-dev or in-review at once (scheduler, ADR-026)
   wip_refining: 3
+  tick_parallel: 3           # most stages one tick runs at once, all issues together (ADR-034)
 
 circuit_breakers:
   reopen_limit: 2           # same production fingerprint reopened after N fixes → needs-human
