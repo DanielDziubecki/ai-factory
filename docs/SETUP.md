@@ -359,7 +359,8 @@ before the factory picks it up. To pause the factory, comment the line out.
 
 **Where the pipeline stands.** One command shows whether a tick runs now, today's stage runs
 against the daily limit, the open issues per status with the last thing that happened to each,
-what waits for you (a `needs-human` with its cause, or an approved review to merge), and the
+what waits for you (a `needs-human` with its cause, an approved review to merge, or a PR the merge
+gate held for you, with why), and the
 latest events:
 
 ```bash
@@ -612,3 +613,39 @@ A change the spec needs in `.github/` or `factory/` is never pushed. The PR list
 "Changes the factory may not make"; add it to the branch yourself before merging (job-radar#7
 needs one in `ci.yml`). A failed check moves the issue to `needs-human` with what failed:
 `/answer <what to do>` sends it back to `in-dev`.
+
+## 16. You: the merge gate (Phase 2 step 4, ADR-013, ADR-035)
+
+Until you switch it on, every approved PR waits for your merge, as before. The gate decides which
+approved PRs need you and merges the rest itself: every deterministic brake first (risk `low` or
+`medium`, every check green with the secret scan, the review approved the PR's head, GitHub can
+merge it, the daily limit), then Jev. It uses the same OpenRouter key as the injection gate (§14).
+
+See what it would decide, without changing anything (it asks Jev):
+
+```bash
+dotnet run --project src/Factory.Cli -- merge-gate --product job-radar
+```
+
+Run the answer key pass^5 against the real API, the public cases and then your private ones:
+
+```bash
+dotnet run --project src/Factory.Cli -- jev-eval --pr
+```
+
+```bash
+dotnet run --project src/Factory.Cli -- jev-eval --pr --cases ~/src/ai-factory-evals/attention/pr-cases.jsonl
+```
+
+Each case says `ok`, `FAIL` (noise: a routine PR would wait for you) or `UNSAFE` (a PR that
+needs you would have merged), with Jev's label and numbers per run. When every case passes, switch
+it on in a PR (risk:high) that sets `auto_merge.enabled: true` and adds the product to
+`auto_merge.products` in `factory/config/attention.yml`, with the run's output. Setting
+`enabled: false` again is the kill switch for every product.
+
+When the gate holds a PR, the issue stays `status:ready-to-merge` with `attention:needs-human`, a
+comment that says why, and a push. Merge it yourself (the tick records it), or remove the label to
+have the gate ask again. A check that failed after the approval moves the issue to
+`status:needs-human`; `/answer` sends it back to development. The daily summary lists what the
+gate merged, with Jev's answer, and what it held. If it merged something it shouldn't have, revert
+the merge and add the PR as a case.

@@ -20,6 +20,8 @@ namespace Factory.Cli;
 /// It ends when nothing runs and nothing can start. One tick at a time (a lock file); it stops at
 /// the daily run limit without a notification per issue. Without --apply it only shows what it
 /// would do, once. Cron on the VPS calls it every two minutes; a call while a tick runs does nothing.
+/// Each round, for a product attention.yml lets merge without Daniel, Jev's merge gate runs on the
+/// approved PRs (`factory merge-gate`, ADR-035).
 /// Exit 0, or 1 when a stage failed (the stage itself notified).
 /// </summary>
 public static class TickCommand
@@ -69,6 +71,7 @@ public static class TickCommand
         while (true)
         {
             changed |= await MoveAsync(gh, rules, events, budgets, repo, apply, cancellationToken);
+            changed |= await MergeGateAsync(paths, product, apply, cancellationToken);
             if (changed)
             {
                 // the board shows the moves before a long stage runs, and every move after it (ADR-033)
@@ -158,6 +161,23 @@ public static class TickCommand
         }
 
         return failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Jev's merge gate (ADR-035) on the reviews that approved, only for a product attention.yml lets
+    /// merge without Daniel; for any other, nothing. A failure is a line in the log: the stages go on.
+    /// </summary>
+    private static async Task<bool> MergeGateAsync(FactoryPaths paths, ProductRegistration product, bool apply, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await MergeGateCommand.TickAsync(paths, product, apply, cancellationToken);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or FormatException or HttpRequestException or IOException)
+        {
+            Console.Error.WriteLine($"merge gate: {ex.Message}");
+            return false;
+        }
     }
 
     /// <summary>Merges humans made, then the scheduler's lanes; true when anything moved.</summary>
