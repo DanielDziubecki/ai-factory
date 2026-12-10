@@ -66,6 +66,14 @@ public sealed class PullRequestChecksTests
     }
 
     [Fact]
+    public void A_log_tail_drops_the_job_and_step_gh_puts_on_every_line()
+    {
+        var tail = PullRequestChecks.Tail("secrets\tRun gitleaks\tLikely an issue with the diff\ncheck\tRun make check\t2026-12-10T17:10:53.79Z make: *** Error 1");
+
+        Assert.Equal("Likely an issue with the diff\nmake: *** Error 1", tail);
+    }
+
+    [Fact]
     public void A_log_tail_is_capped_and_masks_secrets()
     {
         var token = "ghp_" + new string('a', 36);

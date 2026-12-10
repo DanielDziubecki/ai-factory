@@ -81,6 +81,12 @@ public static class TickCommand
             }
 
             var issues = await OpenIssuesAsync(gh, repo, cancellationToken);
+            if (await RepairAsync(gh, rules, events, repo, [.. issues.Where(i => !running.ContainsKey(i.Number))], apply, cancellationToken) && apply)
+            {
+                issues = await OpenIssuesAsync(gh, repo, cancellationToken);
+                changed = true;
+            }
+
             var state = new TickState(running.ToDictionary(r => r.Key, r => r.Value.Role), ranAt, apply ? parallel : int.MaxValue);
             var steps = Tick.Plan(repo, issues, rules, models, new EventReader(events.Path), state);
             if (first)
@@ -227,6 +233,29 @@ public static class TickCommand
         }
 
         return moved;
+    }
+
+    /// <summary>
+    /// Status labels a half-done move left (ADR-037) put back the way the event log recorded them,
+    /// for issues no stage runs on now; true when it repaired any. A failure is a line in the log.
+    /// </summary>
+    private static async Task<bool> RepairAsync(GhCli gh, TransitionRules rules, EventLog events, string repo, IReadOnlyList<OpenIssue> issues, bool apply, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var steps = await new StatusRepair(gh, rules, events).RunAsync(repo, issues, apply, cancellationToken);
+            foreach (var step in steps)
+            {
+                Console.WriteLine($"#{Num(step.Issue)}: {(apply ? "repaired" : "would repair")} to status:{step.To}, {step.Reason}");
+            }
+
+            return steps.Count > 0;
+        }
+        catch (InvalidOperationException ex)
+        {
+            Console.Error.WriteLine($"status repair: {ex.Message}");
+            return false;
+        }
     }
 
     private static async Task<IReadOnlyList<OpenIssue>> OpenIssuesAsync(GhCli gh, string repo, CancellationToken cancellationToken)
