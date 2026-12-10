@@ -367,6 +367,19 @@ dotnet run --project src/Factory.Cli -- status --product job-radar
 `--events 30` shows more events. It only reads. For a stopped run, `diagnose --trace <id>` shows
 why.
 
+**The agents at work.** Every model run writes Pi's events, as they happen, to
+`~/.local/state/factory/runs/` (mode 600; the newest 100 stay). In a Herdr or tmux pane on the
+VPS as `dev`:
+
+```bash
+dotnet run --project src/Factory.Cli -- watch
+```
+
+It follows the newest run: each tool call with its command or path, how it ended, what the model
+says, tokens and cost per turn. Then it waits for the next run, until Ctrl+C. `--once` shows the
+newest run and exits. Model and tool text is untrusted, so escape sequences are removed, lines
+cut, and secrets masked. It only reads, and the pipeline never depends on it.
+
 **Langfuse traces (ADR-015, ADR-020).** In your Langfuse project `ai-factory` (EU region, Hobby),
 under Settings → API Keys, create a key with the permission **Application** (it sends traces
 and can't read them) and an expiry of one year; the read-only Viewer key comes with

@@ -229,6 +229,7 @@ command posted while one runs and another waits cancels the waiting one.
 | Question | Where |
 | --- | --- |
 | What is happening right now? | GitHub Projects board grouped by `status:*` |
+| What is the agent doing this minute? | `factory watch` on the VPS (Pi's events per run, live) |
 | Is the factory healthy and what does it cost? | Grafana dashboard "Factory" |
 | What exactly did the model do in this step? | Langfuse trace linked from the issue comment |
 | Why is an agent stuck? | herdr session on the VPS (`herdr --remote`) |

@@ -1,0 +1,91 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+
+namespace Factory.Core.Stages;
+
+/// <summary>
+/// Where Pi's events of each run go as they happen, for `factory watch` (a window onto the agents,
+/// never a dependency of the pipeline). One file per model run: a first line of our own that says
+/// which run it is, then Pi's JSON lines as Pi writes them. The files hold prompts and tool output,
+/// so they are the executor's own (mode 600, in its state directory, never in a sandbox), and only
+/// the newest <see cref="Keep"/> stay.
+/// </summary>
+public sealed class RunFiles(string directory, TimeProvider? clock = null)
+{
+    public const int Keep = 100;
+    public const string HeaderType = "factory_run";
+
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
+    public string Directory { get; } = directory;
+
+    /// <summary>Creates the run's file with its header line and returns its path.</summary>
+    public string Start(string product, int issue, string role, string model, int attempt, string? traceId)
+    {
+        System.IO.Directory.CreateDirectory(Directory);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(Directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        var now = _clock.GetUtcNow();
+        var name = string.Create(CultureInfo.InvariantCulture,
+            $"{now:yyyyMMdd'T'HHmmssfff}-{Safe(product)}-{issue}-{Safe(role)}-a{attempt}.jsonl");
+        var path = Path.Combine(Directory, name);
+        var header = new JsonObject
+        {
+            ["type"] = HeaderType,
+            ["ts"] = now.ToString("O", CultureInfo.InvariantCulture),
+            ["product"] = product,
+            ["issue"] = issue,
+            ["role"] = role,
+            ["model"] = model,
+            ["attempt"] = attempt,
+            ["trace_id"] = traceId,
+        };
+        using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+        using (var writer = new StreamWriter(file))
+        {
+            writer.WriteLine(header.ToJsonString());
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        Prune();
+        return path;
+    }
+
+    /// <summary>The run files, oldest first (their names start with the time).</summary>
+    public IReadOnlyList<string> Runs() =>
+        System.IO.Directory.Exists(Directory)
+            ? [.. System.IO.Directory.GetFiles(Directory, "*.jsonl").Order(StringComparer.Ordinal)]
+            : [];
+
+    /// <summary>The newest run file, or null.</summary>
+    public string? Newest()
+    {
+        var runs = Runs();
+        return runs.Count == 0 ? null : runs[^1];
+    }
+
+    private void Prune()
+    {
+        var runs = Runs();
+        foreach (var old in runs.Take(Math.Max(0, runs.Count - Keep)))
+        {
+            try
+            {
+                File.Delete(old);
+            }
+            catch (IOException)
+            {
+                // a watcher may have it open on Windows; the next run tries again
+            }
+        }
+    }
+
+    private static string Safe(string text) => new([.. text.Select(c => char.IsAsciiLetterOrDigit(c) || c == '_' ? c : '-')]);
+}
