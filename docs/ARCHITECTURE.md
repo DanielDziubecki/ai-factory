@@ -217,6 +217,8 @@ risk merges never default to yes).
 Human answers by commenting on the issue (from the GitHub mobile app):
 * `/approve`, `/reject <reason>`, `/answer <text>`, `/pick <n>`.
 Only comments from users listed in the repo variable `FACTORY_HUMANS` are accepted.
+A command on the factory's own PR (branch `factory/N-…` in the repo, not a fork) applies to issue N,
+and the factory replies on the PR with the outcome (ADR-039).
 
 `factory command` (src/Factory.Core/Commands) applies them, in this order:
 * A command is the first non-blank line of the comment, from its first column. A quoted, indented
