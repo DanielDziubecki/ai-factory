@@ -39,6 +39,9 @@ public sealed class RateLimitsConfig
 
     /// <summary>Most stages one tick runs at once (ADR-034); 0 or less means one at a time.</summary>
     public int TickParallel { get; init; }
+
+    /// <summary>Minutes before the tick retries a stage the provider throttled or that crashed (ADR-038); 0 or less means 30.</summary>
+    public int RetryAfterMinutes { get; init; }
 }
 
 /// <summary>budgets.yml `loops`: how often each loop may go round before a human decides.</summary>
