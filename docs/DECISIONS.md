@@ -900,3 +900,17 @@ Decision:
 Consequences: a weekend's subscription limit costs a pause, not the weekend. A broken factory
 change pushes once and retries twice an hour instead of every two minutes, so it spends little
 while it waits for a fix. A throttled retry still counts against `stage_runs_per_day`.
+
+## ADR-039 A command on the factory's PR applies to the issue its branch is for — accepted
+Context: on 2026-12-14 Daniel answered job-radar#9's escalation on its PR (#27), where the
+review's comment and the push led him. `factory-commands.yml` runs for PR comments too, but the
+handler looked for a status label on the PR, found none and refused; nothing told him on the PR.
+Decision:
+- When a human's command comes from a PR, the handler applies it to the issue the PR's branch is
+  for, but only when the branch is a factory branch (`factory/N-…`) in the product's own repo.
+  A fork's PR, whose branch anyone can name like the factory's, or any other PR, refuses it.
+- After applying or refusing a command written on a PR, the factory replies on that PR with the
+  outcome and the issue it applied to. A comment from anyone outside FACTORY_HUMANS is still
+  ignored with no lookup and no reply.
+- The workflow is unchanged: the CLI resolves the target with the factory's token.
+Consequences: the command works where the push and the review lead. The PR shows what happened.

@@ -51,8 +51,29 @@ public static class CommandCommand
         // the factory's GitHub token (ADR-022); a dry run reads the labels with it too
         var tokens = FactoryState.GitHub()
             ?? throw new InvalidOperationException($"commands need the factory's GitHub token in {FactoryState.GitHubEnvPath()} (bash scripts/setup-github.sh)");
-        var handler = new CommandHandler(rules, humans, new EventLog(FactoryState.EventsPath()), new GhCli(tokens), plans: new PlanStore(FactoryState.PlansPath()));
-        var d = await handler.HandleAsync(new CommandRequest(product.MainRepo, issue, author, body), apply, cancellationToken);
+        var gh = new GhCli(tokens);
+
+        // a command on the factory's PR applies to the issue its branch is for (ADR-039)
+        // only a human's command is looked up: anyone else's is ignored as before, with no reply
+        var parsed = CommandParser.Parse(body);
+        var target = parsed.Command is null || !humans.Contains(author)
+            ? new CommandTarget(issue, null, null)
+            : await CommandTarget.ResolveAsync(gh, product.MainRepo, issue, cancellationToken);
+        CommandDecision d;
+        if (target.Refused is not null)
+        {
+            d = new CommandDecision(CommandStatus.Rejected, parsed.Command?.Name, null, null, target.Refused);
+        }
+        else
+        {
+            var handler = new CommandHandler(rules, humans, new EventLog(FactoryState.EventsPath()), gh, plans: new PlanStore(FactoryState.PlansPath()));
+            d = await handler.HandleAsync(new CommandRequest(product.MainRepo, target.Issue, author, body), apply, cancellationToken);
+        }
+
+        if (apply && target.FromPr is { } pr && d.Status is CommandStatus.Applied or CommandStatus.Accepted or CommandStatus.Rejected)
+        {
+            await ReplyOnPrAsync(gh, product.MainRepo, pr, target, d, cancellationToken);
+        }
 
         Console.WriteLine(JsonSerializer.Serialize(new
         {
@@ -69,5 +90,20 @@ public static class CommandCommand
             reason = d.Reason,
         }, Json));
         return d.Status == CommandStatus.Rejected ? 1 : 0;
+    }
+
+    /// <summary>The comment was on a PR: say there what happened and on which issue, so the human isn't left guessing (ADR-039).</summary>
+    private static async Task ReplyOnPrAsync(GhCli gh, string repo, int pr, CommandTarget target, CommandDecision d, CancellationToken cancellationToken)
+    {
+        var issue = target.Issue.ToString(CultureInfo.InvariantCulture);
+        var text = d.Status == CommandStatus.Rejected
+            ? $"`{d.Command}` not applied: {d.Reason}."
+            : $"`{d.Command}` applied to #{issue}{(d.From is not null && d.To is not null ? $": status:{d.From} → status:{d.To}" : "")}.";
+        var reply = await gh.RunAsync(repo, ["pr", "comment", pr.ToString(CultureInfo.InvariantCulture), "--repo", repo, "--body-file", "-"],
+            text + "\n\n<sub>Written by the factory's command handler.</sub>\n", cancellationToken);
+        if (reply.ExitCode != 0)
+        {
+            Console.Error.WriteLine($"warning: the reply on PR #{pr.ToString(CultureInfo.InvariantCulture)} wasn't posted; the command's outcome stands");
+        }
     }
 }
