@@ -914,3 +914,55 @@ Decision:
   ignored with no lookup and no reply.
 - The workflow is unchanged: the CLI resolves the target with the factory's token.
 Consequences: the command works where the push and the review lead. The PR shows what happened.
+
+## ADR-040 The tick's spending and stall brakes live in code, and a retried stage never comments twice — accepted
+Context: `budgets.yml` named a per-ticket budget, a monthly budget and a failure-rate breaker,
+but no code read them: those brakes existed only on paper. Over the weekend of 2026-12-11
+job-radar#12 sat in `in-dev` from Thursday and nothing said so (ADR-038 fixed the cause, not the
+silence). And ADR-038's retries meant that a stage which posted its comment and then failed
+before the label moved would post the same comment again. The MEGA lessons s04e01a
+("Control"), s02e05 (guardrails) and s04e05a (caps on rounds and spend) say the same thing.
+Approvals, caps and stops must be deterministic code that the model cannot talk its way past.
+Decision:
+- Spend is the sum of the events' `cost_usd` (estimates, ADR-010). An event without one counts
+  as 0. Lines the tick writes about itself (`stage: tick`) and status repairs are not stage runs.
+- Per ticket: before an issue stage's injection gate or model runs, `factory stage` sums the
+  ticket's spend since its last budget stop. At `per_ticket_usd` or more, the issue moves by
+  `system` on `ticket_budget_exceeded` to `needs-human` with `flag:budget-exceeded`. The move
+  comes with a comment and a push. `/answer` sends it back with another `per_ticket_usd`, the
+  way an answer gives a loop more rounds. `transitions.yml` lists the move from refining,
+  critique, in-dev and in-review. The check lives in the stage, so a run by hand stops too.
+- Monthly, all products, one UTC month: at `monthly_alert_at` (80%) the factory sends one push
+  per month. At 100% the tick starts no stage and says why once. Running stages finish, and
+  `factory stage` by hand still runs. The scheduler, which only moves labels, goes on.
+- The failure-rate breaker: stage runs in the last hour are each run's event (it names a model;
+  a daily-limit refusal does not count) and each crash. A failure is `needs_human` (a throttled
+  run included) or `crashed`. Above `stage_failure_rate_1h`, on at least `min_runs_1h` runs, the
+  tick starts nothing new and pushes once per episode. It goes on by itself once the hour's rate
+  is below the limit. This pause is global and leaves ADR-038's per-issue retry pause as it is.
+- Stalls: an open issue whose one status is one a tick role works on (refining, critique,
+  in-dev, in-review) for `stalls.status_hours` (12) pushes once. An issue that waits for a human
+  (`needs-human`, `ready-to-merge`, or an approved review waiting for its merge) gets the longer
+  `stalls.human_hours` (48), also once. A daily reminder would be noise. The time counts from
+  the event that moved the issue into the status (a status repair doesn't restart it), from the
+  approval for an approved review, or else from the issue's creation. Queue statuses (planned,
+  ready) never stall.
+- The brakes remember the pushes they sent in `~/.local/state/factory/brakes.json`, keyed by
+  brake and episode, and never in `events.jsonl`: a line there about an issue would become that
+  issue's last event in the tick's plan. A push that fails to send is not recorded, so the next
+  tick sends it.
+- Comments: every comment a stage posts (on the issue, a review on the PR, a CI send-back) ends
+  with a hidden marker `<!-- factory:post WHAT issue=N turn=T -->`. The turn is the number of
+  status moves recorded for the issue. If the factory's own account already left a comment with
+  that marker, a retry edits it to the new text (`PATCH …/issues/comments/ID`) instead of
+  posting again, so the comment matches the move that follows. A marker in anyone else's
+  comment counts for nothing.
+- `escalations.default_after_hours` is not built here. It means a question marked
+  `non_critical` would take a stated default after 24 hours, but never for a high-risk merge.
+  The escalation schema has no `non_critical` field yet, so it needs the prompt, schema and
+  code to change together (AGENTS.md rule 4), in its own change.
+Consequences: a runaway ticket costs at most about one stage over `per_ticket_usd`, and a bad
+month stops at its budget. A broken factory change pauses the tick within an hour instead of
+failing every issue. A stuck ticket reaches the phone within half a day. A retry leaves one
+comment per turn. Spend is only as good as Pi's `cost_usd` estimates: runs without one count
+nothing.

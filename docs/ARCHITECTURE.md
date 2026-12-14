@@ -106,6 +106,16 @@ Cap: `budgets.yml: proposals_per_day`.
   pause; a crash is an event and one push (ADR-038). One tick at a time, within the daily run limit. An issue whose last run of that role failed waits for a
   human, and so does one whose review approved: it waits for the merge. Each round, for a product
   attention.yml lets merge without Daniel, the merge gate (ADR-035, §3.6).
+* The tick's brakes (ADR-040) are code, read from the event log's `cost_usd` and outcomes. At
+  `budgets.yml monthly_usd` (all products, one UTC month), or above `circuit_breakers.stage_failure_rate_1h`
+  over the last hour, the tick starts no new stage, says why and pushes once. Running stages finish.
+  At 80% of the month one push warns. An open issue sitting in one status longer than
+  `stalls.status_hours`, or waiting for a human longer than `stalls.human_hours`, pushes once
+  per stall. The pushes sent are kept in `brakes.json`, never in the event log.
+  `factory stage` itself stops a ticket whose spend since its last budget stop reached
+  `per_ticket_usd`, before the gate or model runs: `needs-human` with `flag:budget-exceeded`.
+  A stage's comments carry a hidden marker per turn, so a retry (ADR-038) edits its comment
+  instead of posting it twice.
 * Refiner (model A) writes the spec into the issue: acceptance criteria (Given/When/Then),
   test plan, affected modules, open questions, proposed risk tier
   (`schemas/refined-spec.schema.json`). `factory stage refiner --issue N [--post]` works only on
@@ -264,10 +274,11 @@ factory-tick.yml (schedule) on the self-hosted runner (one tick at a time)
         1. load config + prompt + schema, and the role's skills that the issue's labels choose
            (ADR-028); common rules, role, skills and schema come before any input, a prefix the provider can cache
         2. fetch issue/PR via gh (read-only token)
+        2a. a ticket whose spend reached per_ticket_usd goes to needs-human here, before any model (ADR-040)
         3. wrap all fetched text as untrusted data; the injection gate (Jev, ADR-024) reads it all
            first, and only a clear no lets the model run
         4. run agent CLI in sandbox with stage-specific allowed tools and budget
         5. validate structured output against schema (invalid → retry once → needs-human)
-        6. post comment, set labels (write token scoped to issues/PRs only)
+        6. post comment (or, on a retry in the same turn, edit the marked one), set labels (write token scoped to issues/PRs only)
         7. append event (events.jsonl + OTel span) with cost, tokens, duration, outcome
 ```

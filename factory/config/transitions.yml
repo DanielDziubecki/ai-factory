@@ -44,6 +44,12 @@ transitions:
   - {from: merged,         to: deployed,    by: system, on: deploy_healthy}
   - {from: merged,         to: needs-human, by: system, on: rollback_failed}
 
+  # the per-ticket budget (budgets.yml per_ticket_usd, ADR-040): checked before a stage's model runs
+  - {from: refining,  to: needs-human, by: system, on: ticket_budget_exceeded}
+  - {from: critique,  to: needs-human, by: system, on: ticket_budget_exceeded}
+  - {from: in-dev,    to: needs-human, by: system, on: ticket_budget_exceeded}
+  - {from: in-review, to: needs-human, by: system, on: ticket_budget_exceeded}
+
   # human decisions (comment commands from FACTORY_HUMANS)
   - {from: needs-human, to: planned,  by: human, on: approve}   # e.g. proposal approved
   - {from: needs-human, to: ready,    by: human, on: approve}   # a spec approved after the critic escalated

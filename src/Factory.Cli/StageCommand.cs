@@ -90,7 +90,7 @@ public static class StageCommand
                     throw new ArgumentException($"the {role} works on an issue: give --issue N");
                 }
 
-                issueStage = new IssueStage(TransitionRules.Load(paths), budgets.Loops, gh!, events);
+                issueStage = new IssueStage(TransitionRules.Load(paths), budgets.Loops, gh!, events, factoryLogin: tokens!.Login);
                 var snapshot = await issueStage.ReadAsync(product.MainRepo, issue, cancellationToken);
                 status = issueStage.RequireStatus(snapshot, role);
                 issueTitle = snapshot.Title;
@@ -142,6 +142,16 @@ public static class StageCommand
         var notifier = FactoryState.Notifier(http, Console.Error);
         var request = new StageRequest(role, product, issue, inputs, Labels: issueLabels, Title: issueTitle);
 
+        // ADR-040: a ticket whose stages reached budgets.yml per_ticket_usd goes to a human before any gate or model runs
+        if (issueStage is not null && budgets.PerTicketUsd > 0)
+        {
+            var spent = Spend.Ticket(new EventReader(events.Path).All(), product.MainRepo, issue);
+            if (spent >= budgets.PerTicketUsd)
+            {
+                return await StopForBudgetAsync(issueStage, request, status!, spent, budgets.PerTicketUsd, o.ContainsKey("post"), notifier, cancellationToken);
+            }
+        }
+
         // ADR-036: a review reads only a PR whose checks passed; red CI goes back to the developer without a model run
         if (pr is not null)
         {
@@ -152,7 +162,7 @@ public static class StageCommand
                     Console.Error.WriteLine($"{pr.Url}: CI still runs on the PR; the {role} waits for it");
                     return Waits;
                 case CiState.Failed:
-                    return await SendBackForCiAsync(issueStage!, gh!, request, status!, pr, checks, o.ContainsKey("post"), notifier, cancellationToken);
+                    return await SendBackForCiAsync(issueStage!, gh!, request, status!, pr, checks, o.ContainsKey("post"), notifier, events.Path, tokens!.Login, cancellationToken);
                 default:
                     break;
             }
@@ -342,6 +352,35 @@ public static class StageCommand
     }
 
     /// <summary>
+    /// The ticket reached budgets.yml per_ticket_usd (ADR-040): shown (without --post), or a comment
+    /// with the spend, the move to needs-human by system with <c>flag:budget-exceeded</c>, and a push.
+    /// </summary>
+    private static async Task<int> StopForBudgetAsync(IssueStage stage, StageRequest request, string from, double spent, double limit,
+        bool post, INotifier? notifier, CancellationToken cancellationToken)
+    {
+        var repo = request.Product.MainRepo;
+        var decision = stage.OverBudget(from, spent, limit);
+        if (decision.To is not { } to)
+        {
+            throw new InvalidOperationException($"the ticket's budget is used up, but transitions.yml has no move for it: {decision.Reason}");
+        }
+
+        Console.Error.WriteLine($"budget: {decision.Reason}; the {request.Role} didn't run");
+        if (!post)
+        {
+            Console.Error.WriteLine($"with --post: comment on {repo}#{request.Issue}, status:{from} → status:{to} +{IssueStage.BudgetLabel}");
+            return 0;
+        }
+
+        await stage.ApplyAsync(repo, request.Issue, request.Role, from, decision, IssueStage.OverBudgetComment(request.Role, spent, limit), cancellationToken, actor: TransitionRules.SystemActor);
+        Console.Error.WriteLine($"{repo}#{request.Issue}: commented, status:{from} → status:{to} +{IssueStage.BudgetLabel}");
+        var link = new Uri($"https://github.com/{repo}/issues/{request.Issue.ToString(CultureInfo.InvariantCulture)}");
+        var stopped = new Diagnosis(request.Product.Name, repo, request.Role, Spend.TicketOutcome, null, "none", decision.Reason, null, null, null, null, []);
+        await FactoryState.NotifyAsync(notifier, stopped.ToNotification(link, request.Issue, request.Title), Console.Error, cancellationToken);
+        return 0;
+    }
+
+    /// <summary>
     /// A developer run's end (ADR-026): the executor's checks, then the push, the PR and the move;
     /// without --post only the checks, and what --post would do. A failed check is a push to the phone.
     /// </summary>
@@ -383,7 +422,7 @@ public static class StageCommand
     /// review_rounds. No model runs, so it isn't a stage run against the daily limit.
     /// </summary>
     private static async Task<int> SendBackForCiAsync(IssueStage stage, IGh gh, StageRequest request, string from, PullRequestSnapshot pr,
-        IReadOnlyList<CiCheck> checks, bool post, INotifier? notifier, CancellationToken cancellationToken)
+        IReadOnlyList<CiCheck> checks, bool post, INotifier? notifier, string eventsPath, string factoryLogin, CancellationToken cancellationToken)
     {
         var repo = request.Product.MainRepo;
         var failed = PullRequestChecks.Failed(checks);
@@ -418,12 +457,9 @@ public static class StageCommand
             return 0;
         }
 
-        var posted = await gh.RunAsync(repo, ["pr", "comment", pr.Number.ToString(CultureInfo.InvariantCulture), "--repo", repo, "--body-file", "-"], comment, cancellationToken);
-        if (posted.ExitCode != 0)
-        {
-            throw new InvalidOperationException($"gh pr comment failed: {SecretMasker.Mask(posted.Stderr.Trim())}");
-        }
-
+        // a retry in the same turn edits this comment instead of posting it again (ADR-040)
+        var turn = PostedComment.Turn(new EventReader(eventsPath).All(), repo, request.Issue);
+        await PostedComment.PostAsync(gh, repo, "pr", pr.Number, comment, PostedComment.Marker($"{request.Role}-ci", request.Issue, turn), pr.Comments, factoryLogin, cancellationToken);
         await stage.ApplyAsync(repo, request.Issue, request.Role, from, decision, comment, cancellationToken);
         Console.Error.WriteLine($"{pr.Url}: CI failed, sent back; {repo}#{request.Issue}: {move}");
         if (to == TransitionRules.NeedsHuman)
