@@ -56,14 +56,12 @@ public static class StageCommand
             gh = new GhCli(tokens);
         }
 
-        // a role with a tool set changes code: it needs an issue and the workspace checks (ADR-026);
-        // a PR's reviewer has read-only tools (models.yml checks it) and changes nothing (ADR-030)
+        // a role with tools that write changes code, with the workspace checks (ADR-026); a PR's
+        // reviewer (ADR-030) and an issue role with read-only tools (ADR-042) only read
         var reviews = roleConfig.Input == RoleConfig.PrInput;
-        var develops = roleConfig.Tools is not null && !reviews;
-        if (develops && roleConfig.Input != "issue")
-        {
-            throw new FormatException($"models.yml: role {role} has tools, so it must work on an issue (input: issue)");
-        }
+        var space = models.WorkspaceOf(roleConfig);
+        var develops = space == StageWorkspace.Development;
+        var readsMain = space == StageWorkspace.MainCheckout;
 
         // the injection gate's key (ADR-024): an issue stage never runs without the gate
         string? openRouterKey = null;
@@ -133,7 +131,8 @@ public static class StageCommand
             var prompt = PromptBuilder.Build(common, rolePrompt, roleConfig.Schema is null ? null : schemas.Text(roleConfig.Schema), inputs, skills: skills);
             var args = PiArguments.For(models.Harness, provider, model, roleConfig.Tools is { } set ? models.Tools[set] : null, "<prompt>");
             var where = develops ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} on {Workspace.For(product, issue, issueTitle).Branch}"
-                : pr is not null ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} at {pr.Url} head {pr.HeadSha}" : "";
+                : pr is not null ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} at {pr.Url} head {pr.HeadSha}"
+                : readsMain ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} at origin/main, read-only" : "";
             Console.WriteLine($"sandbox: {product.Sandbox}\nmodel:   {model}\ntimeout: {budgets.Timeout(roleConfig.Budget)}\nskills:  {(skills.Count == 0 ? "none" : string.Join(", ", skills.Select(s => s.Name)))}{where}\npi {string.Join(' ', args)}\n\n{prompt}");
             return 0;
         }
@@ -227,6 +226,15 @@ public static class StageCommand
             await new ReviewWorkspace(new IncusSandbox()).PrepareAsync(product, work, pr, cancellationToken);
             request = request with { WorkingDirectory = work.Worktree };
             Console.Error.WriteLine($"worktree: {work.Worktree} at {pr.Url} head {pr.HeadSha[..12]}");
+        }
+
+        // ADR-042: the issue's worktree rebuilt at main, where a spec stage reads the code with its read-only tools
+        if (readsMain)
+        {
+            work = Workspace.For(product, issue, issueTitle);
+            var mainSha = await new MainCheckoutWorkspace(new IncusSandbox()).PrepareAsync(product, work, cancellationToken);
+            request = request with { WorkingDirectory = work.Worktree };
+            Console.Error.WriteLine($"worktree: {work.Worktree} at main {mainSha[..12]}, read-only");
         }
 
         using var tracing = Telemetry.Start(Console.Error);
