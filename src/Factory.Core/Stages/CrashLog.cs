@@ -15,7 +15,7 @@ public sealed class CrashLog(EventLog events, INotifier? notifier, string repo, 
     private const int MaxError = 600;
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
-    public async Task RecordAsync(int issue, string role, string error, CancellationToken cancellationToken)
+    public async Task RecordAsync(int issue, string role, string error, CancellationToken cancellationToken, string? jobId = null)
     {
         ArgumentNullException.ThrowIfNull(error);
         var line = SecretMasker.Mask(error.ReplaceLineEndings(" ").Trim());
@@ -34,6 +34,7 @@ public sealed class CrashLog(EventLog events, INotifier? notifier, string repo, 
             Actor = TransitionRules.SystemActor,
             Outcome = Tick.Crashed,
             Error = line,
+            JobId = jobId,
         });
 
         if (repeat || notifier is null)
@@ -69,7 +70,7 @@ public sealed class CrashLog(EventLog events, INotifier? notifier, string repo, 
 
         var last = new EventReader(events.Path).All().LastOrDefault(e =>
             e["repo"]?.ToString() == repo && e["issue"] is JsonValue v && v.TryGetValue<int>(out var number) && number == issue
-            && e["stage"]?.ToString() != StatusRepair.Stage);
+            && e["stage"]?.ToString() != StatusRepair.Stage && !EventReader.IsWait(e));
         return last is not null && last["stage"]?.ToString() == role && last["outcome"]?.ToString() == Tick.Crashed;
     }
 }
