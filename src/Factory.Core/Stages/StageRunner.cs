@@ -54,6 +54,8 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
         var schemaText = role.Schema is null ? null : schemas.Text(role.Schema);
         IReadOnlyList<string>? tools = role.Tools is { } set ? models.Tools[set] : null;
         var skills = SkillLibrary.For(paths.Skills, role, request.Labels ?? []);
+        var record = new RunRecord(events.JobId, events.StartedBy, RevisionOf(request.Role, skills), FactoryVersion.Sha(paths.Root),
+            await runner.PiVersionAsync(request.Product.Sandbox, cancellationToken));
 
         using var stage = Source.StartActivity($"stage {request.Role}", ActivityKind.Internal);
         stage?.SetTag("langfuse.trace.name", $"{request.Product.Name} {request.Role}");
@@ -62,13 +64,19 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
         stage?.SetTag("langfuse.trace.metadata.role", request.Role);
         stage?.SetTag("langfuse.trace.metadata.issue", request.Issue);
         stage?.SetTag("langfuse.trace.metadata.skills", string.Join(",", skills.Select(s => s.Name)));
+        // ADR-041: which revision of the factory ran, and who started it
+        stage?.SetTag("langfuse.trace.metadata.revision", record.Revision);
+        stage?.SetTag("langfuse.trace.metadata.factory_sha", record.FactorySha);
+        stage?.SetTag("langfuse.trace.metadata.pi_version", record.PiVersion);
+        stage?.SetTag("langfuse.trace.metadata.job_id", record.JobId);
+        stage?.SetTag("langfuse.trace.metadata.started_by", record.StartedBy);
         var traceId = stage?.TraceId.ToString();
 
         var listArguments = PiArguments.ListModels(models.Harness, provider);
         var listed = await runner.ListModelsAsync(request.Product.Sandbox, listArguments, cancellationToken);
         if (!PiArguments.Listed(listed, model))
         {
-            return Finish(request, provider, model, 0, null, StageOutcome.NeedsHuman, null, stage, traceId,
+            return Finish(request, record, provider, model, 0, null, StageOutcome.NeedsHuman, null, stage, traceId,
                 $"model {model} isn't listed by `pi {string.Join(' ', listArguments)}` in sandbox {request.Product.Sandbox}; fix the provider's model or extensions in models.yml");
         }
 
@@ -79,7 +87,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
         for (var attempt = 1; attempt <= attempts; attempt++)
         {
             var call = new AgentCall(request.Product.Sandbox, PiArguments.For(models.Harness, provider, model, tools, prompt), timeout, request.WorkingDirectory,
-                StartStream(request, model, attempt, traceId));
+                StartStream(request, record, model, attempt, traceId));
             using var generation = Source.StartActivity("model", ActivityKind.Client);
             generation?.SetTag("langfuse.observation.type", "generation");
             generation?.SetTag("gen_ai.request.model", model);
@@ -96,21 +104,21 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
                 // Pi never started (a missing binary, E2BIG): record it, so the tick waits for a human
                 // instead of trying every 15 minutes
                 generation?.SetStatus(ActivityStatusCode.Error, "start failed");
-                return Finish(request, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId,
+                return Finish(request, record, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId,
                     $"couldn't start pi: {Tail(SecretMasker.Mask(ex.Message))}");
             }
 
             if (result.TimedOut)
             {
                 generation?.SetStatus(ActivityStatusCode.Error, "timeout");
-                return Finish(request, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId,
+                return Finish(request, record, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId,
                     $"timed out after {timeout.TotalMinutes} min (budgets.yml timeouts_minutes.{role.Budget})");
             }
 
             if (result.ExitCode != 0)
             {
                 generation?.SetStatus(ActivityStatusCode.Error, $"exit {result.ExitCode}");
-                return Finish(request, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId,
+                return Finish(request, record, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId,
                     $"pi exited {result.ExitCode}: {Tail(SecretMasker.Mask(result.Stderr))}");
             }
 
@@ -120,7 +128,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
             }
             catch (FormatException ex)
             {
-                return Finish(request, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId, ex.Message);
+                return Finish(request, record, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId, ex.Message);
             }
 
             generation?.SetTag("gen_ai.response.model", pi.Model);
@@ -141,7 +149,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
                 var reason = $"pi's provider stopped with {pi.StopReason}: {Tail(SecretMasker.Mask(pi.ErrorMessage ?? "no error message"))}";
                 generation?.SetTag("error.message", reason);
                 generation?.SetStatus(ActivityStatusCode.Error, "provider error");
-                return Finish(request, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId, reason);
+                return Finish(request, record, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId, reason);
             }
 
             var output = JsonOutput.Extract(pi.Text);
@@ -151,7 +159,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
             if (errors.Count == 0)
             {
                 var outcome = AsksAHuman(output!) ? StageOutcome.Escalate : StageOutcome.Done;
-                return Finish(request, provider, model, attempt, pi, outcome, output, stage, traceId, null);
+                return Finish(request, record, provider, model, attempt, pi, outcome, output, stage, traceId, null);
             }
 
             error = string.Join("; ", errors.Take(5));
@@ -159,11 +167,11 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
             prompt += PromptBuilder.RetryNote(errors, output?.ToJsonString(Indented));
         }
 
-        return Finish(request, provider, model, attempts, pi, StageOutcome.NeedsHuman, null, stage, traceId,
+        return Finish(request, record, provider, model, attempts, pi, StageOutcome.NeedsHuman, null, stage, traceId,
             $"no valid output after {attempts} attempts: {error}");
     }
 
-    private StageResult Finish(StageRequest request, ProviderConfig provider, string model, int attempts, PiOutput? pi,
+    private StageResult Finish(StageRequest request, RunRecord record, ProviderConfig provider, string model, int attempts, PiOutput? pi,
         StageOutcome outcome, JsonObject? output, Activity? stage, string? traceId, string? error)
     {
         var result = new StageResult(outcome, output, attempts, pi, error, traceId);
@@ -191,6 +199,9 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
             TraceId = traceId,
             InjectionSuspected = result.InjectionSuspected,
             Error = error is null ? null : SecretMasker.Mask(error),
+            Revision = record.Revision,
+            FactorySha = record.FactorySha,
+            PiVersion = record.PiVersion,
         });
         return result;
     }
@@ -210,13 +221,26 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
     };
 
     /// <summary>The run's file for `factory watch`; a failure to make it only means no window onto this run.</summary>
-    private string? StartStream(StageRequest request, string model, int attempt, string? traceId)
+    private string? StartStream(StageRequest request, RunRecord record, string model, int attempt, string? traceId)
     {
         try
         {
-            return runFiles?.Start(request.Product.Name, request.Issue, request.Role, model, attempt, traceId);
+            return runFiles?.Start(request.Product.Name, request.Issue, request.Role, model, attempt, traceId, record);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The run's Revision (ADR-041); null when it can't be made: a missing record never stops a run.</summary>
+    private string? RevisionOf(string role, IReadOnlyList<Skill> skills)
+    {
+        try
+        {
+            return Revision.For(paths, role, [.. skills.Select(s => s.Name)]).Hash;
+        }
+        catch (Exception ex) when (ex is FormatException or IOException or ArgumentException or YamlDotNet.Core.YamlException)
         {
             return null;
         }

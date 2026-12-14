@@ -20,4 +20,7 @@ public interface IAgentRunner
     /// model counts as listed only if the run itself can reach it.
     /// </summary>
     Task<string> ListModelsAsync(string sandbox, IReadOnlyList<string> piArguments, CancellationToken cancellationToken);
+
+    /// <summary>What `pi --version` prints inside the sandbox, for the run's record (ADR-041); null when it can't say.</summary>
+    Task<string?> PiVersionAsync(string sandbox, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
 }
