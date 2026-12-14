@@ -8,7 +8,8 @@ using Factory.Core.Transitions;
 
 namespace Factory.Core.Stages;
 
-public sealed record IssueComment(string Author, string Body);
+/// <summary>A comment on an issue or PR; its URL (with <c>#issuecomment-ID</c>) when gh gave one.</summary>
+public sealed record IssueComment(string Author, string Body, string? Url = null);
 
 /// <summary>
 /// Where a stage result moves an issue: the outcome it moves on, the status (null when there is
@@ -40,7 +41,8 @@ public sealed record IssueSnapshot(string Title, string Body, bool Open, IReadOn
                 root.TryGetProperty("comments", out var comments)
                     ? comments.EnumerateArray().Select(c => new IssueComment(
                         Login(c),
-                        c.GetProperty("body").GetString() ?? "")).ToList()
+                        c.GetProperty("body").GetString() ?? "",
+                        c.TryGetProperty("url", out var url) ? url.GetString() : null)).ToList()
                     : [],
                 Login(root));
         }
@@ -62,8 +64,10 @@ public sealed record IssueSnapshot(string Title, string Body, bool Open, IReadOn
 /// the issue from GitHub, refuses unless the issue's one status is one the role moves from in
 /// transitions.yml, and afterwards posts the result as a comment, moves the label the way
 /// transitions.yml says and records that move. The move is recorded only once GitHub made it.
+/// With the factory's login, a retried stage edits the comment it already posted in this turn
+/// instead of posting a second one (<see cref="PostedComment"/>, ADR-040).
 /// </summary>
-public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh, EventLog events, TimeProvider? clock = null)
+public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh, EventLog events, TimeProvider? clock = null, string? factoryLogin = null)
 {
     public const string InjectionLabel = "flag:injection-suspected";
     public const string BudgetLabel = "flag:budget-exceeded";
@@ -186,6 +190,32 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
             : new(null, null, move.Reason, [], null);
     }
 
+    /// <summary>
+    /// The move when the ticket reached budgets.yml per_ticket_usd (ADR-040), before the stage's
+    /// model runs: to needs-human, flagged <c>flag:budget-exceeded</c>, by <c>system</c>.
+    /// </summary>
+    public IssueDecision OverBudget(string from, double spent, double limit)
+    {
+        var move = rules.Resolve(from, TransitionRules.SystemActor, Spend.TicketOutcome);
+        return move.To is { } to
+            ? new(Spend.TicketOutcome, to, $"the ticket's estimated spend {Usd(spent)} reached budgets.yml per_ticket_usd {Usd(limit)}", [BudgetLabel], null)
+            : new(null, null, move.Reason, [], null);
+    }
+
+    /// <summary>The comment when the per-ticket budget stopped a stage, and what Daniel can do.</summary>
+    public static string OverBudgetComment(string role, double spent, double limit) =>
+        $"""
+        ### ⏹️ The factory stopped before the {role}: this ticket's budget is used up
+
+        The stages on this ticket cost an estimated {Usd(spent)} so far (the events' `cost_usd`, ADR-010), and budgets.yml `per_ticket_usd` is {Usd(limit)}. No model ran for this step.
+
+        `/answer <what to do>` sends the issue back and gives it another {Usd(limit)}; `/reject <reason>` ends it. Remove `{BudgetLabel}` once you've looked.
+
+        <sub>Written by the factory's budget brake (ADR-040).</sub>
+        """;
+
+    private static string Usd(double usd) => "$" + usd.ToString("0.00", CultureInfo.InvariantCulture);
+
     /// <summary>The comment when the gate stopped a stage: why, without quoting the input, and what Daniel can do.</summary>
     public static string StoppedComment(string role, string reason) =>
         $"""
@@ -220,7 +250,8 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
         }
 
         var body = decision.Note is null ? comment : $"{comment.TrimEnd()}\n\n> ⏹️ {decision.Note}\n";
-        await RequireAsync(repo, ["issue", "comment", Number(issue), "--repo", repo, "--body-file", "-"], body, "gh issue comment", cancellationToken);
+        var marker = PostedComment.Marker(role, issue, PostedComment.Turn(new EventReader(events.Path).All(), repo, issue));
+        await PostedComment.PostAsync(gh, repo, "issue", issue, body, marker, now.Comments, factoryLogin, cancellationToken);
         var edit = new List<string> { "issue", "edit", Number(issue), "--repo", repo, "--remove-label", "status:" + from, "--add-label", "status:" + to };
         foreach (var flag in decision.Flags)
         {

@@ -6,8 +6,8 @@ using Factory.Core.Transitions;
 
 namespace Factory.Core.Stages;
 
-/// <summary>An open issue as `gh issue list --json number,labels` shows it.</summary>
-public sealed record OpenIssue(int Number, IReadOnlyList<string> Labels)
+/// <summary>An open issue as `gh issue list --json number,labels,createdAt` shows it; createdAt may be missing.</summary>
+public sealed record OpenIssue(int Number, IReadOnlyList<string> Labels, DateTimeOffset? CreatedAt = null)
 {
     private const string StatusPrefix = "status:";
 
@@ -22,7 +22,9 @@ public sealed record OpenIssue(int Number, IReadOnlyList<string> Labels)
             return doc.RootElement.EnumerateArray()
                 .Select(i => new OpenIssue(
                     i.GetProperty("number").GetInt32(),
-                    i.GetProperty("labels").EnumerateArray().Select(l => l.GetProperty("name").GetString() ?? "").ToList()))
+                    i.GetProperty("labels").EnumerateArray().Select(l => l.GetProperty("name").GetString() ?? "").ToList(),
+                    i.TryGetProperty("createdAt", out var created) && created.ValueKind == JsonValueKind.String
+                        && DateTimeOffset.TryParse(created.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) ? at : null))
                 .OrderBy(i => i.Number)
                 .ToList();
         }
@@ -80,6 +82,15 @@ public static class Tick
             && (error.Contains("status 429", StringComparison.Ordinal)
                 || error.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
                 || error.Contains("usage limit", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The statuses a role the tick runs moves an issue from: where an issue waits for a stage, not a human.</summary>
+    public static IReadOnlySet<string> StageStatuses(TransitionRules rules, ModelsConfig models)
+    {
+        ArgumentNullException.ThrowIfNull(rules);
+        ArgumentNullException.ThrowIfNull(models);
+        var tickRoles = models.Roles.Where(r => r.Value.Tick && r.Value.ReadsIssue).Select(r => r.Key).ToHashSet(StringComparer.Ordinal);
+        return rules.All.Where(t => tickRoles.Contains(t.By)).Select(t => t.From).ToHashSet(StringComparer.Ordinal);
     }
 
     public static IReadOnlyList<TickStep> Plan(string repo, IReadOnlyList<OpenIssue> issues, TransitionRules rules, ModelsConfig models, EventReader history, TickState? state = null)

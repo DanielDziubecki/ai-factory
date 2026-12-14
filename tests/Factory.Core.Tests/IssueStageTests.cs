@@ -146,7 +146,7 @@ public sealed class IssueStageTests : IDisposable
 
         Assert.Equal(["view", "comment", "edit"], gh.Calls.Select(c => c[1]));   // the issue is read again first
         Assert.Equal(["issue", "comment", "7", "--repo", "o/shop", "--body-file", "-"], gh.Calls[1]);
-        Assert.Equal("## Spec", gh.Stdins[1]);
+        Assert.Equal("## Spec\n\n<!-- factory:post refiner issue=7 turn=0 -->\n", gh.Stdins[1]);   // marked, so a retry finds it (ADR-040)
         Assert.Equal(["issue", "edit", "7", "--repo", "o/shop", "--remove-label", "status:refining", "--add-label", "status:critique"], gh.Calls[2]);
         var e = JsonNode.Parse(File.ReadAllLines(Events.Path).Single())!.AsObject();
         Assert.Equal("refiner", e["stage"]!.GetValue<string>());

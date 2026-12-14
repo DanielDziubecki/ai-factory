@@ -17,6 +17,9 @@ public static class FactoryState
 
     public static string TickLockPath() => Path.Combine(StateDir(), "tick.lock");
 
+    /// <summary>The pushes the tick's brakes already sent, so each comes once (ADR-040).</summary>
+    public static string BrakesPath() => Path.Combine(StateDir(), "brakes.json");
+
     /// <summary>The executor's bare clones, where a developer's commits are checked and pushed from (ADR-026).</summary>
     public static string ReposPath() => Path.Combine(StateDir(), "repos");
 
