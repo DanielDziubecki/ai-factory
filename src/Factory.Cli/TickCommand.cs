@@ -57,6 +57,10 @@ public static class TickCommand
         var repo = product.MainRepo;
         var board = new BoardSync(gh, tokens.Login);
         var parallel = Math.Max(1, budgets.RateLimits.TickParallel);
+        var retryAfter = TimeSpan.FromMinutes(budgets.RateLimits.RetryAfterMinutes > 0 ? budgets.RateLimits.RetryAfterMinutes : 30);
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        var notifier = FactoryState.Notifier(http, Console.Error);
+        var crashes = new CrashLog(events, notifier, repo);
 
         // stages that run at once write to one log: each line names its issue
         var output = IssueLines.Install();
@@ -87,7 +91,7 @@ public static class TickCommand
                 changed = true;
             }
 
-            var state = new TickState(running.ToDictionary(r => r.Key, r => r.Value.Role), ranAt, apply ? parallel : int.MaxValue);
+            var state = new TickState(running.ToDictionary(r => r.Key, r => r.Value.Role), ranAt, apply ? parallel : int.MaxValue) { RetryAfter = retryAfter };
             var steps = Tick.Plan(repo, issues, rules, models, new EventReader(events.Path), state);
             if (first)
             {
@@ -136,7 +140,7 @@ public static class TickCommand
                 var role = step.Role!;
                 Console.WriteLine($"#{Num(step.Issue)}: running {role} ({step.Reason})");
                 ranAt[step.Issue] = issues.First(i => i.Number == step.Issue).Statuses.Single();
-                running[step.Issue] = (role, RunStageAsync(output, root, product.Name, step.Issue, role, cancellationToken));
+                running[step.Issue] = (role, RunStageAsync(output, crashes, root, product.Name, step.Issue, role, cancellationToken));
                 anyRan = true;
             }
 
@@ -267,7 +271,7 @@ public static class TickCommand
     }
 
     /// <summary>One stage on its own thread, its lines marked with the issue; its exit code, 1 when it threw.</summary>
-    private static Task<int> RunStageAsync(IssueLines output, string root, string product, int issue, string role, CancellationToken cancellationToken) =>
+    private static Task<int> RunStageAsync(IssueLines output, CrashLog crashes, string root, string product, int issue, string role, CancellationToken cancellationToken) =>
         Task.Run(async () =>
         {
             using var mark = output.For(issue);
@@ -285,8 +289,9 @@ public static class TickCommand
             catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException or HttpRequestException or IOException
                 or System.ComponentModel.Win32Exception)
             {
-                // one issue's failure doesn't stop the others; the next tick tries it again
+                // one issue's failure doesn't stop the others; it is an event and, the first time, a push (ADR-038)
                 Console.Error.WriteLine($"{role} failed: {ex.Message}");
+                await crashes.RecordAsync(issue, role, ex.Message, cancellationToken);
                 return 1;
             }
         }, cancellationToken);

@@ -42,6 +42,12 @@ public sealed record TickStep(int Issue, string? Role, string Reason);
 /// </summary>
 public sealed record TickState(IReadOnlyDictionary<int, string> Running, IReadOnlyDictionary<int, string> RanAt, int Parallel)
 {
+    /// <summary>The time the plan judges retries by (ADR-038); null means now.</summary>
+    public DateTimeOffset? Now { get; init; }
+
+    /// <summary>How long a throttled or crashed stage waits before it runs again (ADR-038).</summary>
+    public TimeSpan RetryAfter { get; init; } = TimeSpan.FromMinutes(30);
+
     /// <summary>A tick that runs nothing yet, with no cap but the roles' own <c>tick_max</c>.</summary>
     public static TickState Idle { get; } = new(new Dictionary<int, string>(), new Dictionary<int, string>(), int.MaxValue);
 }
@@ -61,6 +67,20 @@ public static class Tick
 
     /// <summary>The outcome a review that approves records, with no move (ADR-030).</summary>
     public const string Approved = "approve";
+
+    /// <summary>The outcome the tick records when a stage threw before it recorded anything (ADR-038).</summary>
+    public const string Crashed = "crashed";
+
+    /// <summary>A failed run the provider throttled (429, rate or usage limit): the next try may well work (ADR-038).</summary>
+    public static bool IsThrottled(JsonObject e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        var error = e["error"]?.ToString() ?? "";
+        return e["outcome"]?.ToString() == FailedRun
+            && (error.Contains("status 429", StringComparison.Ordinal)
+                || error.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
+                || error.Contains("usage limit", StringComparison.OrdinalIgnoreCase));
+    }
 
     public static IReadOnlyList<TickStep> Plan(string repo, IReadOnlyList<OpenIssue> issues, TransitionRules rules, ModelsConfig models, EventReader history, TickState? state = null)
     {
@@ -110,6 +130,23 @@ public static class Tick
             // a status repair (ADR-037) only puts back a label: the last word stays the stage's
             var last = events.LastOrDefault(e => e["issue"] is JsonValue n && n.TryGetValue<int>(out var number) && number == issue.Number
                 && e["stage"]?.ToString() != StatusRepair.Stage);
+            // a throttled or crashed run comes back by itself after a pause (ADR-038), never every round
+            if (last is not null && last["stage"]?.ToString() == role
+                && (last["outcome"]?.ToString() == Crashed || (last["model"] is not null && IsThrottled(last))))
+            {
+                var at = DateTimeOffset.TryParse(last["ts"]?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var ts) ? ts : DateTimeOffset.MinValue;
+                var again = at + state.RetryAfter;
+                if ((state.Now ?? DateTimeOffset.UtcNow) < again)
+                {
+                    var why = last["outcome"]?.ToString() == Crashed ? "crashed" : "was throttled by the provider";
+                    steps.Add(new(issue.Number, null, $"its last {role} run {why}; it runs again after {again.UtcDateTime.ToString("HH:mm", CultureInfo.InvariantCulture)} UTC"));
+                    continue;
+                }
+
+                steps.Add(new(issue.Number, role, $"status:{statuses[0]}, retry after the pause"));
+                continue;
+            }
+
             if (last is not null && last["model"] is not null && last["stage"]?.ToString() == role && last["outcome"]?.ToString() == FailedRun)
             {
                 steps.Add(new(issue.Number, null, $"its last {role} run had no valid output; run `factory stage {role}` by hand once that is fixed"));

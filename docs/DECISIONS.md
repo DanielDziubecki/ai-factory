@@ -879,3 +879,24 @@ Decision:
 Consequences: a GitHub error during a label move costs a round, not an issue. To take an issue out
 of the pipeline, a human closes it or moves it to `needs-human`; removing its status label no
 longer does, because the tick puts it back.
+
+## ADR-038 A throttled or crashed stage comes back by itself; a crash is never silent — accepted
+Context: over the weekend of 2026-12-11 to 12-14 the factory did nothing while cron ran it every
+two minutes. job-radar#12's developer run hit the Claude subscription's rate limit (429) on
+Thursday; the plan treated it like any run with no valid output and waited for Daniel to rerun it
+by hand. job-radar#9's reviewer threw on every round (`gh pr checks --json`, which Ubuntu's gh
+2.45 lacks; the REST fix missed the merge of #66): a crash left no event, so the tick retried it
+about 2,800 times and sent no push. Daniel: "nie tak miało być".
+Decision:
+- A failed run whose error says the provider throttled it (`status 429`, "rate limit", "usage
+  limit") runs again by itself once `budgets.yml rate_limits.retry_after_minutes` (30) have
+  passed since it. Every other failed run still waits for a human, as before.
+- A stage that throws before it records anything is an event (`outcome: crashed`, `actor:
+  system`, no model, so not a stage run against the daily limit, its error masked and cut to one
+  line) and a push the first time in a row; repeats of the same crash push nothing. The plan
+  treats it like a throttled run: it waits out the same pause, then tries again.
+- Reading a PR's checks moves to the REST API (`repos/R/commits/SHA/check-runs`), which works
+  with any gh.
+Consequences: a weekend's subscription limit costs a pause, not the weekend. A broken factory
+change pushes once and retries twice an hour instead of every two minutes, so it spends little
+while it waits for a fix. A throttled retry still counts against `stage_runs_per_day`.

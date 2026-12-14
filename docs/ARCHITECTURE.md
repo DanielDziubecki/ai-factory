@@ -102,7 +102,8 @@ Cap: `budgets.yml: proposals_per_day`.
   `tick_max: 1`, so one runs at a time, after the others. Stages on different issues run at once (up
   to `tick_parallel`), one stage per issue at a time; when a stage ends, and every minute, the tick
   looks again and starts what is next. A status label a half-done move lost comes back from the event log
-  first (ADR-037). One tick at a time, within the daily run limit. An issue whose last run of that role failed waits for a
+  first (ADR-037). A run the provider throttled, or a stage that crashed, runs again after a
+  pause; a crash is an event and one push (ADR-038). One tick at a time, within the daily run limit. An issue whose last run of that role failed waits for a
   human, and so does one whose review approved: it waits for the merge. Each round, for a product
   attention.yml lets merge without Daniel, the merge gate (ADR-035, §3.6).
 * Refiner (model A) writes the spec into the issue: acceptance criteria (Given/When/Then),
