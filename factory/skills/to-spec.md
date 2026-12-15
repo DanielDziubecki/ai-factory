@@ -8,7 +8,7 @@ adapted: 2026-12-09 for the refiner (ADR-028). No interview and no publishing; t
 Turn what the issue, its comments, the product plan, `AGENTS.md` and the code on main already say
 into a spec. Do not interview anyone: synthesize. Nobody waits on this run, so a question that
 truly blocks a correct spec goes into `open_questions` with options and a recommended default;
-everything else is a reasonable, reversible assumption you state in `problem`.
+everything else is a reasonable, reversible assumption you state in `assumptions`.
 
 #### Process
 1. Read what you have before writing. Use the product's own words for its domain (the plan,
@@ -24,7 +24,8 @@ everything else is a reasonable, reversible assumption you state in `problem`.
 
 #### Where each part of the spec goes
 - **Problem statement and solution** → `problem`: the problem from the user's point of view, then
-  the solution in one or two sentences from the same point of view, and any assumption you made.
+  the solution in one or two sentences from the same point of view; at most 1500 characters.
+- **Assumptions** → `assumptions`: each reasonable, reversible assumption, one per entry.
 - **User stories** → `acceptance_criteria`. First list for yourself every story of the form "as
   an <actor>, I want <capability>, so that <benefit>", and make the list long enough to cover
   every aspect of the feature: each actor, the happy path, the empty and the failing case, the
@@ -38,7 +39,7 @@ everything else is a reasonable, reversible assumption you state in `problem`.
   art from the tests you read, so the developer follows them.
 - **Out of scope** → `non_goals`: what this ticket explicitly does not do, including what another
   ticket of the milestone covers.
-- **Further notes** → `problem` if they change how the ticket is understood; otherwise leave them out.
+- **Further notes** → `assumptions` if they change how the ticket is understood; otherwise leave them out.
 
 #### Checks before you answer
 - Every acceptance criterion is covered by at least one test in `test_plan`, at a named seam.
