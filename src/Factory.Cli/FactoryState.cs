@@ -17,6 +17,9 @@ public static class FactoryState
 
     public static string TickLockPath() => Path.Combine(StateDir(), "tick.lock");
 
+    /// <summary>Where each issue's lock lives: one stage at a time on an issue (ADR-047).</summary>
+    public static string IssueLocksPath() => Path.Combine(StateDir(), "locks");
+
     /// <summary>Where `factory ui` leaves the pause and stops for the tick, and the tick what it runs (ADR-043).</summary>
     public static string ControlPath() => Path.Combine(StateDir(), "control");
 
