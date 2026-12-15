@@ -1117,3 +1117,23 @@ whatever the escalation's origin: the merge already happened on GitHub and was D
 It stays a fact the tick records, never a way out a command can take: `/approve` after a review
 escalation still can't mark an unmerged PR merged.
 Consequences: merging a factory PR is enough to move its issue on, in whichever status it waited.
+
+## ADR-045 A merged factory PR moves its issue from any status it can be in; the page shows closed issues left in flight — amends ADR-032, ADR-043, ADR-044
+Context: on 2026-12-15 Daniel merged job-radar PR #27 and, seconds later, the factory applied his
+`/answer` on #9, which moved it from `needs-human` to `in-dev`. The merge closed #9 in `in-dev`, a
+status the merge watch didn't move from, and the tick reads open issues only, so nothing ever
+would: #9 stayed `status:in-dev` and the eleven planned tickets after it waited. `factory ui`
+showed nothing waiting for Daniel, because it too looked at open issues only.
+Decision:
+- `in-dev → merged` by `system` on `pr_merged` is a listed move. With ADR-032 and ADR-044 that is
+  every status a factory PR can be in (it exists from the developer's first push on); `refining`,
+  `critique` and `ready` stay out, since no factory PR exists there. It stays a recorded fact, never
+  a way out a command can take.
+- The merge watch leaves an issue a stage is running on to the next round, so a developer run in
+  flight never sees its issue moved under it.
+- `factory ui` reads the newest 100 closed issues too. One closed with a single status other than
+  `merged`, `deployed`, `rejected` or `proposed` is listed under what waits for Daniel, with what to
+  do: set `status:merged` when its work is on main, otherwise reopen it or set `status:rejected`.
+Consequences: merging a factory PR moves its issue on whatever happened just before; an issue
+closed by hand in flight is visible instead of silently blocking the plan. The page makes one more
+GitHub read every 30 seconds.

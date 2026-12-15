@@ -302,7 +302,8 @@ public sealed class TickTests : IDisposable
          {"number":25,"headRefName":"factory/8-storage","isCrossRepository":true},
          {"number":26,"headRefName":"factory/9-otel","isCrossRepository":false},
          {"number":27,"headRefName":"factory/10-pii","isCrossRepository":false},
-         {"number":28,"headRefName":"factory/99-gone","isCrossRepository":false}]
+         {"number":28,"headRefName":"factory/99-gone","isCrossRepository":false},
+         {"number":29,"headRefName":"factory/11-salary","isCrossRepository":false}]
         """;
 
     private static MergeGh Gh() => new(MergedPrs, new()
@@ -311,6 +312,7 @@ public sealed class TickTests : IDisposable
         [8] = ["status:in-review"],   // its PR came from a fork
         [9] = ["status:merged"],      // seen by an earlier tick
         [10] = ["status:needs-human"],
+        [11] = ["status:in-dev"],      // merged after the review had sent it back (ADR-045)
     });
 
     [Fact]
@@ -318,11 +320,11 @@ public sealed class TickTests : IDisposable
     {
         var gh = Gh();
 
-        var steps = await new MergeWatch(gh, Rules, new EventLog(EventsPath)).RunAsync("o/shop", apply: true, CancellationToken.None);
+        var steps = await new MergeWatch(gh, Rules, new EventLog(EventsPath)).RunAsync("o/shop", apply: true, new HashSet<int>(), CancellationToken.None);
 
-        Assert.Equal([(23, 7, "in-review"), (27, 10, "needs-human")], steps.Select(s => (s.Pr, s.Issue, s.From)));
+        Assert.Equal([(23, 7, "in-review"), (27, 10, "needs-human"), (29, 11, "in-dev")], steps.Select(s => (s.Pr, s.Issue, s.From)));
         Assert.Equal(["issue", "edit", "7", "--repo", "o/shop", "--remove-label", "status:in-review", "--add-label", "status:merged"], gh.Edits.First());
-        Assert.Equal(["issue", "edit", "10", "--repo", "o/shop", "--remove-label", "status:needs-human", "--add-label", "status:merged"], gh.Edits.Last());   // ADR-044
+        Assert.Equal(["issue", "edit", "10", "--repo", "o/shop", "--remove-label", "status:needs-human", "--add-label", "status:merged"], gh.Edits.ElementAt(1));   // ADR-044
         var e = JsonNode.Parse(File.ReadAllLines(EventsPath)[0])!;
         Assert.Equal(("pr_merged", "system", "merged", 23), (e["outcome"]!.ToString(), e["actor"]!.ToString(), e["to_status"]!.ToString(), e["pr"]!.GetValue<int>()));
         Assert.Empty(new SchemaValidator(Paths.Schemas).Validate("event.schema.json", e.AsObject()));
@@ -330,23 +332,36 @@ public sealed class TickTests : IDisposable
     }
 
     [Fact]
+    public async Task An_issue_a_stage_runs_on_waits_for_the_next_round()
+    {
+        var gh = Gh();
+
+        var steps = await new MergeWatch(gh, Rules, new EventLog(EventsPath)).RunAsync("o/shop", apply: true, new HashSet<int> { 11 }, CancellationToken.None);
+
+        Assert.Equal([7, 10], steps.Select(s => s.Issue));
+        Assert.DoesNotContain(gh.Calls, c => c[0] == "issue" && c[2] == "11");
+    }
+
+    [Fact]
     public async Task Without_apply_nothing_moves()
     {
         var gh = Gh();
 
-        var steps = await new MergeWatch(gh, Rules, new EventLog(EventsPath)).RunAsync("o/shop", apply: false, CancellationToken.None);
+        var steps = await new MergeWatch(gh, Rules, new EventLog(EventsPath)).RunAsync("o/shop", apply: false, new HashSet<int>(), CancellationToken.None);
 
-        Assert.Equal(2, steps.Count);
+        Assert.Equal(3, steps.Count);
         Assert.Empty(gh.Edits);
         Assert.False(File.Exists(EventsPath));
     }
 
     [Fact]
-    public void A_merge_moves_from_review_states_and_from_waiting_for_a_human()
+    public void A_merge_moves_from_every_status_a_factory_pr_can_be_in()
     {
         Assert.True(Rules.Check("in-review", "merged", "system", MergeWatch.On).Allowed);
         Assert.True(Rules.Check("ready-to-merge", "merged", "system", MergeWatch.On).Allowed);
-        Assert.False(Rules.Check("in-dev", "merged", "system", MergeWatch.On).Allowed);
+        Assert.True(Rules.Check("in-dev", "merged", "system", MergeWatch.On).Allowed);   // merged after a review sent it back (ADR-045)
+        Assert.False(Rules.Check("refining", "merged", "system", MergeWatch.On).Allowed);   // no factory PR exists before in-dev
+        Assert.False(Rules.Check("ready", "merged", "system", MergeWatch.On).Allowed);
         Assert.True(Rules.Check("needs-human", "merged", "system", MergeWatch.On).Allowed);   // Daniel merged it while it waited for him (ADR-044)
         Assert.False(Rules.Check("needs-human", "in-dev", "system", MergeWatch.On).Allowed);
         Assert.False(Rules.Check("needs-human", "merged", "human", MergeWatch.On, origin: "in-review").Allowed);   // never a command

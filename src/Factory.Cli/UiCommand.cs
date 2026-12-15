@@ -154,6 +154,7 @@ public static class UiCommand
         private readonly Dictionary<string, (DateTime Written, long Length, LiveRun Run)> _runs = new(StringComparer.Ordinal);
         private IReadOnlyList<StatusIssue> _issues = [];
         private IReadOnlyList<OpenPr> _prs = [];
+        private IReadOnlyList<StatusIssue> _closed = [];
         private DateTimeOffset? _read;
         private string? _error;
         private DateTimeOffset _lockAt = DateTimeOffset.MinValue;
@@ -195,6 +196,7 @@ public static class UiCommand
                     Now = now,
                     Issues = _issues,
                     Prs = _prs,
+                    Closed = _closed,
                     Events = events,
                     Plan = plan,
                     Running = running,
@@ -236,14 +238,16 @@ public static class UiCommand
             try
             {
                 var issues = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "open", "--limit", "1000", "--json", "number,title,labels"], null, cancellationToken);
+                var closed = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "closed", "--limit", "100", "--json", "number,title,labels"], null, cancellationToken);
                 var prs = await gh.RunAsync(repo, ["pr", "list", "--repo", repo, "--state", "open", "--limit", "200", "--json", "number,headRefName"], null, cancellationToken);
-                if (issues.ExitCode != 0 || prs.ExitCode != 0)
+                if (issues.ExitCode != 0 || prs.ExitCode != 0 || closed.ExitCode != 0)
                 {
-                    _error = "gh failed: " + SecretMasker.Mask((issues.ExitCode != 0 ? issues.Stderr : prs.Stderr).Trim());
+                    _error = "gh failed: " + SecretMasker.Mask((issues.ExitCode != 0 ? issues.Stderr : prs.ExitCode != 0 ? prs.Stderr : closed.Stderr).Trim());
                     return;
                 }
 
                 _issues = StatusCommand.Parse(issues.Stdout);
+                _closed = StatusCommand.Parse(closed.Stdout);
                 using var doc = JsonDocument.Parse(prs.Stdout);
                 _prs = [.. doc.RootElement.EnumerateArray().Select(e => new OpenPr(e.GetProperty("number").GetInt32(), e.GetProperty("headRefName").GetString() ?? ""))];
                 _error = null;

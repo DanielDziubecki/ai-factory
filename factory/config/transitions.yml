@@ -40,6 +40,7 @@ transitions:
   - {from: in-review,      to: merged,      by: system, on: pr_merged}       # a human merged the factory's PR; the tick records it (ADR-032)
   - {from: ready-to-merge, to: merged,      by: system, on: pr_merged}
   - {from: needs-human,    to: merged,      by: system, on: pr_merged}       # Daniel merged it while it waited for him: his merge is the decision (ADR-044)
+  - {from: in-dev,         to: merged,      by: system, on: pr_merged}       # merged while the review had sent it back: still his decision (ADR-045)
   - {from: ready-to-merge, to: needs-human, by: system, on: attention}       # not used by the merge gate: it holds the PR in
   - {from: ready-to-merge, to: needs-human, by: system, on: high_risk}       # ready-to-merge with attention:needs-human (ADR-035)
   - {from: merged,         to: deployed,    by: system, on: deploy_healthy}

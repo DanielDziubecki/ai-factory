@@ -37,8 +37,9 @@ public sealed record MergeStep(int Pr, int Issue, string? From, string Reason)
 
 /// <summary>
 /// The tick's first step (ADR-032): a human merged a PR the developer stage opened, so its issue
-/// moves to <c>merged</c> (from <c>in-review</c> or <c>ready-to-merge</c>, by <c>system</c> on
-/// <c>pr_merged</c>, as transitions.yml allows) and the scheduler counts it as a met dependency.
+/// moves to <c>merged</c> (from any status a factory PR can be in: <c>in-dev</c>, <c>in-review</c>,
+/// <c>ready-to-merge</c> or <c>needs-human</c>, by <c>system</c> on <c>pr_merged</c>, as transitions.yml allows;
+/// ADR-044, ADR-045). An issue a stage is running on waits for the next round and the scheduler counts it as a met dependency.
 /// The issue comes from the branch name the executor gave the PR (<c>factory/N-slug</c>), never
 /// from PR text; a PR from a fork is never the factory's. An issue in any other status is left
 /// alone: a human moved it, or it is already merged.
@@ -60,7 +61,7 @@ public sealed partial class MergeWatch(IGh gh, TransitionRules rules, EventLog e
         return m.Success && int.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n > 0 ? n : null;
     }
 
-    public async Task<IReadOnlyList<MergeStep>> RunAsync(string repo, bool apply, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<MergeStep>> RunAsync(string repo, bool apply, IReadOnlySet<int> busy, CancellationToken cancellationToken)
     {
         var list = await gh.RunAsync(repo,
             ["pr", "list", "--repo", repo, "--state", "merged", "--limit", Num(Recent), "--json", "number,headRefName,isCrossRepository"], null, cancellationToken);
@@ -72,9 +73,9 @@ public sealed partial class MergeWatch(IGh gh, TransitionRules rules, EventLog e
         var steps = new List<MergeStep>();
         foreach (var pr in MergedPr.ParseList(list.Stdout))
         {
-            if (pr.FromFork || IssueOf(pr.Branch) is not { } issue)
+            if (pr.FromFork || IssueOf(pr.Branch) is not { } issue || busy.Contains(issue))
             {
-                continue;
+                continue;   // not the factory's PR, or a stage runs on its issue: the next round sees it
             }
 
             var statuses = await StatusesAsync(repo, issue, cancellationToken);
