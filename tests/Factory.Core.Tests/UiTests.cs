@@ -754,6 +754,52 @@ public sealed class UiGuardTests
     [InlineData("null", false)]
     public void An_action_from_another_origin_is_refused(string? origin, bool allowed) => Assert.Equal(allowed, UiGuard.OriginAllowed(origin, 7700));
 
+    private const string Tailnet = "ai-factory.tail1234.ts.net";
+
+    [Theory]
+    [InlineData("ai-factory.tail1234.ts.net", true)]
+    [InlineData("AI-FACTORY.tail1234.ts.net", true)]
+    [InlineData("localhost:7700", true)]
+    [InlineData("ai-factory.tail1234.ts.net:7700", false)]
+    [InlineData("other.tail1234.ts.net", false)]
+    [InlineData("ai-factory.tail1234.ts.net.evil.example", false)]
+    public void The_tailnet_name_is_served_only_when_given(string host, bool allowed)
+    {
+        Assert.Equal(allowed, UiGuard.HostAllowed(host, 7700, Tailnet));
+        if (host.Contains("ts.net", StringComparison.Ordinal))
+        {
+            Assert.False(UiGuard.HostAllowed(host, 7700));
+        }
+    }
+
+    [Theory]
+    [InlineData("https://ai-factory.tail1234.ts.net", true)]
+    [InlineData("http://ai-factory.tail1234.ts.net", false)]
+    [InlineData("https://other.tail1234.ts.net", false)]
+    [InlineData("http://localhost:7700", true)]
+    public void An_action_from_the_tailnet_page_is_allowed(string origin, bool allowed)
+    {
+        Assert.Equal(allowed, UiGuard.OriginAllowed(origin, 7700, Tailnet));
+        Assert.Equal(origin == "http://localhost:7700", UiGuard.OriginAllowed(origin, 7700));
+    }
+
+    [Theory]
+    [InlineData("ai-factory.tail1234.ts.net", "ai-factory.tail1234.ts.net")]
+    [InlineData(" AI-Factory.tail1234.ts.net. ", "ai-factory.tail1234.ts.net")]
+    public void A_tailnet_name_is_normalized(string name, string expected) => Assert.Equal(expected, UiGuard.TailnetHost(name));
+
+    [Theory]
+    [InlineData("example.com")]
+    [InlineData("evil.ts.net")]
+    [InlineData("tail1234.ts.net")]
+    [InlineData("a..tail1234.ts.net")]
+    [InlineData("-a.tail1234.ts.net")]
+    [InlineData("a_b.tail1234.ts.net")]
+    [InlineData("a.tail1234.ts.net.evil.example")]
+    [InlineData("a.tail1234.ts.net:443")]
+    [InlineData("")]
+    public void Anything_but_a_tailnet_name_is_refused(string name) => Assert.Throws<ArgumentException>(() => UiGuard.TailnetHost(name));
+
     [Fact]
     public void Each_start_has_its_own_token_and_only_it_matches()
     {
