@@ -27,8 +27,10 @@ per_run_usd:
   develop: 5.00
   review: 1.00
 
-per_ticket_usd: 15.00       # sum over all stages; exceeded → needs-human
-monthly_usd: 150.00         # alert at 80%, hard stop at 100% (only human-started runs continue)
+# Summed from the events' cost_usd (ADR-040); an event without one counts as 0.
+per_ticket_usd: 15.00       # all stages since the last budget stop; reached → needs-human +flag:budget-exceeded
+monthly_usd: 150.00         # all products, one UTC month; at 100% the tick starts nothing (`factory stage` by hand still runs)
+monthly_alert_at: 0.8       # one push per month at this share of monthly_usd
 
 rate_limits:
   stage_runs_per_day: 40    # all stages together; keeps subscription limits for Daniel
@@ -42,7 +44,12 @@ rate_limits:
 
 circuit_breakers:
   reopen_limit: 2           # same production fingerprint reopened after N fixes → needs-human
-  stage_failure_rate_1h: 0.2
+  stage_failure_rate_1h: 0.2   # failed or crashed share of the last hour's stage runs; above it the tick pauses, one push (ADR-040)
+  min_runs_1h: 5               # judged only on at least this many runs, so one failure isn't a 100% rate
+
+stalls:                     # one push per stall: an open issue sitting in one status this long (ADR-040)
+  status_hours: 12          # a status a tick role works on (refining, critique, in-dev, in-review)
+  human_hours: 48           # needs-human, ready-to-merge, or an approved review waiting for its merge
 
 escalations:
   default_after_hours: 24   # only for questions marked non_critical; high-risk merges never default

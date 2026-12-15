@@ -85,7 +85,7 @@
       "items": {
         "type": "string"
       },
-      "description": "Paths or modules"
+      "description": "Each a path the refiner read on main (or a new path), then \" — \" and what it does now and what changes there (ADR-042)"
     },
     "non_goals": {
       "type": "array",

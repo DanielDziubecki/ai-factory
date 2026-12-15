@@ -13,6 +13,25 @@
     "actor"
   ],
   "properties": {
+    "id": {
+      "description": "The event's own id (ADR-041): a writer that appends the same event twice writes one line. Lines before ADR-041 have none.",
+      "type": "string",
+      "minLength": 1
+    },
+    "job_id": {
+      "description": "The job the event belongs to (ADR-041): every event of one stage run (gate, run, move, crash) or one command shares it.",
+      "type": "string",
+      "minLength": 1
+    },
+    "started_by": {
+      "description": "Who started the work (ADR-041): the tick (cron, or a tick a command woke), a human by hand, or a comment command.",
+      "type": "string",
+      "enum": [
+        "tick",
+        "human",
+        "command"
+      ]
+    },
     "ts": {
       "type": "string",
       "format": "date-time"
@@ -134,7 +153,7 @@
       "pattern": "^[0-9a-f]{40}$"
     },
     "reason": {
-      "description": "Why the merge gate decided as it did, in the factory's words (ADR-035).",
+      "description": "Why the merge gate decided as it did (ADR-035), or why the tick let an issue wait (stage `tick`, outcome `waits`, ADR-041), in the factory's words.",
       "type": "string"
     },
     "jev": {
@@ -176,6 +195,20 @@
           "maximum": 1
         }
       }
+    },
+    "revision": {
+      "description": "The run's Revision (ADR-041): sha256 over _common.md, the role's prompt, its skills, its schema and its blocks in models.yml and budgets.yml (`factory revision`).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "factory_sha": {
+      "description": "The factory's git HEAD when the run started (ADR-041).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "pi_version": {
+      "description": "What `pi --version` printed in the product's sandbox (ADR-041).",
+      "type": "string"
     }
   }
 }

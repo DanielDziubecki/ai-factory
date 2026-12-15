@@ -61,6 +61,12 @@ public sealed class ModelsConfig
             {
                 throw new FormatException($"models.yml: role {name} reviews a PR (input: pr), so its tools must be read-only ({string.Join(", ", RoleConfig.ReadOnlyTools)}), not '{writer}'");
             }
+
+            // a plan stage has no checkout for tools to work in (ADR-042)
+            if (role.Input == RoleConfig.PlanInput && role.Tools is not null)
+            {
+                throw new FormatException($"models.yml: role {name} reads the product plan (input: plan), which has no checkout for tools; remove `tools`");
+            }
         }
 
         foreach (var (name, provider) in config.Providers)
@@ -92,6 +98,44 @@ public sealed class ModelsConfig
 
         return (role, provider, $"{provider.Provider}/{provider.Model}");
     }
+
+    /// <summary>
+    /// Where the role's model works, from its input and tool set alone, so the executor names no
+    /// role: without tools, nowhere; a PR's reviewer, at the PR's head (ADR-030); an issue role whose
+    /// tools only read, in a detached checkout of main (ADR-042); an issue role with any tool that
+    /// writes or runs a command, in a worktree on its own branch, with every check (ADR-026).
+    /// </summary>
+    public StageWorkspace WorkspaceOf(RoleConfig role)
+    {
+        ArgumentNullException.ThrowIfNull(role);
+        if (role.Tools is not { } set)
+        {
+            return StageWorkspace.None;
+        }
+
+        return role.Input switch
+        {
+            RoleConfig.PrInput => StageWorkspace.PullRequestHead,
+            RoleConfig.IssueInput => Tools[set].All(RoleConfig.ReadOnlyTools.Contains) ? StageWorkspace.MainCheckout : StageWorkspace.Development,
+            _ => throw new FormatException($"models.yml: a role with input '{role.Input}' has no workspace for its tools"),
+        };
+    }
+}
+
+/// <summary>Where a stage's model works inside the product's sandbox (<see cref="ModelsConfig.WorkspaceOf"/>).</summary>
+public enum StageWorkspace
+{
+    /// <summary>No tools, so no files: the model reads only its prompt.</summary>
+    None,
+
+    /// <summary>A detached worktree at origin/main, read with read-only tools (ADR-042).</summary>
+    MainCheckout,
+
+    /// <summary>A detached worktree at the factory PR's head, read with read-only tools (ADR-030).</summary>
+    PullRequestHead,
+
+    /// <summary>A worktree on the issue's branch from main, where the model commits; the executor checks and pushes (ADR-026).</summary>
+    Development,
 }
 
 public sealed class HarnessConfig

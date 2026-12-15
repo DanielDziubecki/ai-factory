@@ -915,6 +915,141 @@ Decision:
 - The workflow is unchanged: the CLI resolves the target with the factory's token.
 Consequences: the command works where the push and the review lead. The PR shows what happened.
 
+## ADR-040 The tick's spending and stall brakes live in code, and a retried stage never comments twice — accepted
+Context: `budgets.yml` named a per-ticket budget, a monthly budget and a failure-rate breaker,
+but no code read them: those brakes existed only on paper. Over the weekend of 2026-12-11
+job-radar#12 sat in `in-dev` from Thursday and nothing said so (ADR-038 fixed the cause, not the
+silence). And ADR-038's retries meant that a stage which posted its comment and then failed
+before the label moved would post the same comment again. The MEGA lessons s04e01a
+("Control"), s02e05 (guardrails) and s04e05a (caps on rounds and spend) say the same thing.
+Approvals, caps and stops must be deterministic code that the model cannot talk its way past.
+Decision:
+- Spend is the sum of the events' `cost_usd` (estimates, ADR-010). An event without one counts
+  as 0. Lines the tick writes about itself (`stage: tick`) and status repairs are not stage runs.
+- Per ticket: before an issue stage's injection gate or model runs, `factory stage` sums the
+  ticket's spend since its last budget stop. At `per_ticket_usd` or more, the issue moves by
+  `system` on `ticket_budget_exceeded` to `needs-human` with `flag:budget-exceeded`. The move
+  comes with a comment and a push. `/answer` sends it back with another `per_ticket_usd`, the
+  way an answer gives a loop more rounds. `transitions.yml` lists the move from refining,
+  critique, in-dev and in-review. The check lives in the stage, so a run by hand stops too.
+- Monthly, all products, one UTC month: at `monthly_alert_at` (80%) the factory sends one push
+  per month. At 100% the tick starts no stage and says why once. Running stages finish, and
+  `factory stage` by hand still runs. The scheduler, which only moves labels, goes on.
+- The failure-rate breaker: stage runs in the last hour are each run's event (it names a model;
+  a daily-limit refusal does not count) and each crash. A failure is `needs_human` (a throttled
+  run included) or `crashed`. Above `stage_failure_rate_1h`, on at least `min_runs_1h` runs, the
+  tick starts nothing new and pushes once per episode. It goes on by itself once the hour's rate
+  is below the limit. This pause is global and leaves ADR-038's per-issue retry pause as it is.
+- Stalls: an open issue whose one status is one a tick role works on (refining, critique,
+  in-dev, in-review) for `stalls.status_hours` (12) pushes once. An issue that waits for a human
+  (`needs-human`, `ready-to-merge`, or an approved review waiting for its merge) gets the longer
+  `stalls.human_hours` (48), also once. A daily reminder would be noise. The time counts from
+  the event that moved the issue into the status (a status repair doesn't restart it), from the
+  approval for an approved review, or else from the issue's creation. Queue statuses (planned,
+  ready) never stall.
+- The brakes remember the pushes they sent in `~/.local/state/factory/brakes.json`, keyed by
+  brake and episode, and never in `events.jsonl`: a line there about an issue would become that
+  issue's last event in the tick's plan. A push that fails to send is not recorded, so the next
+  tick sends it.
+- Comments: every comment a stage posts (on the issue, a review on the PR, a CI send-back) ends
+  with a hidden marker `<!-- factory:post WHAT issue=N turn=T -->`. The turn is the number of
+  status moves recorded for the issue. If the factory's own account already left a comment with
+  that marker, a retry edits it to the new text (`PATCH …/issues/comments/ID`) instead of
+  posting again, so the comment matches the move that follows. A marker in anyone else's
+  comment counts for nothing.
+- `escalations.default_after_hours` is not built here. It means a question marked
+  `non_critical` would take a stated default after 24 hours, but never for a high-risk merge.
+  The escalation schema has no `non_critical` field yet, so it needs the prompt, schema and
+  code to change together (AGENTS.md rule 4), in its own change.
+Consequences: a runaway ticket costs at most about one stage over `per_ticket_usd`, and a bad
+month stops at its budget. A broken factory change pauses the tick within an hour instead of
+failing every issue. A stuck ticket reaches the phone within half a day. A retry leaves one
+comment per turn. Spend is only as good as Pi's `cost_usd` estimates: runs without one count
+nothing.
+
+## ADR-041 Every run records its Revision, its job and who started it; the tick journals its waits — accepted
+Context: the event log said what a run did, but not with which instructions: after a prompt,
+skill or config change, two runs of a role couldn't be told apart or compared. Events had no id,
+so nothing tied the injection gate, the run and the label move of one stage together, and nothing
+stopped one event being written twice. The tick's reasons to let an issue wait ("waits for a
+human", "runs again after 14:30") were only in `tick.log`, so "#12 waits since Thursday" wasn't in
+the record. And a human's `/answer` took effect only at the next cron round, up to two minutes
+later. The MEGA lessons on control planes (Operations), self-improving systems (Revision),
+automating work beyond code (events with ids, waking a job) and the mechanics of autonomous
+systems (a journal of every decision, doing nothing included) name these as basics.
+Decision:
+- **Revision.** A stage run records a Revision: one sha256 over, in this order, `_common.md`, the
+  role's prompt, the skills the run gets (config order), its output schema, its block in
+  `models.yml` (the role, its provider, its tool set, the harness) and in `budgets.yml` (its
+  timeout and run estimate, the loops). Text is hashed with LF line endings and no BOM; a YAML
+  block as canonical JSON with sorted keys, so a comment or a re-indent changes nothing and any
+  value does. With it go `factory_sha` (the factory's git HEAD) and `pi_version` (`pi --version`
+  in the sandbox; none when it can't say, never a reason to stop a run). All three are in the
+  event, the Langfuse trace's metadata and the run file's header. `factory revision [--role R]
+  [--labels L]` prints the hash now and each part's hash.
+- **Who started it.** `started_by`: `tick` (cron), `human` (`factory stage` by hand) or `command`
+  (a comment command, and the tick it woke). A tick run by hand also says `tick`.
+- **Ids.** Every event gets its own `id` when it is made; appending an event whose id is already
+  in the log writes nothing. Every event of one stage run (gate, run, move, a crash the tick
+  records for it) or of one command shares a `job_id`; the tick makes the id and passes it to the
+  stage.
+- **The journal of waits.** When the tick's plan lets an issue wait for something that outlasts
+  the tick (a human, a retry pause, a config problem), it appends `stage: tick`, `outcome:
+  waits`, `actor: system` with the `reason`, but only when the issue's last event isn't already a
+  wait with that reason. Waits inside one tick (a run still going, no free slot) aren't written.
+  The plan's last-event logic, the daily run count, the crash push, `factory status` and the
+  summary leave these events out (`EventReader.IsWait`).
+- **Waking the tick.** A command that moved a label starts `factory tick --apply --started-by
+  command` in the background: `setsid -f`, output to `tick.log`, without the Actions runner's
+  `RUNNER_TRACKING_ID` (or the runner kills it when the job ends), values as arguments, never in a
+  shell script. The tick's lock keeps it to one tick: a tick already running sees the move at its
+  next look. `--no-wake` turns it off. `factory-commands.yml` is unchanged.
+- All new event fields are optional in `event.schema.json`: lines written before stay valid.
+Consequences: runs can be compared by Revision, and a changed prompt or config shows as a new
+hash. One piece of work is one `job_id`, which `factory ui` and replays can group by. The log
+says when an issue started waiting and why. An `/answer` starts the next stage within seconds.
+Each run costs one extra `incus exec` (`pi --version`) and one `git rev-parse`; each append scans
+the log for its id, which is fine at the log's size (thousands of lines) and would want an index
+past that. The dedup holds within one process (its write lock); two processes appending the same
+id at the same instant could still both write.
+
+## ADR-042 The refiner and the spec critic read the product's code at main with read-only tools — accepted
+Context: the refiner and the spec critic ran with `--no-tools` and saw only the list of files on
+main (ARCHITECTURE §3.3 said "No tools yet"). A spec named paths from that list without knowing
+what the files do, and the critic judged `affected_areas` and testability the same way. The MEGA
+course lessons "AI-native product development" (Exploration) and "Orchestrating autonomous agent
+teams, build guide" (the Domain Agent knows the code) make the same point: an agent explores the
+code before it plans work in it. Pi's `--tools` flag and the reviewer's read-only worktree are in
+use since ADR-026 and ADR-030.
+Decision:
+- models.yml gives `refiner` and `spec_critic` `tools: read_only` (read, grep, find, ls): no
+  edits, no commands, no network.
+- Where a role works follows from its input and tool set, never its name
+  (`ModelsConfig.WorkspaceOf`): no tools, nowhere; `input: pr`, the PR's head (ADR-030);
+  `input: issue` with only read-only tools, a checkout of main; `input: issue` with any other
+  tool, the development worktree with every check (ADR-026). Before, any issue role with a tool
+  set counted as a developer. A `plan` role with tools fails loading: it has no checkout.
+- The checkout is the issue's worktree in the sandbox (`~/work/<repo>-<N>`), rebuilt for every run
+  detached at `origin/main` as just fetched, the way the reviewer's is rebuilt at the PR's head:
+  fetch main only, check the commit, remove the old worktree, add the new one, check its head.
+  No branch, no git identity, no bundle, no checks after the run: nothing the model does can
+  change it. It takes the same lock as every other git setup in the sandbox (`SandboxGit`), so
+  stages that run at once never race on git's lock files. It costs a fetch and a checkout,
+  seconds for a product the size of job-radar, so the spec loop rebuilds rather than reuses.
+- The prompts say the working directory is main and the tools are read-only. The refiner explores
+  first; each `affected_areas` entry is a path it read (or a new path) with what it does now and
+  what changes; the test plan names the tests and fixtures it read. The critic reads each path,
+  greps for what the spec misses, and judges testability from the tests it opened, naming paths in
+  its findings. `refined-spec.schema.json` changes only its description of `affected_areas`; the
+  `to-spec` skill says the same. The file list stays in the inputs as a cheap map.
+Consequences: specs cite code they read, and the critic can check them against it. A spec run
+takes longer and costs more tokens for the reading; `timeouts_minutes.refine` and `critique` bound
+it. The code the model reads through its tools doesn't pass the injection gate (ADR-024): only
+the inputs do, as for the reviewer. Main holds only what a human or Jev's merge gate merged, and
+the common rules treat code as data. As for the reviewer, `read` can open any file the sandbox's
+`agent` user can, outside the worktree too, the logins Pi uses for its providers among them; the
+sandbox holds no GitHub login (ADR-022), and the common rules forbid putting secrets in an output.
+
 ## ADR-043 One local page shows and steers the factory, through an SSH tunnel — accepted (amends ADR-007)
 Context: on 2026-12-14 Daniel said he couldn't see the logs or what the agents were doing. What the
 factory does was spread over `factory status`, `factory watch`, `tick.log`, `events.jsonl`, the

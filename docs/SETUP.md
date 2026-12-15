@@ -472,6 +472,22 @@ From now on a stage that ends in `needs-human`, an escalation posted with `--pos
 stopped by the daily limit (`budgets.yml: rate_limits.stage_runs_per_day`) send a push. Without
 the file the factory runs without pushes and says so.
 
+**The brakes (ADR-040).** The tick also pushes, once each:
+- when the month's estimated spend (the events' `cost_usd`) reaches 80% of `budgets.yml
+  monthly_usd`;
+- at 100%, when the tick starts nothing more this month (`factory stage … --post` by hand still
+  runs);
+- when more than `circuit_breakers.stage_failure_rate_1h` of the last hour's runs failed or
+  crashed, which pauses the tick until the rate drops;
+- when an issue sits in one status too long (`stalls`: 12 h where a stage should move it, 48 h
+  waiting for you).
+
+A ticket whose spend reaches `per_ticket_usd` goes to `status:needs-human` with
+`flag:budget-exceeded`. `/answer <what to do>` gives it another `per_ticket_usd`, and `/reject`
+ends it. The pushes sent are kept in `~/.local/state/factory/brakes.json`. Deleting the file only
+means a brake that still holds pushes again. `factory tick --product NAME` (without `--apply`)
+lists stuck issues and says when a brake holds.
+
 **The daily summary.** As `dev`, `crontab -e` and add (19:07 every day, server time):
 
 ```
@@ -565,6 +581,15 @@ gh variable set FACTORY_HUMANS --repo DanielDziubecki/job-radar --body '["Daniel
    `factory tick --apply` every 15 minutes (ADR-023). To run one now: the product repo → Actions →
    factory-tick → **Run workflow**. Its log is the tick's output. GitHub turns schedules off after
    60 days without commits; running it by hand turns them back on.
+
+A command that moved a label wakes the tick at once (ADR-041): `factory command` starts
+`factory tick --apply --started-by command` in the background, with its output in
+`~/.local/state/factory/tick.log` like cron's. If a tick already runs, the new one does nothing
+and the running one sees the move within a minute. `--no-wake` turns it off for one call.
+
+Which instructions a run had: its event's `revision` (also in its Langfuse trace and its file in
+`runs/`). `dotnet run --project src/Factory.Cli -- revision --role developer` prints the hash the
+factory holds now and its parts; a different hash means a prompt, skill, schema or config changed.
 
 ## 14. You: the injection gate (Phase 2 step 3, ADR-024)
 

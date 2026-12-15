@@ -6,8 +6,8 @@ using Factory.Core.Transitions;
 
 namespace Factory.Core.Stages;
 
-/// <summary>An open issue as `gh issue list --json number,labels` shows it.</summary>
-public sealed record OpenIssue(int Number, IReadOnlyList<string> Labels)
+/// <summary>An open issue as `gh issue list --json number,labels,createdAt` shows it; createdAt may be missing.</summary>
+public sealed record OpenIssue(int Number, IReadOnlyList<string> Labels, DateTimeOffset? CreatedAt = null)
 {
     private const string StatusPrefix = "status:";
 
@@ -22,7 +22,9 @@ public sealed record OpenIssue(int Number, IReadOnlyList<string> Labels)
             return doc.RootElement.EnumerateArray()
                 .Select(i => new OpenIssue(
                     i.GetProperty("number").GetInt32(),
-                    i.GetProperty("labels").EnumerateArray().Select(l => l.GetProperty("name").GetString() ?? "").ToList()))
+                    i.GetProperty("labels").EnumerateArray().Select(l => l.GetProperty("name").GetString() ?? "").ToList(),
+                    i.TryGetProperty("createdAt", out var created) && created.ValueKind == JsonValueKind.String
+                        && DateTimeOffset.TryParse(created.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) ? at : null))
                 .OrderBy(i => i.Number)
                 .ToList();
         }
@@ -33,8 +35,11 @@ public sealed record OpenIssue(int Number, IReadOnlyList<string> Labels)
     }
 }
 
-/// <summary>One issue a tick looked at: the role to run on it, or null with the reason it waits.</summary>
-public sealed record TickStep(int Issue, string? Role, string Reason);
+/// <summary>
+/// One issue a tick looked at: the role to run on it, or null with the reason it waits. <c>Passing</c>: a wait
+/// inside one tick (a run still going, a free slot), gone within minutes, so the journal leaves it out (ADR-041).
+/// </summary>
+public sealed record TickStep(int Issue, string? Role, string Reason, bool Passing = false);
 
 /// <summary>
 /// What a looping tick (ADR-034) is in the middle of: the stage running on each issue, the status
@@ -91,9 +96,64 @@ public static class Tick
         var stage = e["stage"]?.ToString();
         var outcome = e["outcome"]?.ToString();
         return stage != StatusRepair.Stage
-            && !(stage == "tick" && outcome == "waits")
+            && !EventReader.IsWait(e)
             && !(stage == Ui && outcome != RunRequested);
     }
+
+    /// <summary>The stage of a wait the tick journals (ADR-041).</summary>
+    public const string WaitStage = "tick";
+
+    /// <summary>The outcome of a wait the tick journals: nothing ran, and <c>reason</c> says why (ADR-041).</summary>
+    public const string Waits = "waits";
+
+    /// <summary>
+    /// Writes the plan's lasting waits to the event log (ADR-041), each only when its reason is new for
+    /// the issue: when the issue's last word is not already a wait with the same reason. So the log says
+    /// "#12 waits for a human since Thursday" once, not every two minutes; a wait inside one tick
+    /// (<see cref="TickStep.Passing"/>) is never written. Returns the waits it wrote.
+    /// </summary>
+    public static IReadOnlyList<TickStep> Journal(EventLog log, string repo, IReadOnlyList<TickStep> steps, TimeProvider? clock = null)
+    {
+        ArgumentNullException.ThrowIfNull(log);
+        ArgumentNullException.ThrowIfNull(steps);
+        var waits = steps.Where(s => s.Role is null && !s.Passing).ToList();
+        if (waits.Count == 0)
+        {
+            return [];
+        }
+
+        var events = new EventReader(log.Path).All().Where(e => e["repo"]?.ToString() == repo).ToList();
+        var now = (clock ?? TimeProvider.System).GetUtcNow();
+        var written = new List<TickStep>();
+        foreach (var wait in waits)
+        {
+            var last = events.LastOrDefault(e => IssueOf(e) == wait.Issue && e["stage"]?.ToString() != StatusRepair.Stage);
+            if (last is not null && EventReader.IsWait(last) && last["reason"]?.ToString() == wait.Reason)
+            {
+                continue;
+            }
+
+            log.Append(new StageEvent
+            {
+                Ts = now,
+                Repo = repo,
+                Issue = wait.Issue,
+                Stage = WaitStage,
+                Actor = Transitions.TransitionRules.SystemActor,
+                Outcome = Waits,
+                Reason = wait.Reason,
+            });
+            written.Add(wait);
+        }
+
+        return written;
+    }
+
+    /// <summary>The issue's last event that did something (<see cref="IsLastWord"/>): not a status repair, a journaled wait or a UI note.</summary>
+    private static JsonObject? LastWord(IReadOnlyList<JsonObject> events, int issue) =>
+        events.LastOrDefault(e => IssueOf(e) == issue && IsLastWord(e));
+
+    private static int? IssueOf(JsonObject e) => e["issue"] is JsonValue n && n.TryGetValue<int>(out var number) ? number : null;
 
     /// <summary>A failed run the provider throttled (429, rate or usage limit): the next try may well work (ADR-038).</summary>
     public static bool IsThrottled(JsonObject e)
@@ -104,6 +164,15 @@ public static class Tick
             && (error.Contains("status 429", StringComparison.Ordinal)
                 || error.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
                 || error.Contains("usage limit", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The statuses a role the tick runs moves an issue from: where an issue waits for a stage, not a human.</summary>
+    public static IReadOnlySet<string> StageStatuses(TransitionRules rules, ModelsConfig models)
+    {
+        ArgumentNullException.ThrowIfNull(rules);
+        ArgumentNullException.ThrowIfNull(models);
+        var tickRoles = models.Roles.Where(r => r.Value.Tick && r.Value.ReadsIssue).Select(r => r.Key).ToHashSet(StringComparer.Ordinal);
+        return rules.All.Where(t => tickRoles.Contains(t.By)).Select(t => t.From).ToHashSet(StringComparer.Ordinal);
     }
 
     public static IReadOnlyList<TickStep> Plan(string repo, IReadOnlyList<OpenIssue> issues, TransitionRules rules, ModelsConfig models, EventReader history, TickState? state = null)
@@ -140,20 +209,19 @@ public static class Tick
             var role = roles[0];
             if (state.Running.TryGetValue(issue.Number, out var busy))
             {
-                steps.Add(new(issue.Number, null, $"its {busy} run is still going"));
+                steps.Add(new(issue.Number, null, $"its {busy} run is still going", Passing: true));
                 continue;
             }
 
             // a run that didn't move the issue doesn't run again in the same tick: no loop on a stuck stage
             if (state.RanAt.TryGetValue(issue.Number, out var ranAt) && ranAt == statuses[0])
             {
-                steps.Add(new(issue.Number, null, $"its run in this tick left it in status:{ranAt}; the next tick looks again"));
+                steps.Add(new(issue.Number, null, $"its run in this tick left it in status:{ranAt}; the next tick looks again", Passing: true));
                 continue;
             }
 
-            // a status repair (ADR-037) only puts back a label: the last word stays the stage's
-            var last = events.LastOrDefault(e => e["issue"] is JsonValue n && n.TryGetValue<int>(out var number) && number == issue.Number
-                && IsLastWord(e));
+            // a status repair (ADR-037) only puts back a label, and a wait the tick journaled (ADR-041) did nothing: the last word stays the stage's
+            var last = LastWord(events, issue.Number);
             // Daniel asked for this run from `factory ui` (ADR-043): no pause or failure holds it back
             if (last is not null && last["stage"]?.ToString() == Ui)
             {
@@ -223,11 +291,11 @@ public static class Tick
             var n = perRole.GetValueOrDefault(role);
             if (MaxOf(role) is { } max && n >= max)
             {
-                result.Add(step with { Role = null, Reason = $"{Num(max)} {role} run(s) already go (models.yml tick_max); it starts when one ends" });
+                result.Add(step with { Role = null, Reason = $"{Num(max)} {role} run(s) already go (models.yml tick_max); it starts when one ends", Passing = true });
             }
             else if (free == 0)
             {
-                result.Add(step with { Role = null, Reason = $"{Num(state.Parallel)} stage(s) already run (budgets.yml rate_limits.tick_parallel); it starts when one ends" });
+                result.Add(step with { Role = null, Reason = $"{Num(state.Parallel)} stage(s) already run (budgets.yml rate_limits.tick_parallel); it starts when one ends", Passing = true });
             }
             else
             {
