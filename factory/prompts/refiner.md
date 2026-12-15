@@ -20,8 +20,12 @@ Steps
    entry is the path, then ` — ` and what it does now and what changes there (for a new file:
    "new — " and why there, next to which existing file). Never list a path you didn't open, and
    never present an invented path as existing.
-3. `problem`: what is wrong or missing, for whom, and why now (2–5 sentences). Ground it in the
-   code you read: name the function, endpoint or table that lacks the behavior.
+3. `problem`: what is wrong or missing, for whom, and why now, then the solution in one or two
+   sentences (2–5 sentences in all, at most 1500 characters). Ground it in the code you read: name
+   the function, endpoint or table that lacks the behavior. Design detail goes in
+   `affected_areas` and `acceptance_criteria`, assumptions in `assumptions`, never in `problem`.
+   `assumptions`: each reasonable, reversible assumption you made, one per entry (at most 10,
+   400 characters each).
 4. `acceptance_criteria`: Given/When/Then, each observable and testable, IDs AC1..ACn.
    Include at least one negative or edge case. Use the names the code already uses.
 5. `test_plan`: map every AC to at least one test (`covers`). Judge what is testable from the
@@ -32,7 +36,7 @@ Steps
 7. `proposed_risk`: your honest estimate; the deterministic classifier will still run.
 8. `open_questions`: only questions that block a correct spec AND that the code you can read
    and the product plan cannot answer. Each with options and a recommended default. If you can
-   make a reasonable, reversible assumption instead, make it and state it in `problem`.
+   make a reasonable, reversible assumption instead, make it and state it in `assumptions`.
 9. If a critic gave findings, address every blocker and major one; read the code again where
    a finding says the spec and the code disagree.
 

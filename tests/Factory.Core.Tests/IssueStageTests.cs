@@ -212,7 +212,7 @@ public sealed class IssueStageTests : IDisposable
     }
 
     [Fact]
-    public void A_long_file_list_is_cut()
+    public void A_tooLongfile_list_is_cut()
     {
         var tree = new JsonObject { ["tree"] = new JsonArray(Enumerable.Range(0, RepoTree.MaxFiles + 5).Select(i => (JsonNode)new JsonObject { ["path"] = $"f{i}", ["type"] = "blob" }).ToArray()) };
 
@@ -229,6 +229,7 @@ public sealed class SpecMarkdownTests
     private static JsonObject Spec(bool questions = false) => JsonNode.Parse($$"""
         {
           "problem": "There is no runnable app yet.",
+          "assumptions": ["The API listens on port 8080."],
           "acceptance_criteria": [
             {"id": "AC1", "given": "a clean checkout", "when": "make check runs", "then": "it passes"},
             {"id": "AC2", "given": "the API runs", "when": "GET /health", "then": "it answers 200"}
@@ -250,6 +251,23 @@ public sealed class SpecMarkdownTests
         Assert.Empty(new SchemaValidator(Paths.Schemas).Validate("refined-spec.schema.json", Spec(questions)));
 
     [Fact]
+    public void Assumptions_are_optional_and_bounded()
+    {
+        var validator = new SchemaValidator(Paths.Schemas);
+        var none = Spec();
+        none.Remove("assumptions");
+        Assert.Empty(validator.Validate("refined-spec.schema.json", none));
+
+        var many = Spec();
+        many["assumptions"] = new JsonArray(Enumerable.Range(0, 11).Select(i => (JsonNode?)JsonValue.Create($"assumption {i}")).ToArray());
+        Assert.NotEmpty(validator.Validate("refined-spec.schema.json", many));
+
+        var tooLong = Spec();
+        tooLong["assumptions"] = new JsonArray(JsonValue.Create(new string('a', 401)));
+        Assert.NotEmpty(validator.Validate("refined-spec.schema.json", tooLong));
+    }
+
+    [Fact]
     public void A_spec_is_shown_for_the_developer_and_the_critic()
     {
         var md = OutputMarkdown.Render("refiner", Spec(), "trace1");
@@ -258,6 +276,7 @@ public sealed class SpecMarkdownTests
         Assert.Contains("- **AC2** Given the API runs, when GET /health, then it answers 200", md, StringComparison.Ordinal);
         Assert.Contains("| AC1, AC2 | integration | health / smoke test |", md, StringComparison.Ordinal);   // a pipe can't break the table
         Assert.Contains("- src/JobRadar.Api/Program.cs", md, StringComparison.Ordinal);
+        Assert.Contains("### Assumptions\n\n- The API listens on port 8080.", md.ReplaceLineEndings("\n"), StringComparison.Ordinal);
         Assert.Contains("**Proposed risk:** low", md, StringComparison.Ordinal);
         Assert.Contains("Add a README badge", md, StringComparison.Ordinal);
         Assert.DoesNotContain("Open questions", md, StringComparison.Ordinal);
