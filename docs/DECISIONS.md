@@ -1192,3 +1192,19 @@ Consequences: fewer escalations and cheaper specs. A spec can reach `ready` with
 a later round; they stay on the issue as findings, and `make check`, the reviewer and Daniel's
 merge still stand between them and `main`. If that lets real gaps through, it shows up in the
 reviewer's findings and the ADR can be revisited.
+
+## ADR-049 The page can be served on the tailnet — amends ADR-043
+Context: Daniel wants to watch and steer the factory from his phone. `factory ui` listens on
+127.0.0.1 only and is opened through an SSH tunnel, which a phone doesn't keep open. The VPS and
+the phone are already on Daniel's tailnet.
+Decision:
+- `factory ui --tailnet-host NAME` also serves the `Host` NAME and accepts actions from the origin
+  `https://NAME`. NAME must be a MagicDNS name under `.ts.net` (letters, digits, hyphens, at least
+  four labels), so the option can't open the page to a public name. Without it nothing changes.
+- The page still listens on 127.0.0.1 only. `tailscale serve --https=443` proxies the tailnet name
+  to it with Tailscale's certificate; only devices on the tailnet reach it. `tailscale funnel`
+  (public) is never used.
+- The CSRF token, the `Origin` check and the security headers stay as they are.
+Consequences: Daniel opens `https://<vps>.<tailnet>.ts.net` on his phone. Anyone with a device on
+his tailnet can see and press the page, as anyone with SSH access could before; the tailnet is
+his alone.
