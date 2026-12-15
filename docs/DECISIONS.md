@@ -1171,7 +1171,7 @@ Decision:
 Consequences: running a stage by hand while the cron tick works is safe; a crashed process can't
 leave a stale lock behind.
 
-## ADR-048 The page leads with what waits, whether the factory runs, and what the agents do — amends ADR-043
+## ADR-050 The page leads with what waits, whether the factory runs, and what the agents do — amends ADR-043
 Context: on 2026-12-15 Daniel said the `factory ui` page was hard to read and not intuitive, on the
 desktop and on his phone. It showed everything ADR-043 lists, but as a wide table, an always-open
 log and raw run lines, and it never said in one place whether the factory was working or why it
