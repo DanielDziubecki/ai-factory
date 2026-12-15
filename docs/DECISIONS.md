@@ -1012,3 +1012,40 @@ Each run costs one extra `incus exec` (`pi --version`) and one `git rev-parse`; 
 the log for its id, which is fine at the log's size (thousands of lines) and would want an index
 past that. The dedup holds within one process (its write lock); two processes appending the same
 id at the same instant could still both write.
+
+## ADR-042 The refiner and the spec critic read the product's code at main with read-only tools — accepted
+Context: the refiner and the spec critic ran with `--no-tools` and saw only the list of files on
+main (ARCHITECTURE §3.3 said "No tools yet"). A spec named paths from that list without knowing
+what the files do, and the critic judged `affected_areas` and testability the same way. The MEGA
+course lessons "AI-native product development" (Exploration) and "Orchestrating autonomous agent
+teams, build guide" (the Domain Agent knows the code) make the same point: an agent explores the
+code before it plans work in it. Pi's `--tools` flag and the reviewer's read-only worktree are in
+use since ADR-026 and ADR-030.
+Decision:
+- models.yml gives `refiner` and `spec_critic` `tools: read_only` (read, grep, find, ls): no
+  edits, no commands, no network.
+- Where a role works follows from its input and tool set, never its name
+  (`ModelsConfig.WorkspaceOf`): no tools, nowhere; `input: pr`, the PR's head (ADR-030);
+  `input: issue` with only read-only tools, a checkout of main; `input: issue` with any other
+  tool, the development worktree with every check (ADR-026). Before, any issue role with a tool
+  set counted as a developer. A `plan` role with tools fails loading: it has no checkout.
+- The checkout is the issue's worktree in the sandbox (`~/work/<repo>-<N>`), rebuilt for every run
+  detached at `origin/main` as just fetched, the way the reviewer's is rebuilt at the PR's head:
+  fetch main only, check the commit, remove the old worktree, add the new one, check its head.
+  No branch, no git identity, no bundle, no checks after the run: nothing the model does can
+  change it. It takes the same lock as every other git setup in the sandbox (`SandboxGit`), so
+  stages that run at once never race on git's lock files. It costs a fetch and a checkout,
+  seconds for a product the size of job-radar, so the spec loop rebuilds rather than reuses.
+- The prompts say the working directory is main and the tools are read-only. The refiner explores
+  first; each `affected_areas` entry is a path it read (or a new path) with what it does now and
+  what changes; the test plan names the tests and fixtures it read. The critic reads each path,
+  greps for what the spec misses, and judges testability from the tests it opened, naming paths in
+  its findings. `refined-spec.schema.json` changes only its description of `affected_areas`; the
+  `to-spec` skill says the same. The file list stays in the inputs as a cheap map.
+Consequences: specs cite code they read, and the critic can check them against it. A spec run
+takes longer and costs more tokens for the reading; `timeouts_minutes.refine` and `critique` bound
+it. The code the model reads through its tools doesn't pass the injection gate (ADR-024): only
+the inputs do, as for the reviewer. Main holds only what a human or Jev's merge gate merged, and
+the common rules treat code as data. As for the reviewer, `read` can open any file the sandbox's
+`agent` user can, outside the worktree too, the logins Pi uses for its providers among them; the
+sandbox holds no GitHub login (ADR-022), and the common rules forbid putting secrets in an output.

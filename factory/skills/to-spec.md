@@ -3,9 +3,9 @@ skill: to-spec
 source: https://github.com/mattpocock/skills/blob/1fffdf0c54d934d4cde43044cdf7477ec5284dfd/skills/engineering/to-spec/SKILL.md
 commit: 1fffdf0c54d934d4cde43044cdf7477ec5284dfd
 license: MIT, Copyright (c) 2026 Matt Pocock (https://github.com/mattpocock/skills/blob/1fffdf0c54d934d4cde43044cdf7477ec5284dfd/LICENSE)
-adapted: 2026-12-09 for the refiner (ADR-028). No interview and no publishing; the template maps onto refined-spec.schema.json.
+adapted: 2026-12-09 for the refiner (ADR-028). No interview and no publishing; the template maps onto refined-spec.schema.json; paths come from the code read on main (ADR-042).
 ---
-Turn what the issue, its comments, the product plan, `AGENTS.md` and the file list already say
+Turn what the issue, its comments, the product plan, `AGENTS.md` and the code on main already say
 into a spec. Do not interview anyone: synthesize. Nobody waits on this run, so a question that
 truly blocks a correct spec goes into `open_questions` with options and a recommended default;
 everything else is a reasonable, reversible assumption you state in `problem`.
@@ -31,11 +31,11 @@ everything else is a reasonable, reversible assumption you state in `problem`.
   limits. Then write each story as one or more Given/When/Then criteria that can be observed at a
   seam. A story you can't make observable is too vague: sharpen it or drop it.
 - **Implementation decisions** → `affected_areas`: the modules that are built or changed and the
-  interfaces between them, schema changes, API contracts. Name only paths from the file list, or
+  interfaces between them, schema changes, API contracts. Name only paths you read on main, or
   new paths marked "new". No code snippets: they go stale before the developer starts.
 - **Testing decisions** → `test_plan`: for each seam from step 2, the tests that cover which
   criteria. A good test checks external behavior only, never implementation details. Name prior
-  art when the file list shows similar tests, so the developer follows them.
+  art from the tests you read, so the developer follows them.
 - **Out of scope** → `non_goals`: what this ticket explicitly does not do, including what another
   ticket of the milestone covers.
 - **Further notes** → `problem` if they change how the ticket is understood; otherwise leave them out.
@@ -43,4 +43,4 @@ everything else is a reasonable, reversible assumption you state in `problem`.
 #### Checks before you answer
 - Every acceptance criterion is covered by at least one test in `test_plan`, at a named seam.
 - No criterion describes how the code works inside; each one says what a user or caller sees.
-- Every path in `affected_areas` is either in the file list or marked new.
+- Every path in `affected_areas` is either one you read on main or marked new.
