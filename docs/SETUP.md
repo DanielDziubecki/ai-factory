@@ -412,6 +412,26 @@ and open <http://localhost:7700>. Use the same port on both ends: the page refus
 `Host`, against DNS rebinding. `--port` changes it on the VPS. The buttons work through files in
 `~/.local/state/factory/control/` that the tick reads; each press is also an event with actor `ui`.
 
+**On your phone, over Tailscale (ADR-049).** With Tailscale on the phone and the VPS, the page
+can be served at the VPS's MagicDNS name, inside your tailnet only. Once, as root, let `dev`
+configure Tailscale, and turn on HTTPS certificates for the tailnet in the Tailscale admin console
+(DNS → HTTPS Certificates):
+
+```bash
+sudo tailscale set --operator=dev
+```
+
+Then as `dev`, start the page with the name (`tailscale status --json` shows it as `Self.DNSName`)
+and let Tailscale proxy HTTPS to it:
+
+```bash
+tmux new -s ui '~/.local/share/factory-ui/factory ui --product job-radar --root ~/src/ai-factory --tailnet-host ai-factory.tail546076.ts.net'
+tailscale serve --bg --https=443 http://127.0.0.1:7700
+```
+
+Open <https://ai-factory.tail546076.ts.net> on the phone. Use `tailscale serve`, never
+`tailscale funnel`: funnel puts the page on the public internet. `tailscale serve reset` stops it.
+
 **Langfuse traces (ADR-015, ADR-020).** In your Langfuse project `ai-factory` (EU region, Hobby),
 under Settings → API Keys, create a key with the permission **Application** (it sends traces
 and can't read them) and an expiry of one year; the read-only Viewer key comes with
