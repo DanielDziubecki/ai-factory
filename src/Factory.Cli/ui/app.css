@@ -109,10 +109,15 @@ details > summary h2 { margin: 0; }
   border-radius: 8px; padding: 6px 8px; }
 .stream div { padding: 1px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .stream .call { color: var(--run); }
-.stream .said { color: var(--ink); }
+.stream .said { color: var(--ink); margin: 4px 0; padding-left: 8px; border-left: 2px solid var(--line); }
 .stream .dim { color: var(--muted); }
 .stream .end { color: var(--ok); font-weight: 600; }
-.recent-list { display: grid; gap: 8px; margin-top: 8px; }
+.runs { margin-top: 6px; }
+.run { border-bottom: 1px solid var(--line); padding: 2px 0 6px; }
+.run:last-child { border-bottom: 0; }
+.run > summary { gap: 10px; }
+.run > summary .ts { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; min-width: 44px; }
+.meta.warn { color: var(--you); }
 
 /* board */
 .board { display: grid; grid-template-columns: 1fr; gap: 10px; }
@@ -136,7 +141,7 @@ details > summary h2 { margin: 0; }
 .actions button { flex: 1 1 auto; }
 
 /* logs */
-.logs > summary, #health-box > summary { min-height: 40px; }
+.logs > summary, #health-box > summary, #recent-box > summary { min-height: 40px; }
 .logbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
 .tabs { display: flex; gap: 6px; }
 .tab.active { border-color: var(--run); color: var(--run); background: var(--run-bg); }
