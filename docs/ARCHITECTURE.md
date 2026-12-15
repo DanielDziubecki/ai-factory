@@ -248,6 +248,7 @@ command posted while one runs and another waits cancels the waiting one.
 
 | Question | Where |
 | --- | --- |
+| All of it in one place, and pause, run now, stop | `factory ui` on the VPS through an SSH tunnel (ADR-043) |
 | What is happening right now? | GitHub Projects board grouped by `status:*` |
 | What is the agent doing this minute? | `factory watch` on the VPS (Pi's events per run, live) |
 | Is the factory healthy and what does it cost? | Grafana dashboard "Factory" |

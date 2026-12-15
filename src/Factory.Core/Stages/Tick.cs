@@ -71,6 +71,30 @@ public static class Tick
     /// <summary>The outcome the tick records when a stage threw before it recorded anything (ADR-038).</summary>
     public const string Crashed = "crashed";
 
+    /// <summary>The stage and actor of what Daniel does from `factory ui` (ADR-043).</summary>
+    public const string Ui = "ui";
+
+    /// <summary>A `ui` event: run the issue's stage at the next round, whatever the last run left (ADR-043).</summary>
+    public const string RunRequested = "run_requested";
+
+    /// <summary>The outcome the tick records for a run Daniel stopped from `factory ui` (ADR-043).</summary>
+    public const string Stopped = "stopped";
+
+    /// <summary>
+    /// Whether an event can be an issue's last word for the plan: a status repair (ADR-037) only puts
+    /// back a label, a tick's note that an issue waits is no run, and of the `ui` events only a run
+    /// request counts (ADR-043).
+    /// </summary>
+    public static bool IsLastWord(JsonObject e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        var stage = e["stage"]?.ToString();
+        var outcome = e["outcome"]?.ToString();
+        return stage != StatusRepair.Stage
+            && !(stage == "tick" && outcome == "waits")
+            && !(stage == Ui && outcome != RunRequested);
+    }
+
     /// <summary>A failed run the provider throttled (429, rate or usage limit): the next try may well work (ADR-038).</summary>
     public static bool IsThrottled(JsonObject e)
     {
@@ -129,7 +153,20 @@ public static class Tick
 
             // a status repair (ADR-037) only puts back a label: the last word stays the stage's
             var last = events.LastOrDefault(e => e["issue"] is JsonValue n && n.TryGetValue<int>(out var number) && number == issue.Number
-                && e["stage"]?.ToString() != StatusRepair.Stage);
+                && IsLastWord(e));
+            // Daniel asked for this run from `factory ui` (ADR-043): no pause or failure holds it back
+            if (last is not null && last["stage"]?.ToString() == Ui)
+            {
+                steps.Add(new(issue.Number, role, $"status:{statuses[0]}, run requested from the UI"));
+                continue;
+            }
+
+            if (last is not null && last["stage"]?.ToString() == role && last["outcome"]?.ToString() == Stopped)
+            {
+                steps.Add(new(issue.Number, null, $"its {role} run was stopped from the UI; it runs again when asked to"));
+                continue;
+            }
+
             // a throttled or crashed run comes back by itself after a pause (ADR-038), never every round
             if (last is not null && last["stage"]?.ToString() == role
                 && (last["outcome"]?.ToString() == Crashed || (last["model"] is not null && IsThrottled(last))))

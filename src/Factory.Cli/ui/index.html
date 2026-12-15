@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="factory-token" content="{{TOKEN}}">
+<title>factory</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <div class="brand">factory <span id="repo"></span></div>
+  <div id="chips" class="chips"></div>
+  <div class="spacer"></div>
+  <span id="conn" class="conn">connecting…</span>
+  <button id="pause" type="button" hidden></button>
+</header>
+<main>
+  <section id="you-section">
+    <h2>Waits for you</h2>
+    <div id="you" class="cards"></div>
+  </section>
+  <section>
+    <h2>Pipeline</h2>
+    <table class="pipeline">
+      <thead><tr><th>#</th><th>title</th><th>status</th><th>for</th><th>state</th><th>why</th><th>links</th><th class="num">$</th><th></th></tr></thead>
+      <tbody id="pipeline"></tbody>
+    </table>
+  </section>
+  <section>
+    <h2>Agents</h2>
+    <div id="agents" class="agents"></div>
+  </section>
+  <section>
+    <h2>Health</h2>
+    <div id="health" class="health"></div>
+  </section>
+  <section>
+    <h2>Logs</h2>
+    <div class="logbar">
+      <button type="button" class="tab" data-tab="events">events</button>
+      <button type="button" class="tab" data-tab="tick">tick.log</button>
+      <label>issue <select id="issue-filter"><option value="">all</option></select></label>
+      <label><input type="checkbox" id="follow" checked> follow</label>
+    </div>
+    <div id="log" class="log"></div>
+  </section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>
