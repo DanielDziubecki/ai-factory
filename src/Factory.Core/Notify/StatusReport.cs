@@ -26,7 +26,8 @@ public static class StatusReport
     public static string Build(string repo, IReadOnlyList<StatusIssue> issues, IReadOnlyList<JsonObject> events, IReadOnlyList<string> statusOrder,
         DateTimeOffset now, int dailyLimit, bool tickRunning, int recent = 10)
     {
-        var mine = events.Where(e => e["repo"]?.ToString() == repo).ToList();
+        // the tick's journaled waits (ADR-041) say nothing happened: they are neither a last thing nor an event to list
+        var mine = events.Where(e => e["repo"]?.ToString() == repo && !EventReader.IsWait(e)).ToList();
         var sb = new StringBuilder();
         var last = mine.LastOrDefault();
         sb.AppendLine(CultureInfo.InvariantCulture, $"{repo}, {now.UtcDateTime:yyyy-MM-dd HH:mm} UTC");
