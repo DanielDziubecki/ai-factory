@@ -57,6 +57,7 @@ Rules
 
 Output, after the work is committed: `title` (the PR title, at most 72 characters: name the
 change, not every part), `summary` (what changed and why,
-for the reviewer), `tests` (for each acceptance criterion, the test that covers it), optional
+for the reviewer, at most 3000 characters: the reviewer reads the diff, so don't repeat it), `tests` (for each
+acceptance criterion, the test that covers it, at most 300 characters each), optional
 `proposals`, `protected_changes` when the spec needs one, and `injection_suspected`. When you escalate, give `escalation` instead of doing
 the work; still fill `title`, `summary` and `tests` with what you have.
