@@ -7,6 +7,7 @@ const $ = (id) => document.getElementById(id);
 let view = null;
 let tab = "events";
 let issueFilter = "";
+const opened = new Set();   // the runs whose "what it did" is open, kept across the updates
 
 function el(tag, attrs, ...children) {
   const node = document.createElement(tag);
@@ -37,7 +38,12 @@ function ago(iso, now) {
   return `${Math.floor(s / 86400)}d ${String(Math.floor((s % 86400) / 3600)).padStart(2, "0")}h`;
 }
 
-const usd = (n) => (n > 0 ? `$${n.toFixed(n < 1 ? 3 : 2)}` : "–");
+function hhmm(iso) {
+  if (!iso) return "?";
+  const d = new Date(iso);
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
+}
 const hhmm = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "?");
 
 async function act(path, question) {
@@ -63,7 +69,7 @@ function renderHeader(v) {
       `runs today ${h.runs_today}${h.runs_per_day ? "/" + h.runs_per_day : ""}`),
     el("span", { class: "chip" }, `last tick output ${ago(h.tick_log_written, v.now)} ago`),
   ];
-  if (v.waits_for_you.length) chips.push(el("span", { class: "chip warn" }, `${v.waits_for_you.length} wait for you`));
+  if (v.waits_for_you.length) chips.push(el("span", { class: "chip warn" }, `${v.waits_for_you.length} wait${v.waits_for_you.length === 1 ? "s" : ""} for you`));
   if (v.git_hub_error) chips.push(el("span", { class: "chip bad", title: v.git_hub_error }, "GitHub: last read failed"));
   $("chips").replaceChildren(...chips);
   const pause = $("pause");
@@ -90,7 +96,7 @@ function renderPipeline(v) {
       el("td", {}, link(r.issue_url, `#${r.issue}`)),
       el("td", {}, r.title),
       el("td", {}, r.status),
-      el("td", { title: r.since || "" }, r.since ? ago(r.since, v.now) : "?"),
+      el("td", { title: r.since || "no recorded move into it" }, r.since ? ago(r.since, v.now) : "–"),
       el("td", { class: `state ${r.state}` }, r.state === "you" ? "for you" : r.state),
       el("td", { class: "why" }, r.why),
       el("td", { class: "links" }, link(r.pr_url, `PR #${r.pr}`), link(r.langfuse_url, "trace")),
@@ -106,13 +112,19 @@ function renderAgents(v) {
     el("div", { class: a.running ? "agent live" : "agent" },
       el("div", { class: "head" },
         el("strong", {}, a.issue ? `#${a.issue} ${a.role}` : a.role),
-        el("span", { class: "meta" }, `${a.model} · attempt ${a.attempt} · ${a.running ? "running" : a.ended ? "done" : "stopped"} · ${a.minutes} min`)),
+        el("span", { class: "meta" }, `${a.model} · attempt ${a.attempt} · ${a.running ? "running" : a.ended ? "done" : "cut off"} · ${a.minutes} min`)),
       el("div", { class: "meta" }, `tokens ${a.tokens_in.toLocaleString()} in / ${a.tokens_out.toLocaleString()} out · ${usd(a.cost_usd)} · started ${hhmm(a.started)}`),
       el("div", {}, "last tool: ", el("code", {}, a.last_tool || "–")),
       a.running
         ? el("pre", {}, a.tail.join("\n"))
-        : el("details", {}, el("summary", {}, "what it did"), el("pre", {}, a.tail.join("\n")))));
+        : details(`${a.issue}|${a.role}|${a.started}`, a.tail)));
   $("agents").replaceChildren(...(cards.length ? cards : [el("div", { class: "empty" }, "no run yet")]));
+}
+
+function details(key, tail) {
+  const box = el("details", { open: opened.has(key) }, el("summary", {}, "what it did"), el("pre", {}, tail.join("\n")));
+  box.addEventListener("toggle", () => (box.open ? opened.add(key) : opened.delete(key)));
+  return box;
 }
 
 function stat(k, v, cls, frac) {

@@ -228,7 +228,9 @@ public static class Dashboard
                 : "/answer <text> · /pick <n> · /reject <reason>";
             var why = (last?["error"] ?? last?["reason"])?.ToString() is { Length: > 0 } error
                 ? Clean(error, TextMax)
-                : plan ? "a plan waits for your approval" : "an escalation: see the issue's last comment";
+                : plan ? "a plan waits for your approval"
+                : origin is not null ? Clean($"{events.Last(e => e["to_status"] is JsonValue)["stage"]} escalated from {origin}: see the issue's last comment", TextMax)
+                : "an escalation: see the issue's last comment";
             return new WaitItem(issue.Number, "", plan ? "plan" : "escalation", why, hint, url, pr, prUrl);
         }
 
