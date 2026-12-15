@@ -62,6 +62,15 @@ Langfuse receives the LLM-level detail; each issue comment links to its Langfuse
 Alerts: monthly budget at 80%, `needs-human` older than 24 h, stage failure rate > 20%
 in 1 h, any rollback.
 
+Until Grafana exists, the tick sends the first ones itself as ntfy pushes (ADR-040), each once per
+episode: 80% and 100% of `monthly_usd`, the failure-rate pause, and a stuck ticket (12 h in a
+stage's status, 48 h waiting for a human; `budgets.yml stalls`). Spend is the sum of the events'
+`cost_usd`. To see it by hand:
+
+```bash
+jq -s '[.[] | select(.ts >= "2026-12") | .cost_usd // 0] | add' ~/.local/state/factory/events.jsonl
+```
+
 ## Products
 - OpenTelemetry SDK in every service (traces, metrics, logs) → Collector → Grafana.
 - Error tracking (GlitchTip/Sentry) with the OTel trace id attached to each event.
