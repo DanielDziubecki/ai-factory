@@ -51,6 +51,11 @@ transitions:
   - {from: critique,  to: needs-human, by: system, on: ticket_budget_exceeded}
   - {from: in-dev,    to: needs-human, by: system, on: ticket_budget_exceeded}
   - {from: in-review, to: needs-human, by: system, on: ticket_budget_exceeded}
+  # a stage that gave no valid output (not a 429, which retries by itself, ADR-038) waits for a human (ADR-046)
+  - {from: refining,  to: needs-human, by: system, on: no_output}
+  - {from: critique,  to: needs-human, by: system, on: no_output}
+  - {from: in-dev,    to: needs-human, by: system, on: no_output}
+  - {from: in-review, to: needs-human, by: system, on: no_output}
 
   # human decisions (comment commands from FACTORY_HUMANS)
   - {from: needs-human, to: planned,  by: human, on: approve}   # e.g. proposal approved

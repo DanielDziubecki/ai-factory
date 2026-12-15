@@ -159,12 +159,15 @@ public static class Tick
     public static bool IsThrottled(JsonObject e)
     {
         ArgumentNullException.ThrowIfNull(e);
-        var error = e["error"]?.ToString() ?? "";
-        return e["outcome"]?.ToString() == FailedRun
-            && (error.Contains("status 429", StringComparison.Ordinal)
-                || error.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
-                || error.Contains("usage limit", StringComparison.OrdinalIgnoreCase));
+        return e["outcome"]?.ToString() == FailedRun && IsThrottledError(e["error"]?.ToString());
     }
+
+    /// <summary>Whether a failed run's error is the provider's rate or usage limit: a pause, not a human's problem (ADR-038).</summary>
+    public static bool IsThrottledError(string? error) =>
+        error is not null
+        && (error.Contains("status 429", StringComparison.Ordinal)
+            || error.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
+            || error.Contains("usage limit", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The statuses a role the tick runs moves an issue from: where an issue waits for a stage, not a human.</summary>
     public static IReadOnlySet<string> StageStatuses(TransitionRules rules, ModelsConfig models)

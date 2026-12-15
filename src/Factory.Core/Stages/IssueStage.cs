@@ -214,6 +214,47 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
         <sub>Written by the factory's budget brake (ADR-040).</sub>
         """;
 
+    /// <summary>The outcome a stage with no valid output moves an issue on (transitions.yml, by system, ADR-046).</summary>
+    public const string NoOutputOutcome = "no_output";
+
+    /// <summary>
+    /// The move when a stage ran but gave no valid output after its attempts, for a reason other than
+    /// the provider's rate limit (which retries by itself, ADR-038): to needs-human, by <c>system</c> (ADR-046).
+    /// </summary>
+    public IssueDecision NoOutput(string from, string role)
+    {
+        var move = rules.Resolve(from, TransitionRules.SystemActor, NoOutputOutcome);
+        return move.To is { } to
+            ? new(NoOutputOutcome, to, $"the {role} gave no valid output", [], null)
+            : new(null, null, move.Reason, [], null);
+    }
+
+    /// <summary>
+    /// The comment when a stage gave no valid output: the executor's own error (masked, cut, never the
+    /// model's answer), and what Daniel can do.
+    /// </summary>
+    public static string NoOutputComment(string role, string? error)
+    {
+        var reason = SecretMasker.Mask(error ?? "no error recorded").ReplaceLineEndings(" ").Replace('`', '\'');
+        if (reason.Length > NoOutputReasonLimit)
+        {
+            reason = reason[..NoOutputReasonLimit] + "…";
+        }
+
+        return $"""
+            ### ⏹️ The {role} gave no valid output
+
+            The factory ran the {role}, but it gave no answer the factory could use: `{reason}`. The issue waits for you in `status:needs-human`.
+
+            `/answer <what to change>` sends the issue back and the {role} runs again with your answer; `/reject <reason>` ends it.
+
+            <sub>Written by the factory's executor (ADR-046).</sub>
+            """;
+    }
+
+    /// <summary>How much of the executor's error the comment shows.</summary>
+    public const int NoOutputReasonLimit = 500;
+
     private static string Usd(double usd) => "$" + usd.ToString("0.00", CultureInfo.InvariantCulture);
 
     /// <summary>The comment when the gate stopped a stage: why, without quoting the input, and what Daniel can do.</summary>
