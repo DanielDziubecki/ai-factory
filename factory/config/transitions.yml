@@ -39,6 +39,7 @@ transitions:
   - {from: ready-to-merge, to: merged,      by: system, on: auto_merge}      # every brake holds and Jev says no_attention (ADR-013, ADR-035, attention.yml)
   - {from: in-review,      to: merged,      by: system, on: pr_merged}       # a human merged the factory's PR; the tick records it (ADR-032)
   - {from: ready-to-merge, to: merged,      by: system, on: pr_merged}
+  - {from: needs-human,    to: merged,      by: system, on: pr_merged}       # Daniel merged it while it waited for him: his merge is the decision (ADR-044)
   - {from: ready-to-merge, to: needs-human, by: system, on: attention}       # not used by the merge gate: it holds the PR in
   - {from: ready-to-merge, to: needs-human, by: system, on: high_risk}       # ready-to-merge with attention:needs-human (ADR-035)
   - {from: merged,         to: deployed,    by: system, on: deploy_healthy}
@@ -63,4 +64,5 @@ transitions:
 # there: to the origin itself, or to a status the origin moves to directly above (critique →
 # refining or ready, in-review → in-dev, proposed → planned, ready-to-merge → merged). `rejected` is always
 # allowed; with an unknown origin it is the only exit. A row on `pr_merged` records a merge a human
-# already made, so it is never a way out of needs-human (ADR-032).
+# already made: it is never a way out a command can take (ADR-032), but the merge itself takes the
+# issue out of needs-human, whatever the origin (ADR-044).
