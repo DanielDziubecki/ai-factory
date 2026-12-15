@@ -242,12 +242,13 @@ public sealed class DashboardTests
 
     private static DashboardView Build(IReadOnlyList<StatusIssue> issues, IReadOnlyList<JsonObject> events, IReadOnlyList<TickStep>? plan = null,
         IReadOnlyList<RunningStage>? running = null, bool tickRunning = true, bool paused = false, IReadOnlyList<OpenPr>? prs = null,
-        IReadOnlyList<LiveRun>? runs = null) =>
+        IReadOnlyList<LiveRun>? runs = null, IReadOnlyList<StatusIssue>? closed = null) =>
         Dashboard.Build(new DashboardInput
         {
             Repo = Repo,
             Now = Now,
             Issues = issues,
+            Closed = closed ?? [],
             Events = events,
             Plan = plan ?? [],
             Running = running ?? [],
@@ -345,6 +346,19 @@ public sealed class DashboardTests
     public void Without_a_recorded_origin_only_reject_is_hinted()
     {
         Assert.StartsWith("/reject", Assert.Single(Build([I(3, "needs-human")], []).WaitsForYou).Hint, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_closed_issue_left_in_flight_waits_for_you()
+    {
+        var view = Build([], [], closed: [I(9, "in-dev", "OpenTelemetry baseline"), I(7, "merged"), I(3, "proposed"), I(4, "rejected"), new StatusIssue(5, "no status", [])]);
+
+        var wait = Assert.Single(view.WaitsForYou);
+        Assert.Equal((9, "closed", "OpenTelemetry baseline"), (wait.Issue, wait.Kind, wait.Title));
+        Assert.Contains("status:in-dev", wait.Why, StringComparison.Ordinal);
+        Assert.Contains("status:merged", wait.Hint, StringComparison.Ordinal);
+        Assert.Equal("https://github.com/o/shop/issues/9", wait.IssueUrl);
+        Assert.Empty(view.Pipeline);   // a closed issue is no work row
     }
 
     [Fact]
