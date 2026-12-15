@@ -201,6 +201,12 @@ public sealed class TransitionRules
             return No($"{from} -> {to} by {by} on {outcome} is not in transitions.yml");
         }
 
+        // the system recording a merge a human already made on GitHub (ADR-044): the merge was the decision
+        if (from == NeedsHuman && by == SystemActor && Observed.Contains(on))
+        {
+            return Yes($"{from} -> {to} by {by} on {on}: a human already merged it");
+        }
+
         if (from != NeedsHuman || to == Rejected)
         {
             return Yes($"{from} -> {to} by {by} on {on}");

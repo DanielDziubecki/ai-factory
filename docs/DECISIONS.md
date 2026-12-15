@@ -1105,3 +1105,15 @@ retrying and stopping need no shell. The tick changes only by its inputs: it rea
 directory and one more kind of event. The page runs while Daniel keeps it running (a tmux pane on
 the VPS); it reads GitHub twice a minute, like an idle tick. The UI adds the ASP.NET Core shared
 framework to the CLI, which the VPS's .NET install already has.
+
+## ADR-044 A merge Daniel made while the issue waited for him takes it to merged — amends ADR-032
+Context: on 2026-12-14 Daniel merged job-radar PR #28 while issue #12 waited in `needs-human`
+(the reviewer had run out of rounds). GitHub closed #12, but the tick's merge watch (ADR-032)
+allowed `pr_merged` only from `in-review` and `ready-to-merge`, so #12 kept `status:needs-human`.
+The scheduler counts a dependency as met only at `merged`, so #13 and every ticket after it would
+have waited for good.
+Decision: `needs-human → merged` by `system` on `pr_merged` is a listed move, and `Check` allows it
+whatever the escalation's origin: the merge already happened on GitHub and was Daniel's decision.
+It stays a fact the tick records, never a way out a command can take: `/approve` after a review
+escalation still can't mark an unmerged PR merged.
+Consequences: merging a factory PR is enough to move its issue on, in whichever status it waited.
