@@ -33,7 +33,7 @@ monthly_usd: 150.00         # all products, one UTC month; at 100% the tick star
 monthly_alert_at: 0.8       # one push per month at this share of monthly_usd
 
 rate_limits:
-  stage_runs_per_day: 40    # all stages together; keeps subscription limits for Daniel
+  stage_runs_per_day: 300   # all stages together; Daniel raised it from 40 on 2026-12-15 (parallel ticks hit 40 by evening)
   auto_merges_per_day: 5    # merges without Daniel (ADR-013); more wait for him
   proposals_per_day: 5
   production_issues_per_hour: 3
