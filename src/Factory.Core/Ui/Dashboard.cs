@@ -30,6 +30,15 @@ public sealed record OpenPr(int Number, string HeadRefName)
 /// <summary>The limits the page measures against: budgets.yml's, 0 where it sets none.</summary>
 public sealed record DashboardLimits(int StageRunsPerDay, int TickParallel, double PerTicketUsd, double MonthlyUsd)
 {
+    /// <summary>budgets.yml circuit_breakers.stage_failure_rate_1h; 0 is no breaker.</summary>
+    public double FailureRate1h { get; init; }
+
+    /// <summary>budgets.yml circuit_breakers.min_runs_1h.</summary>
+    public int MinRuns1h { get; init; } = 5;
+
+    /// <summary>budgets.yml monthly_alert_at: the share of monthly_usd the page warns at.</summary>
+    public double MonthlyAlertAt { get; init; } = 0.8;
+
     /// <summary>From budgets.yml; a key it lacks (or renames) is 0, shown as no limit, never an error.</summary>
     public static DashboardLimits Parse(string budgetsYaml)
     {
@@ -39,7 +48,12 @@ public sealed record DashboardLimits(int StageRunsPerDay, int TickParallel, doub
             .IgnoreUnmatchedProperties()
             .Build()
             .Deserialize<Spend>(budgetsYaml) ?? new Spend();
-        return new DashboardLimits(budgets.RateLimits.StageRunsPerDay, Math.Max(1, budgets.RateLimits.TickParallel), spend.PerTicketUsd, spend.MonthlyUsd);
+        return new DashboardLimits(budgets.RateLimits.StageRunsPerDay, Math.Max(1, budgets.RateLimits.TickParallel), spend.PerTicketUsd, spend.MonthlyUsd)
+        {
+            FailureRate1h = budgets.CircuitBreakers.StageFailureRate1h,
+            MinRuns1h = budgets.CircuitBreakers.MinRuns1h,
+            MonthlyAlertAt = budgets.MonthlyAlertAt,
+        };
     }
 
     private sealed class Spend
@@ -85,13 +99,21 @@ public sealed record WaitItem(int Issue, string Title, string Kind, string Why, 
 /// </summary>
 public sealed record PipelineRow(
     int Issue, string Title, string Status, string State, string Why, DateTimeOffset? Since, string? Role,
-    string IssueUrl, int? Pr, string? PrUrl, string? LangfuseUrl, double CostUsd, bool CanRun, bool CanStop);
+    string IssueUrl, int? Pr, string? PrUrl, string? LangfuseUrl, double CostUsd, bool CanRun, bool CanStop,
+    string? Last = null, DateTimeOffset? LastAt = null);
 
 public sealed record LiveRunView(
     int? Issue, string Role, string Model, int Attempt, DateTimeOffset? Started, double Minutes, string? LastTool,
     long TokensIn, long TokensOut, double CostUsd, bool Running, bool Ended, IReadOnlyList<string> Tail);
 
-public sealed record EventRow(DateTimeOffset? Ts, int? Issue, string Stage, string Outcome, string Actor, string? Move, string? Detail, string? LangfuseUrl);
+public sealed record EventRow(DateTimeOffset? Ts, int? Issue, string Stage, string Outcome, string Actor, string? Move, string? Detail, string? LangfuseUrl, string Text = "");
+
+/// <summary>
+/// The factory at a glance, the page's first line: <c>paused</c> (Daniel paused it), <c>blocked</c>
+/// (a brake or a silent tick keeps it from starting stages; Holds says which), <c>working</c> (a
+/// stage runs) or <c>idle</c>. Warnings are what may block it soon, or went wrong lately.
+/// </summary>
+public sealed record Overall(string State, string Headline, IReadOnlyList<string> Holds, IReadOnlyList<string> Warnings);
 
 public sealed record Health(
     int RunsToday, int RunsPerDay, int Running, int Parallel, DateTimeOffset? LastEvent, DateTimeOffset? TickLogWritten,
@@ -100,7 +122,7 @@ public sealed record Health(
 public sealed record DashboardView(
     string Repo, DateTimeOffset Now, bool TickRunning, bool Paused, DateTimeOffset? GitHubRead, string? GitHubError,
     IReadOnlyList<WaitItem> WaitsForYou, IReadOnlyList<PipelineRow> Pipeline, IReadOnlyList<LiveRunView> Agents,
-    IReadOnlyList<EventRow> Events, IReadOnlyList<string> TickLog, Health Health);
+    IReadOnlyList<EventRow> Events, IReadOnlyList<string> TickLog, Health Health, Overall Overall);
 
 /// <summary>
 /// What `factory ui` shows (ADR-043), from GitHub's open issues and PRs, the event log, the tick's
@@ -154,6 +176,7 @@ public static class Dashboard
 
             var step = plan.GetValueOrDefault(issue.Number);
             var run = running.GetValueOrDefault(issue.Number);
+            var last = events.LastOrDefault(e => !IsNoise(e));
             var (state, why) = run is not null ? ("running", $"{run.Role} runs, for {StatusReport.Span(input.Now - run.Since)}")
                 : you is not null ? ("you", you.Why)
                 : step?.Role is { } role ? ("due", input.Paused ? $"{role} starts once the factory is resumed" : $"{role} starts at the next round ({step.Reason})")
@@ -167,7 +190,9 @@ public static class Dashboard
                 events.Sum(Cost),
                 // a run asked from the UI goes through the tick: only where a tick role leaves the status
                 CanRun: run is null && step is not null && issue.Statuses.Count == 1,
-                CanStop: run is not null));
+                CanStop: run is not null,
+                Last: last is null ? null : Say(last),
+                LastAt: last is null ? null : Ts(last)));
         }
 
         // a closed issue still in a status the work goes on from: the tick reads open issues only, so
@@ -215,13 +240,153 @@ public static class Dashboard
             Ts(e), IssueOf(e), Clean(e["stage"]?.ToString() ?? "?", 40), Clean(e["outcome"]?.ToString() ?? "?", 40),
             Clean(e["actor"]?.ToString() ?? "?", 40),
             e["from_status"] is JsonValue && e["to_status"] is JsonValue ? Clean($"{e["from_status"]} → {e["to_status"]}", 80) : null,
-            Detail(e), SafeLink(e["langfuse_url"]?.ToString()))).Reverse().ToList();
+            Detail(e), SafeLink(e["langfuse_url"]?.ToString()), Say(e))).Reverse().ToList();
 
-        return new DashboardView(repo, input.Now, input.TickRunning, input.Paused, input.GitHubRead,
-            input.GitHubError is null ? null : Clean(input.GitHubError, TextMax),
+        var githubError = input.GitHubError is null ? null : Clean(input.GitHubError, TextMax);
+        return new DashboardView(repo, input.Now, input.TickRunning, input.Paused, input.GitHubRead, githubError,
             [.. waits.OrderBy(w => w.Issue)], rows, agents, shown,
-            [.. input.TickLog.TakeLast(LogLines).Select(l => Clean(l, 400))], health);
+            [.. input.TickLog.TakeLast(LogLines).Select(l => Clean(l, 400))], health,
+            Summarize(input, rows, waits.Count, githubError));
     }
+
+    /// <summary>A tick log older than this means the tick isn't running: its cron line runs it every two minutes.</summary>
+    public static readonly TimeSpan TickSilent = TimeSpan.FromMinutes(10);
+
+    /// <summary>
+    /// Paused, blocked, working or idle, and why. The holds are the ones the tick itself applies
+    /// (ADR-040: stage_runs_per_day, monthly_usd, the failure-rate breaker), counted over all
+    /// products' events as the tick counts them, plus a tick that has stopped writing its log.
+    /// </summary>
+    private static Overall Summarize(DashboardInput input, List<PipelineRow> rows, int forYou, string? githubError)
+    {
+        var all = input.Events;
+        var limits = input.Limits;
+        var now = input.Now;
+        var holds = new List<string>();
+        var warnings = new List<string>();
+
+        if (input.TickLogWritten is { } written && now - written > TickSilent)
+        {
+            holds.Add($"the tick hasn't written its log for {StatusReport.Span(now - written)}: is its cron line on? (crontab -l on the VPS)");
+        }
+        else if (input.TickLogWritten is null)
+        {
+            warnings.Add("no tick.log yet: the tick hasn't run on this machine");
+        }
+
+        var today = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero);
+        var runsToday = all.Count(e => IsRun(e) && e["stage"]?.ToString() != Spend.TickStage && Ts(e) is { } t && t >= today);
+        if (limits.StageRunsPerDay > 0)
+        {
+            if (runsToday >= limits.StageRunsPerDay)
+            {
+                holds.Add($"{Num(runsToday)} of {Num(limits.StageRunsPerDay)} stage runs today (budgets.yml stage_runs_per_day): nothing starts until 00:00 UTC");
+            }
+            else if (runsToday >= 0.8 * limits.StageRunsPerDay)
+            {
+                warnings.Add($"{Num(runsToday)} of {Num(limits.StageRunsPerDay)} stage runs today: the daily limit is near");
+            }
+        }
+
+        if (limits.MonthlyUsd > 0)
+        {
+            var spent = Spend.Month(all, now);
+            if (spent >= limits.MonthlyUsd)
+            {
+                holds.Add($"this month's estimated spend {Usd(spent)} reached budgets.yml monthly_usd {Usd(limits.MonthlyUsd)}: nothing starts until next month");
+            }
+            else if (limits.MonthlyAlertAt > 0 && spent >= limits.MonthlyAlertAt * limits.MonthlyUsd)
+            {
+                warnings.Add($"this month's estimated spend is {Usd(spent)} of {Usd(limits.MonthlyUsd)}");
+            }
+        }
+
+        if (limits.FailureRate1h > 0)
+        {
+            var rate = Spend.LastHour(all, now);
+            if (rate.Runs >= Math.Max(1, limits.MinRuns1h) && rate.Rate > limits.FailureRate1h)
+            {
+                holds.Add($"{Num(rate.Failures)} of the last hour's {Num(rate.Runs)} stage runs failed or crashed: the breaker starts nothing until the rate drops");
+            }
+        }
+
+        if (githubError is not null)
+        {
+            warnings.Add("GitHub wasn't read: " + githubError);
+        }
+
+        var running = rows.Count(r => r.State == "running");
+        var due = rows.Count(r => r.State == "due");
+        var waiting = forYou > 0 ? $"; {Num(forYou)} wait{(forYou == 1 ? "s" : "")} for you" : "";
+        var (state, headline) =
+            input.Paused ? ("paused", running > 0 ? $"Paused: nothing new starts; {Num(running)} running stage{Plural(running)} finish{(running == 1 ? "es" : "")}" : "Paused: nothing new starts until you resume")
+            : holds.Count > 0 ? ("blocked", "Blocked: nothing new starts" + (running > 0 ? $"; {Num(running)} running stage{Plural(running)} finish{(running == 1 ? "es" : "")}" : ""))
+            : running > 0 ? ("working", $"Working: {Num(running)} stage{Plural(running)} running" + (due > 0 ? $", {Num(due)} due next" : "") + waiting)
+            : due > 0 ? ("idle", $"Idle: {Num(due)} stage{Plural(due)} start{(due == 1 ? "s" : "")} at the next round" + waiting)
+            : ("idle", "Idle: nothing to run" + waiting);
+        return new Overall(state, headline, holds, warnings);
+    }
+
+    /// <summary>One event in plain words, for a person: who did what, and where the issue went.</summary>
+    public static string Say(JsonObject e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        var stage = e["stage"]?.ToString() ?? "?";
+        var outcome = e["outcome"]?.ToString() ?? "?";
+        var actor = e["actor"]?.ToString() ?? stage;
+        var to = e["to_status"]?.ToString();
+        var from = e["from_status"]?.ToString();
+        var pr = e["pr"] is JsonValue p && p.TryGetValue<int>(out var n) ? $"PR #{Num(n)}" : "its PR";
+        var text = (e["error"] ?? e["reason"])?.ToString() is { Length: > 0 } t ? t : null;
+        var who = Role(stage);
+        var said = (stage, outcome) switch
+        {
+            (Tick.Ui, Tick.RunRequested) => "you asked to run it now (UI)",
+            (Tick.Ui, "stop_requested") => "you asked to stop its run (UI)",
+            (Tick.Ui, "paused") => "you paused the factory (UI)",
+            (Tick.Ui, "resumed") => "you resumed the factory (UI)",
+            (_, Tick.Stopped) => $"{who} was stopped from the UI",
+            ("injection_gate", "clean") => "the injection gate found nothing",
+            ("injection_gate", _) => $"the injection gate: {outcome}",
+            ("schedule", _) => "the scheduler picked it up",
+            ("merge", "pr_merged") => $"{pr} was merged",
+            ("command", _) => $"{actor} typed /{outcome}",
+            (Spend.TickStage, _) => "the tick: " + (text ?? outcome),
+            (_, "done") => $"{who} finished",
+            (_, "pr_opened") => $"{who} opened {pr}",
+            (_, Tick.Approved) => $"{who} approved",
+            (_, "changes") => $"{who} asked for changes",
+            (_, "escalate") => $"{who} asked you a question",
+            (_, Tick.FailedRun) => $"{who} failed" + (text is null ? "" : ": " + text),
+            (_, Tick.Crashed) => $"{who} crashed" + (text is null ? "" : ": " + text),
+            (_, "no_output") => $"{who} gave no valid answer",
+            (_, Spend.TicketOutcome) => "the ticket reached its budget (budgets.yml per_ticket_usd)",
+            (_, "budget_exceeded") => $"{who} didn't start: the daily run limit is reached",
+            _ => $"{who}: {outcome.Replace('_', ' ')}",
+        };
+        if (to is not null && from is not null)
+        {
+            said += $" ({from} → {to})";
+        }
+        else if (to is not null)
+        {
+            said += $" (→ {to})";
+        }
+
+        return Clean(said, TextMax);
+    }
+
+    /// <summary>A role as a person reads it: spec_critic → the spec critic.</summary>
+    private static string Role(string stage) => "the " + stage.Replace('_', ' ');
+
+    /// <summary>An event that says nothing about where the ticket stands: a clean injection gate, the tick's note that it waits.</summary>
+    private static bool IsNoise(JsonObject e) =>
+        (e["stage"]?.ToString() == "injection_gate" && e["outcome"]?.ToString() == "clean")
+        || e["stage"]?.ToString() == Spend.TickStage;
+
+    private static string Plural(int n) => n == 1 ? "" : "s";
+
+    private static string Usd(double usd) => "$" + usd.ToString("0.00", CultureInfo.InvariantCulture);
 
     /// <summary>What an issue waits on Daniel for, and what to type; null when it doesn't.</summary>
     private static WaitItem? ForYou(StatusIssue issue, List<JsonObject> events, int? pr, string repo)
