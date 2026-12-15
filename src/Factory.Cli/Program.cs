@@ -8,19 +8,20 @@ namespace Factory.Cli;
 /// factory risk --numstat FILE|- [--deleted FILE] [--added-deps FILE] [--deps-diff FILE] [--llm-tier low|medium|high] [--rules FILE]
 /// factory deps-added --diff FILE|-
 ///
-/// factory stage &lt;role&gt; --product NAME [--issue N] [--post] [--dry-run] [--root DIR]   (ADR-017)
+/// factory stage &lt;role&gt; --product NAME [--issue N] [--post] [--dry-run] [--started-by WHO] [--root DIR]   (ADR-017, ADR-041)
 /// factory diagnose --trace ID | --last                                                (ADR-020)
 /// factory summary [--hours 24] [--notify]                                             (ADR-021)
 /// factory transition --from S --to S --by ACTOR --on OUTCOME [--origin S] [--root DIR]  (transitions.yml)
-/// factory command --product NAME --issue N --author LOGIN [--repo R] [--body FILE|-] [--dry-run]    (ARCHITECTURE §4)
+/// factory command --product NAME --issue N --author LOGIN [--repo R] [--body FILE|-] [--dry-run] [--no-wake]    (ARCHITECTURE §4)
 /// factory schedule --product NAME [--apply] [--root DIR]                              (planned → refining)
-/// factory tick --product NAME [--repo R] [--apply] [--root DIR]                     (ADR-023)
+/// factory tick --product NAME [--repo R] [--apply] [--started-by WHO] [--root DIR]    (ADR-023, ADR-041)
 /// factory status --product NAME [--events N] [--root DIR]                          (where the pipeline stands)
 /// factory board --product NAME [--create] [--apply] [--root DIR]                  (the GitHub Projects board, ADR-033)
 /// factory watch [--once]                                                          (the agents at work, live)
 /// factory jev-eval [--pr] [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]   (ADR-024, ADR-035)
 /// factory merge-gate --product NAME [--issue N] [--apply] [--root DIR]              (ADR-013, ADR-035)
 /// factory ui --product NAME [--port 7700] [--root DIR]                             (one page to see and steer it, ADR-043)
+/// factory revision [--role ROLE] [--labels L1,L2] [--root DIR]                       (ADR-041)
 /// </summary>
 public static class Program
 {
@@ -52,6 +53,7 @@ public static class Program
                 "jev-eval" => await JevEvalCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "merge-gate" => await MergeGateCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "ui" => await UiCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
+                "revision" => RevisionCommand.Run(ParseOptions(args.Skip(1))),
                 _ => Usage(),
             };
         }
@@ -117,21 +119,22 @@ public static class Program
                            [--llm-tier low|medium|high] [--rules FILE]
               factory deps-added --diff FILE|-
               factory transition --from STATUS --to STATUS --by ACTOR --on OUTCOME [--origin STATUS] [--root DIR]
-              factory command --product NAME --issue N --author LOGIN [--repo OWNER/NAME] [--body FILE|-] [--dry-run] [--root DIR]
+              factory command --product NAME --issue N --author LOGIN [--repo OWNER/NAME] [--body FILE|-] [--dry-run] [--no-wake] [--root DIR]
               factory schedule --product NAME [--apply] [--root DIR]
-              factory tick --product NAME [--repo OWNER/NAME] [--apply] [--root DIR]
+              factory tick --product NAME [--repo OWNER/NAME] [--apply] [--started-by tick|command] [--root DIR]
               factory status --product NAME [--events N] [--root DIR]
               factory board --product NAME [--create] [--apply] [--root DIR]
               factory watch [--once]
               factory jev-eval [--pr] [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]
               factory merge-gate --product NAME [--issue N] [--apply] [--root DIR]
               factory ui --product NAME [--port 7700] [--root DIR]
+              factory revision [--role ROLE] [--labels L1,L2] [--root DIR]
             """);
         return 2;
     }
 
     // options that take no value
-    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--post", "--dry-run", "--last", "--notify", "--apply", "--variants", "--create", "--once", "--pr" };
+    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--post", "--dry-run", "--last", "--notify", "--apply", "--variants", "--create", "--once", "--pr", "--no-wake" };
 
     private static Dictionary<string, string> ParseOptions(IEnumerable<string> args)
     {

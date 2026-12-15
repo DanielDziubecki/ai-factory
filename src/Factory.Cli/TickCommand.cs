@@ -9,7 +9,7 @@ using Factory.Core.Ui;
 namespace Factory.Cli;
 
 /// <summary>
-/// factory tick --product NAME [--repo OWNER/NAME] [--apply] [--root DIR]
+/// factory tick --product NAME [--repo OWNER/NAME] [--apply] [--started-by tick|command] [--root DIR]
 ///
 /// The pipeline for every open issue of the product (ADR-023), as a loop (ADR-034): first the
 /// issues whose factory PR a human merged move to merged (ADR-032), then the scheduler
@@ -22,7 +22,10 @@ namespace Factory.Cli;
 /// the daily run limit without a notification per issue. Without --apply it only shows what it
 /// would do, once. Cron on the VPS calls it every two minutes; a call while a tick runs does nothing.
 /// Each round, for a product attention.yml lets merge without Daniel, Jev's merge gate runs on the
-/// approved PRs (`factory merge-gate`, ADR-035).
+/// approved PRs (`factory merge-gate`, ADR-035). The monthly budget and the failure-rate breaker
+/// hold new stages, and an issue stuck in one status pushes once (ADR-040, src/Factory.Core/Stages/Brakes).
+/// With --apply, each lasting wait the plan gives goes into the event log once per reason (ADR-041);
+/// each stage it starts gets its own job id, shared by all that stage's events.
 /// Exit 0, or 1 when a stage failed (the stage itself notified).
 /// </summary>
 public static class TickCommand
@@ -63,7 +66,9 @@ public static class TickCommand
         var tokens = FactoryState.GitHub()
             ?? throw new InvalidOperationException($"the tick needs the factory's GitHub token in {FactoryState.GitHubEnvPath()} (bash scripts/setup-github.sh)");
         var gh = new GhCli(tokens);
-        var events = new EventLog(FactoryState.EventsPath());
+        // ADR-041: the tick's own events say who started it; a tick a command woke says so
+        var startedBy = EventLog.Starter(o.GetValueOrDefault("started-by"), EventLog.ByTick);
+        var events = new EventLog(FactoryState.EventsPath()).For(null, startedBy);
         var repo = product.MainRepo;
         var board = new BoardSync(gh, tokens.Login);
         var parallel = Math.Max(1, budgets.RateLimits.TickParallel);
@@ -71,6 +76,8 @@ public static class TickCommand
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         var notifier = FactoryState.Notifier(http, Console.Error);
         var crashes = new CrashLog(events, notifier, repo);
+        var brakes = new TickBrakes(budgets, new BrakeLedger(FactoryState.BrakesPath()), notifier, Console.Error);
+        string? holding = null;
 
         // stages that run at once write to one log: each line names its issue
         var output = IssueLines.Install();
@@ -131,6 +138,19 @@ public static class TickCommand
 
             var state = new TickState(running.ToDictionary(r => r.Key, r => r.Value.Role), ranAt, apply ? parallel : int.MaxValue) { RetryAfter = retryAfter };
             var steps = Tick.Plan(repo, issues, rules, models, new EventReader(events.Path), state);
+            var hold = await BrakesAsync(brakes, repo, issues, Tick.StageStatuses(rules, models), new EventReader(events.Path).All(), first, apply, cancellationToken);
+            if (hold is not null && hold != holding && steps.Any(s => s.Role is not null))
+            {
+                Console.WriteLine($"nothing new starts: {hold}");
+                holding = hold;
+            }
+
+            if (apply)
+            {
+                // ADR-041: a lasting wait goes into the event log once per reason, not every round
+                Tick.Journal(events, repo, steps);
+            }
+
             if (first)
             {
                 if (steps.Count == 0)
@@ -159,7 +179,8 @@ public static class TickCommand
                 break;
             }
 
-            foreach (var step in steps.Where(s => s.Role is not null))
+            // a held brake (ADR-040) starts nothing new; the stages already running finish
+            foreach (var step in steps.Where(s => s.Role is not null && hold is null))
             {
                 // checked here as well as in the stage: at the limit the stage would notify once per issue, every tick;
                 // the running stages count as runs already, so starting them all at once can't pass the limit
@@ -180,7 +201,7 @@ public static class TickCommand
                 ranAt[step.Issue] = issues.First(i => i.Number == step.Issue).Statuses.Single();
                 var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 running[step.Issue] = new Running(role, DateTimeOffset.UtcNow, stop,
-                    RunStageAsync(output, crashes, events, repo, root, product.Name, step.Issue, role, stop.Token));
+                    RunStageAsync(output, crashes, events, repo, root, product.Name, step.Issue, role, startedBy, stop.Token));
                 anyRan = true;
             }
 
@@ -301,6 +322,32 @@ public static class TickCommand
         }
     }
 
+    /// <summary>
+    /// The spending, failure-rate and stall brakes (ADR-040): the stalls once per tick, then why no new
+    /// stage may start, or null. A failure is a line in the log: a broken brake file never stops the tick.
+    /// </summary>
+    private static async Task<string?> BrakesAsync(TickBrakes brakes, string repo, IReadOnlyList<OpenIssue> issues, IReadOnlySet<string> stageStatuses,
+        IReadOnlyList<System.Text.Json.Nodes.JsonObject> history, bool first, bool apply, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (first)
+            {
+                foreach (var stall in await brakes.StallsAsync(repo, issues, history, stageStatuses, apply, cancellationToken))
+                {
+                    Console.WriteLine($"#{Num(stall.Issue)}: stuck in status:{stall.Status} since {stall.Since.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC");
+                }
+            }
+
+            return await brakes.HoldAsync(history, apply, cancellationToken);
+        }
+        catch (IOException ex)
+        {
+            Console.Error.WriteLine($"brakes: {ex.Message}");
+            return null;
+        }
+    }
+
     /// <summary>Merges humans made, then the scheduler's lanes; true when anything moved.</summary>
     private static async Task<bool> MoveAsync(GhCli gh, TransitionRules rules, EventLog events, BudgetsConfig budgets, string repo, bool apply, CancellationToken cancellationToken)
     {
@@ -354,24 +401,28 @@ public static class TickCommand
 
     private static async Task<IReadOnlyList<OpenIssue>> OpenIssuesAsync(GhCli gh, string repo, CancellationToken cancellationToken)
     {
-        var list = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "open", "--limit", "1000", "--json", "number,labels"], null, cancellationToken);
+        var list = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "open", "--limit", "1000", "--json", "number,labels,createdAt"], null, cancellationToken);
         return list.ExitCode == 0
             ? OpenIssue.ParseList(list.Stdout)
             : throw new InvalidOperationException($"gh issue list failed: {SecretMasker.Mask(list.Stderr.Trim())}");
     }
 
     /// <summary>One stage on its own thread, its lines marked with the issue; its exit code, 1 when it threw.</summary>
-    private static Task<int> RunStageAsync(IssueLines output, CrashLog crashes, EventLog events, string repo, string root, string product, int issue, string role,
+    private static Task<int> RunStageAsync(IssueLines output, CrashLog crashes, EventLog events, string repo, string root, string product, int issue, string role, string startedBy,
         CancellationToken cancellationToken) =>
         Task.Run(async () =>
         {
             using var mark = output.For(issue);
+            // one job id for the stage's events and, if it throws, its crash record (ADR-041)
+            var job = EventLog.NewJobId();
             var stage = new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["root"] = root,
                 ["product"] = product,
                 ["issue"] = Num(issue),
                 ["post"] = "true",
+                ["job"] = job,
+                ["started-by"] = startedBy,
             };
             try
             {
@@ -381,7 +432,7 @@ public static class TickCommand
             {
                 // stopped from `factory ui` (ADR-043): an event, so the plan waits for Daniel instead of running it again
                 Console.WriteLine($"{role} stopped from the UI");
-                events.Append(new StageEvent
+                events.For(job, startedBy).Append(new StageEvent
                 {
                     Ts = DateTimeOffset.UtcNow,
                     Repo = repo,
@@ -397,7 +448,7 @@ public static class TickCommand
             {
                 // one issue's failure doesn't stop the others; it is an event and, the first time, a push (ADR-038)
                 Console.Error.WriteLine($"{role} failed: {ex.Message}");
-                await crashes.RecordAsync(issue, role, ex.Message, cancellationToken);
+                await crashes.RecordAsync(issue, role, ex.Message, cancellationToken, job);
                 return 1;
             }
         }, cancellationToken);

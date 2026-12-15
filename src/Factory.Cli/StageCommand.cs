@@ -10,7 +10,7 @@ using OpenTelemetry.Trace;
 namespace Factory.Cli;
 
 /// <summary>
-/// factory stage &lt;role&gt; --product &lt;name&gt; [--issue N] [--post] [--dry-run] [--root DIR]
+/// factory stage &lt;role&gt; --product &lt;name&gt; [--issue N] [--post] [--dry-run] [--started-by tick|human|command] [--job ID] [--root DIR]
 ///
 /// Runs one stage of the factory for a product (ADR-017): on the VPS, outside the sandbox; the
 /// model work inside the product's sandbox. --dry-run prints the prompt and Pi's arguments and
@@ -19,6 +19,7 @@ namespace Factory.Cli;
 /// is in a status the role moves from (transitions.yml); --post comments the result there and
 /// moves the label. A role with `input: pr` (the reviewer, ADR-030) works on the issue's open PR by
 /// the factory, in a worktree at the PR's head; --post comments the review on the PR and the issue.
+/// Its events share one job id (--job, else a new one) and say who started it (--started-by, else human; ADR-041).
 /// Exit 0 for a valid output (including a question for Daniel), 1 when a human
 /// has to look.
 /// </summary>
@@ -40,7 +41,8 @@ public static class StageCommand
                 ? number
                 : throw new ArgumentException("--issue must be a positive issue number")
             : 0;
-        var events = new EventLog(FactoryState.EventsPath());
+        // ADR-041: one job id for every event of this run; the tick passes its own, so its crash record joins them
+        var events = new EventLog(FactoryState.EventsPath()).For(EventLog.Job(o.GetValueOrDefault("job")), EventLog.Starter(o.GetValueOrDefault("started-by"), EventLog.ByHuman));
 
         using var http = new HttpClient();
         http.DefaultRequestHeaders.UserAgent.ParseAdd("ai-factory-stage-executor");
@@ -56,14 +58,12 @@ public static class StageCommand
             gh = new GhCli(tokens);
         }
 
-        // a role with a tool set changes code: it needs an issue and the workspace checks (ADR-026);
-        // a PR's reviewer has read-only tools (models.yml checks it) and changes nothing (ADR-030)
+        // a role with tools that write changes code, with the workspace checks (ADR-026); a PR's
+        // reviewer (ADR-030) and an issue role with read-only tools (ADR-042) only read
         var reviews = roleConfig.Input == RoleConfig.PrInput;
-        var develops = roleConfig.Tools is not null && !reviews;
-        if (develops && roleConfig.Input != "issue")
-        {
-            throw new FormatException($"models.yml: role {role} has tools, so it must work on an issue (input: issue)");
-        }
+        var space = models.WorkspaceOf(roleConfig);
+        var develops = space == StageWorkspace.Development;
+        var readsMain = space == StageWorkspace.MainCheckout;
 
         // the injection gate's key (ADR-024): an issue stage never runs without the gate
         string? openRouterKey = null;
@@ -90,7 +90,7 @@ public static class StageCommand
                     throw new ArgumentException($"the {role} works on an issue: give --issue N");
                 }
 
-                issueStage = new IssueStage(TransitionRules.Load(paths), budgets.Loops, gh!, events);
+                issueStage = new IssueStage(TransitionRules.Load(paths), budgets.Loops, gh!, events, factoryLogin: tokens!.Login);
                 var snapshot = await issueStage.ReadAsync(product.MainRepo, issue, cancellationToken);
                 status = issueStage.RequireStatus(snapshot, role);
                 issueTitle = snapshot.Title;
@@ -133,7 +133,8 @@ public static class StageCommand
             var prompt = PromptBuilder.Build(common, rolePrompt, roleConfig.Schema is null ? null : schemas.Text(roleConfig.Schema), inputs, skills: skills);
             var args = PiArguments.For(models.Harness, provider, model, roleConfig.Tools is { } set ? models.Tools[set] : null, "<prompt>");
             var where = develops ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} on {Workspace.For(product, issue, issueTitle).Branch}"
-                : pr is not null ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} at {pr.Url} head {pr.HeadSha}" : "";
+                : pr is not null ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} at {pr.Url} head {pr.HeadSha}"
+                : readsMain ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} at origin/main, read-only" : "";
             Console.WriteLine($"sandbox: {product.Sandbox}\nmodel:   {model}\ntimeout: {budgets.Timeout(roleConfig.Budget)}\nskills:  {(skills.Count == 0 ? "none" : string.Join(", ", skills.Select(s => s.Name)))}{where}\npi {string.Join(' ', args)}\n\n{prompt}");
             return 0;
         }
@@ -141,6 +142,16 @@ public static class StageCommand
         var runner = new IncusAgentRunner();
         var notifier = FactoryState.Notifier(http, Console.Error);
         var request = new StageRequest(role, product, issue, inputs, Labels: issueLabels, Title: issueTitle);
+
+        // ADR-040: a ticket whose stages reached budgets.yml per_ticket_usd goes to a human before any gate or model runs
+        if (issueStage is not null && budgets.PerTicketUsd > 0)
+        {
+            var spent = Spend.Ticket(new EventReader(events.Path).All(), product.MainRepo, issue);
+            if (spent >= budgets.PerTicketUsd)
+            {
+                return await StopForBudgetAsync(issueStage, request, status!, spent, budgets.PerTicketUsd, o.ContainsKey("post"), notifier, cancellationToken);
+            }
+        }
 
         // ADR-036: a review reads only a PR whose checks passed; red CI goes back to the developer without a model run
         if (pr is not null)
@@ -152,7 +163,7 @@ public static class StageCommand
                     Console.Error.WriteLine($"{pr.Url}: CI still runs on the PR; the {role} waits for it");
                     return Waits;
                 case CiState.Failed:
-                    return await SendBackForCiAsync(issueStage!, gh!, request, status!, pr, checks, o.ContainsKey("post"), notifier, cancellationToken);
+                    return await SendBackForCiAsync(issueStage!, gh!, request, status!, pr, checks, o.ContainsKey("post"), notifier, events.Path, tokens!.Login, cancellationToken);
                 default:
                     break;
             }
@@ -227,6 +238,15 @@ public static class StageCommand
             await new ReviewWorkspace(new IncusSandbox()).PrepareAsync(product, work, pr, cancellationToken);
             request = request with { WorkingDirectory = work.Worktree };
             Console.Error.WriteLine($"worktree: {work.Worktree} at {pr.Url} head {pr.HeadSha[..12]}");
+        }
+
+        // ADR-042: the issue's worktree rebuilt at main, where a spec stage reads the code with its read-only tools
+        if (readsMain)
+        {
+            work = Workspace.For(product, issue, issueTitle);
+            var mainSha = await new MainCheckoutWorkspace(new IncusSandbox()).PrepareAsync(product, work, cancellationToken);
+            request = request with { WorkingDirectory = work.Worktree };
+            Console.Error.WriteLine($"worktree: {work.Worktree} at main {mainSha[..12]}, read-only");
         }
 
         using var tracing = Telemetry.Start(Console.Error);
@@ -342,6 +362,35 @@ public static class StageCommand
     }
 
     /// <summary>
+    /// The ticket reached budgets.yml per_ticket_usd (ADR-040): shown (without --post), or a comment
+    /// with the spend, the move to needs-human by system with <c>flag:budget-exceeded</c>, and a push.
+    /// </summary>
+    private static async Task<int> StopForBudgetAsync(IssueStage stage, StageRequest request, string from, double spent, double limit,
+        bool post, INotifier? notifier, CancellationToken cancellationToken)
+    {
+        var repo = request.Product.MainRepo;
+        var decision = stage.OverBudget(from, spent, limit);
+        if (decision.To is not { } to)
+        {
+            throw new InvalidOperationException($"the ticket's budget is used up, but transitions.yml has no move for it: {decision.Reason}");
+        }
+
+        Console.Error.WriteLine($"budget: {decision.Reason}; the {request.Role} didn't run");
+        if (!post)
+        {
+            Console.Error.WriteLine($"with --post: comment on {repo}#{request.Issue}, status:{from} → status:{to} +{IssueStage.BudgetLabel}");
+            return 0;
+        }
+
+        await stage.ApplyAsync(repo, request.Issue, request.Role, from, decision, IssueStage.OverBudgetComment(request.Role, spent, limit), cancellationToken, actor: TransitionRules.SystemActor);
+        Console.Error.WriteLine($"{repo}#{request.Issue}: commented, status:{from} → status:{to} +{IssueStage.BudgetLabel}");
+        var link = new Uri($"https://github.com/{repo}/issues/{request.Issue.ToString(CultureInfo.InvariantCulture)}");
+        var stopped = new Diagnosis(request.Product.Name, repo, request.Role, Spend.TicketOutcome, null, "none", decision.Reason, null, null, null, null, []);
+        await FactoryState.NotifyAsync(notifier, stopped.ToNotification(link, request.Issue, request.Title), Console.Error, cancellationToken);
+        return 0;
+    }
+
+    /// <summary>
     /// A developer run's end (ADR-026): the executor's checks, then the push, the PR and the move;
     /// without --post only the checks, and what --post would do. A failed check is a push to the phone.
     /// </summary>
@@ -383,7 +432,7 @@ public static class StageCommand
     /// review_rounds. No model runs, so it isn't a stage run against the daily limit.
     /// </summary>
     private static async Task<int> SendBackForCiAsync(IssueStage stage, IGh gh, StageRequest request, string from, PullRequestSnapshot pr,
-        IReadOnlyList<CiCheck> checks, bool post, INotifier? notifier, CancellationToken cancellationToken)
+        IReadOnlyList<CiCheck> checks, bool post, INotifier? notifier, string eventsPath, string factoryLogin, CancellationToken cancellationToken)
     {
         var repo = request.Product.MainRepo;
         var failed = PullRequestChecks.Failed(checks);
@@ -418,12 +467,9 @@ public static class StageCommand
             return 0;
         }
 
-        var posted = await gh.RunAsync(repo, ["pr", "comment", pr.Number.ToString(CultureInfo.InvariantCulture), "--repo", repo, "--body-file", "-"], comment, cancellationToken);
-        if (posted.ExitCode != 0)
-        {
-            throw new InvalidOperationException($"gh pr comment failed: {SecretMasker.Mask(posted.Stderr.Trim())}");
-        }
-
+        // a retry in the same turn edits this comment instead of posting it again (ADR-040)
+        var turn = PostedComment.Turn(new EventReader(eventsPath).All(), repo, request.Issue);
+        await PostedComment.PostAsync(gh, repo, "pr", pr.Number, comment, PostedComment.Marker($"{request.Role}-ci", request.Issue, turn), pr.Comments, factoryLogin, cancellationToken);
         await stage.ApplyAsync(repo, request.Issue, request.Role, from, decision, comment, cancellationToken);
         Console.Error.WriteLine($"{pr.Url}: CI failed, sent back; {repo}#{request.Issue}: {move}");
         if (to == TransitionRules.NeedsHuman)

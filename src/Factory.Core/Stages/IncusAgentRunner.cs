@@ -52,6 +52,21 @@ public sealed class IncusAgentRunner : IAgentRunner
             : throw new InvalidOperationException($"`{string.Join(' ', command)}` failed in {sandbox}: {result.Stderr.Trim()}");
     }
 
+    /// <summary>`pi --version` as the agent; null when it fails: the version is a record, never a reason to stop a run.</summary>
+    public async Task<string?> PiVersionAsync(string sandbox, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = await ExecAsAgentAsync(sandbox, ["pi", "--version"], TimeSpan.FromMinutes(1), cancellationToken);
+            var version = result.Stdout.Trim();
+            return result.ExitCode == 0 && version.Length is > 0 and <= 100 ? version : null;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Runs a command as the agent with its login environment, in its home unless another directory is given; stdin is optional text.</summary>
     public static async Task<AgentResult> ExecAsAgentAsync(string sandbox, IReadOnlyList<string> command, TimeSpan timeout, CancellationToken cancellationToken, string? stdin = null, string? workingDirectory = null,
         string? streamTo = null)

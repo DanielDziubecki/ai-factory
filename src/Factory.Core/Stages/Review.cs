@@ -27,7 +27,8 @@ public sealed record PullRequestSnapshot(int Number, string Url, string Title, s
                 root.GetProperty("state").GetString() == "OPEN",
                 root.TryGetProperty("isCrossRepository", out var cross) && cross.ValueKind != JsonValueKind.False,
                 root.TryGetProperty("comments", out var comments)
-                    ? comments.EnumerateArray().Select(c => new IssueComment(PullRequests.Login(c), c.GetProperty("body").GetString() ?? "")).ToList()
+                    ? comments.EnumerateArray().Select(c => new IssueComment(PullRequests.Login(c), c.GetProperty("body").GetString() ?? "",
+                        c.TryGetProperty("url", out var url) ? url.GetString() : null)).ToList()
                     : []);
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
@@ -278,11 +279,9 @@ public sealed class ReviewRun(IssueStage stage, IGh gh, EventLog events, string 
             throw new InvalidOperationException($"the issue changed while the {request.Role} ran (it is no longer open with only status:{from}), so nothing was posted");
         }
 
-        var posted = await gh.RunAsync(repo, ["pr", "comment", pr.Number.ToString(CultureInfo.InvariantCulture), "--repo", repo, "--body-file", "-"], comment, cancellationToken);
-        if (posted.ExitCode != 0)
-        {
-            throw new InvalidOperationException($"gh pr comment failed: {SecretMasker.Mask(posted.Stderr.Trim())}");
-        }
+        // a retried review edits its comment on the PR from this turn rather than posting another (ADR-040)
+        var marker = PostedComment.Marker(request.Role, request.Issue, PostedComment.Turn(new Notify.EventReader(events.Path).All(), repo, request.Issue));
+        await PostedComment.PostAsync(gh, repo, "pr", pr.Number, comment, marker, now.Comments, factoryLogin, cancellationToken);
 
         if (decision.To is not null)
         {
