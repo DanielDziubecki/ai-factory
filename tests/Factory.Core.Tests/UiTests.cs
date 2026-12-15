@@ -1,0 +1,601 @@
+using System.Text.Json.Nodes;
+using Factory.Core.Notify;
+using Factory.Core.Stages;
+using Factory.Core.Transitions;
+using Factory.Core.Ui;
+
+namespace Factory.Core.Tests;
+
+// ADR-043: `factory ui`. The tick reads Daniel's run requests and stops; the page's data is built
+// purely from the issues, the events, the plan and the run files; everything shown is masked text.
+
+public sealed class TickUiTests : IDisposable
+{
+    private static readonly FactoryPaths Paths = FactoryPaths.Discover(AppContext.BaseDirectory);
+    private static readonly TransitionRules Rules = TransitionRules.Load(Paths);
+    private static readonly ModelsConfig Models = ModelsConfig.Load(Path.Combine(Paths.Config, "models.yml"));
+    private static readonly DateTimeOffset T0 = new(2026, 12, 14, 10, 0, 0, TimeSpan.Zero);
+    private readonly string _tmp = Directory.CreateTempSubdirectory("factory-ui-").FullName;
+
+    public void Dispose() => Directory.Delete(_tmp, recursive: true);
+
+    private EventLog Log => new(Path.Combine(_tmp, "events.jsonl"));
+
+    private void Add(string stage, string outcome, string actor, string? model = null, string? error = null, int minutes = 0) => Log.Append(new StageEvent
+    {
+        Ts = T0.AddMinutes(minutes),
+        Repo = "o/shop",
+        Issue = 12,
+        Stage = stage,
+        Actor = actor,
+        Model = model,
+        Outcome = outcome,
+        Error = error,
+    });
+
+    private TickStep Step(string status = "in-dev") =>
+        Assert.Single(Tick.Plan("o/shop", [new OpenIssue(12, [$"status:{status}"])], Rules, Models, new EventReader(Log.Path),
+            TickState.Idle with { Now = T0.AddMinutes(5) }));
+
+    [Fact]
+    public void A_run_request_runs_a_stage_whose_last_run_failed()
+    {
+        Add("developer", Tick.FailedRun, "developer", "m/x", "the answer didn't match the schema");
+        Assert.Null(Step().Role);
+
+        Add(Tick.Ui, Tick.RunRequested, Tick.Ui, minutes: 1);
+        var step = Step();
+        Assert.Equal("developer", step.Role);
+        Assert.Contains("from the UI", step.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_run_request_skips_the_pause_after_a_throttled_run()
+    {
+        Add("developer", Tick.FailedRun, "developer", "m/x", "status 429");
+        Assert.Null(Step().Role);
+
+        Add(Tick.Ui, Tick.RunRequested, Tick.Ui, minutes: 1);
+        Assert.Equal("developer", Step().Role);
+    }
+
+    [Fact]
+    public void A_run_request_reviews_again_after_an_approval()
+    {
+        Add("reviewer", Tick.Approved, "reviewer", "m/y");
+        Assert.Null(Step("in-review").Role);
+
+        Add(Tick.Ui, Tick.RunRequested, Tick.Ui, minutes: 1);
+        Assert.Equal("reviewer", Step("in-review").Role);
+    }
+
+    [Fact]
+    public void The_run_that_follows_the_request_is_the_last_word_again()
+    {
+        Add(Tick.Ui, Tick.RunRequested, Tick.Ui);
+        Add("developer", Tick.FailedRun, "developer", "m/x", "no valid output", minutes: 1);
+        Assert.Null(Step().Role);
+    }
+
+    [Theory]
+    [InlineData("stop_requested")]
+    [InlineData("paused")]
+    [InlineData("resumed")]
+    public void Other_ui_events_never_release_a_failed_run(string outcome)
+    {
+        Add("developer", Tick.FailedRun, "developer", "m/x", "no valid output");
+        Add(Tick.Ui, outcome, Tick.Ui, minutes: 1);
+
+        var step = Step();
+        Assert.Null(step.Role);
+        Assert.Contains("by hand", step.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_ticks_note_that_an_issue_waits_is_not_its_last_word()
+    {
+        Add("developer", Tick.FailedRun, "developer", "m/x", "no valid output");
+        Add("tick", "waits", "system", minutes: 1);
+        Assert.Null(Step().Role);
+    }
+
+    [Fact]
+    public void A_stopped_run_waits_until_Daniel_runs_it_again()
+    {
+        Add("developer", Tick.Stopped, Tick.Ui);
+        var step = Step();
+        Assert.Null(step.Role);
+        Assert.Contains("stopped from the UI", step.Reason, StringComparison.Ordinal);
+
+        Add(Tick.Ui, Tick.RunRequested, Tick.Ui, minutes: 1);
+        Assert.Equal("developer", Step().Role);
+    }
+
+    [Fact]
+    public void A_run_request_still_waits_for_a_running_stage_and_the_parallel_limit()
+    {
+        Add(Tick.Ui, Tick.RunRequested, Tick.Ui);
+        var busy = new TickState(new Dictionary<int, string> { [12] = "developer" }, new Dictionary<int, string>(), 3);
+        Assert.Null(Assert.Single(Tick.Plan("o/shop", [new OpenIssue(12, ["status:in-dev"])], Rules, Models, new EventReader(Log.Path), busy)).Role);
+
+        var full = new TickState(new Dictionary<int, string> { [1] = "refiner" }, new Dictionary<int, string>(), 1);
+        var step = Assert.Single(Tick.Plan("o/shop", [new OpenIssue(12, ["status:in-dev"])], Rules, Models, new EventReader(Log.Path), full));
+        Assert.Null(step.Role);
+        Assert.Contains("tick_parallel", step.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_run_request_on_a_status_no_tick_role_leaves_starts_nothing()
+    {
+        Add(Tick.Ui, Tick.RunRequested, Tick.Ui);
+        Assert.Empty(Tick.Plan("o/shop", [new OpenIssue(12, ["status:needs-human"])], Rules, Models, new EventReader(Log.Path), TickState.Idle));
+    }
+
+    [Fact]
+    public void Ui_events_are_no_stage_runs_against_the_daily_limit()
+    {
+        Add(Tick.Ui, Tick.RunRequested, Tick.Ui);
+        Add(Tick.Ui, "paused", Tick.Ui);
+        Assert.True(new EventReader(Log.Path).WithinDailyRuns(1, T0));
+    }
+}
+
+public sealed class FactoryControlTests : IDisposable
+{
+    private readonly string _tmp = Directory.CreateTempSubdirectory("factory-control-").FullName;
+
+    public void Dispose() => Directory.Delete(_tmp, recursive: true);
+
+    private FactoryControl Control => new(Path.Combine(_tmp, "control"));
+
+    [Fact]
+    public void Pause_and_resume_leave_and_remove_one_file()
+    {
+        Assert.False(Control.Paused);
+        Control.Resume();   // nothing to resume: no error
+        Control.Pause();
+        Assert.True(Control.Paused);
+        Control.Resume();
+        Assert.False(Control.Paused);
+    }
+
+    [Fact]
+    public void A_stop_request_is_read_once()
+    {
+        Assert.Empty(Control.TakeStops());
+        Control.RequestStop(12);
+        Control.RequestStop(9);
+        Control.RequestStop(12);
+        Assert.Equal([9, 12], Control.TakeStops());
+        Assert.Empty(Control.TakeStops());
+    }
+
+    [Fact]
+    public void A_stop_file_that_names_no_issue_is_dropped()
+    {
+        Directory.CreateDirectory(Control.Directory);
+        File.WriteAllText(Path.Combine(Control.Directory, "stop-abc"), "");
+        File.WriteAllText(Path.Combine(Control.Directory, "stop--1"), "");
+        Assert.Empty(Control.TakeStops());
+        Assert.Empty(Directory.GetFiles(Control.Directory, "stop-*"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Control.RequestStop(0));
+    }
+
+    [Fact]
+    public void The_running_list_goes_through_a_file()
+    {
+        Assert.Empty(Control.ReadRunning());
+        var since = new DateTimeOffset(2026, 12, 14, 10, 0, 0, TimeSpan.Zero);
+        Control.WriteRunning([new RunningStage(9, "developer", since), new RunningStage(12, "reviewer", since.AddMinutes(3))]);
+        Assert.Equal([new RunningStage(9, "developer", since), new RunningStage(12, "reviewer", since.AddMinutes(3))], Control.ReadRunning());
+
+        Control.WriteRunning([]);
+        Assert.Empty(Control.ReadRunning());
+    }
+
+    [Fact]
+    public void A_broken_running_file_reads_as_nothing_running()
+    {
+        Directory.CreateDirectory(Control.Directory);
+        File.WriteAllText(Path.Combine(Control.Directory, "running.json"), "{not json");
+        Assert.Empty(Control.ReadRunning());
+    }
+}
+
+public sealed class DashboardTests
+{
+    private const string Repo = "o/shop";
+    private static readonly DateTimeOffset Now = new(2026, 12, 14, 12, 0, 0, TimeSpan.Zero);
+    private static readonly DashboardLimits Limits = new(40, 3, 15, 150);
+    private static readonly IReadOnlyList<string> Order = ["planned", "refining", "critique", "ready", "in-dev", "in-review", "ready-to-merge", "needs-human"];
+
+    private static JsonObject E(int issue, string stage, string outcome, int minutesAgo, string? from = null, string? to = null, string? model = null,
+        double? cost = null, string? error = null, string? reason = null, string? langfuse = null, int? pr = null, string repo = Repo)
+    {
+        var e = new JsonObject
+        {
+            ["ts"] = Now.AddMinutes(-minutesAgo).ToString("O"),
+            ["repo"] = repo,
+            ["issue"] = issue,
+            ["stage"] = stage,
+            ["actor"] = stage,
+            ["outcome"] = outcome,
+        };
+        void Set(string key, JsonNode? value)
+        {
+            if (value is not null)
+            {
+                e[key] = value;
+            }
+        }
+
+        Set("from_status", from);
+        Set("to_status", to);
+        Set("model", model);
+        Set("cost_usd", cost);
+        Set("error", error);
+        Set("reason", reason);
+        Set("langfuse_url", langfuse);
+        Set("pr", pr);
+        return e;
+    }
+
+    private static DashboardView Build(IReadOnlyList<StatusIssue> issues, IReadOnlyList<JsonObject> events, IReadOnlyList<TickStep>? plan = null,
+        IReadOnlyList<RunningStage>? running = null, bool tickRunning = true, bool paused = false, IReadOnlyList<OpenPr>? prs = null,
+        IReadOnlyList<LiveRun>? runs = null) =>
+        Dashboard.Build(new DashboardInput
+        {
+            Repo = Repo,
+            Now = Now,
+            Issues = issues,
+            Events = events,
+            Plan = plan ?? [],
+            Running = running ?? [],
+            TickRunning = tickRunning,
+            Paused = paused,
+            Prs = prs ?? [],
+            Runs = runs ?? [],
+            StatusOrder = Order,
+            Limits = Limits,
+        });
+
+    private static StatusIssue I(int n, string status, string title = "a ticket", params string[] more) =>
+        new(n, title, [$"status:{status}", .. more]);
+
+    [Fact]
+    public void Each_open_issue_is_a_work_row_running_due_for_you_or_waiting()
+    {
+        var view = Build(
+            [I(1, "in-dev"), I(2, "refining"), I(3, "needs-human"), I(4, "planned"), I(5, "critique")],
+            [E(3, "spec_critic", "escalate", 30, "critique", "needs-human")],
+            plan: [new TickStep(2, "refiner", "status:refining"), new TickStep(5, null, "its last spec_critic run crashed; it runs again after 12:20 UTC")],
+            running: [new RunningStage(1, "developer", Now.AddMinutes(-12))]);
+
+        var rows = view.Pipeline.ToDictionary(r => r.Issue);
+        Assert.Equal(("running", "developer"), (rows[1].State, rows[1].Role));
+        Assert.Contains("12m", rows[1].Why, StringComparison.Ordinal);
+        Assert.True(rows[1].CanStop);
+        Assert.False(rows[1].CanRun);
+        Assert.Equal("due", rows[2].State);
+        Assert.True(rows[2].CanRun);
+        Assert.Equal("you", rows[3].State);
+        Assert.False(rows[3].CanRun);
+        Assert.Equal("waiting", rows[4].State);
+        Assert.Contains("scheduler", rows[4].Why, StringComparison.Ordinal);
+        Assert.Equal("waiting", rows[5].State);
+        Assert.Contains("crashed", rows[5].Why, StringComparison.Ordinal);
+        Assert.True(rows[5].CanRun);   // "retry now" past ADR-038's pause
+    }
+
+    [Fact]
+    public void Rows_follow_the_pipeline_order_and_issues_without_a_status_are_left_out()
+    {
+        var view = Build([I(7, "needs-human"), new StatusIssue(8, "an idea", ["type:feature"]), I(9, "planned"), I(3, "in-dev")], []);
+        Assert.Equal([9, 3, 7], view.Pipeline.Select(r => r.Issue));
+    }
+
+    [Fact]
+    public void A_stale_running_list_counts_only_while_a_tick_runs()
+    {
+        var view = Build([I(1, "in-dev")], [], plan: [new TickStep(1, "developer", "status:in-dev")],
+            running: [new RunningStage(1, "developer", Now.AddMinutes(-5))], tickRunning: false);
+        var row = Assert.Single(view.Pipeline);
+        Assert.Equal("due", row.State);
+        Assert.False(row.CanStop);
+        Assert.Equal(0, view.Health.Running);
+    }
+
+    [Fact]
+    public void A_paused_factory_says_a_due_stage_starts_after_resume()
+    {
+        var view = Build([I(2, "refining")], [], plan: [new TickStep(2, "refiner", "status:refining")], paused: true);
+        Assert.True(view.Paused);
+        Assert.Contains("resumed", Assert.Single(view.Pipeline).Why, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_time_in_a_status_is_since_the_move_into_it()
+    {
+        var view = Build([I(2, "critique")],
+            [E(2, "refiner", "done", 50, "refining", "critique"), E(2, "spec_critic", Tick.Crashed, 10)]);
+        Assert.Equal(Now.AddMinutes(-50), Assert.Single(view.Pipeline).Since);
+        Assert.Null(Build([I(2, "critique")], []).Pipeline[0].Since);
+    }
+
+    [Fact]
+    public void An_escalation_waits_for_you_with_its_reason_and_what_to_type()
+    {
+        var view = Build([I(3, "needs-human", "Salary filter")],
+            [E(3, "developer", "needs_human", 5, "in-dev", "needs-human", model: "m/x", error: "make check failed")]);
+        var wait = Assert.Single(view.WaitsForYou);
+        Assert.Equal(("escalation", "Salary filter", "make check failed"), (wait.Kind, wait.Title, wait.Why));
+        Assert.Contains("/answer", wait.Hint, StringComparison.Ordinal);
+        Assert.Equal("https://github.com/o/shop/issues/3", wait.IssueUrl);
+    }
+
+    [Fact]
+    public void After_the_spec_critic_escalated_approve_accepts_the_spec()
+    {
+        var view = Build([I(3, "needs-human")], [E(3, "spec_critic", "escalate", 5, "critique", "needs-human")]);
+        Assert.StartsWith("/approve", Assert.Single(view.WaitsForYou).Hint, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Without_a_recorded_origin_only_reject_is_hinted()
+    {
+        Assert.StartsWith("/reject", Assert.Single(Build([I(3, "needs-human")], []).WaitsForYou).Hint, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_plan_waits_for_approve()
+    {
+        var wait = Assert.Single(Build([I(20, "needs-human", "Plan for shop: M1")], []).WaitsForYou);
+        Assert.Equal("plan", wait.Kind);
+        Assert.StartsWith("/approve", wait.Hint, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_approved_review_waits_for_your_merge_of_its_pr()
+    {
+        var view = Build([I(9, "in-review")], [E(9, "reviewer", Tick.Approved, 5, model: "m/y")],
+            prs: [new OpenPr(27, "factory/9-dedup-offers"), new OpenPr(30, "someone/else")]);
+        var wait = Assert.Single(view.WaitsForYou);
+        Assert.Equal(("merge", 27, "https://github.com/o/shop/pull/27"), (wait.Kind, wait.Pr, wait.PrUrl));
+        Assert.Contains("PR #27", wait.Hint, StringComparison.Ordinal);
+        Assert.Equal(27, Assert.Single(view.Pipeline).Pr);
+    }
+
+    [Fact]
+    public void A_pr_the_merge_gate_held_waits_for_you_with_its_reason()
+    {
+        var view = Build([I(9, "ready-to-merge", "t", "attention:needs-human")],
+            [E(9, "merge_gate", "held", 5, reason: "tier high: src/Auth.cs")]);
+        Assert.Contains("tier high", Assert.Single(view.WaitsForYou).Why, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_pr_comes_from_the_events_when_no_factory_branch_is_open()
+    {
+        Assert.Equal(41, Build([I(9, "in-dev")], [E(9, "developer", "pr_opened", 5, pr: 41)]).Pipeline[0].Pr);
+    }
+
+    [Theory]
+    [InlineData("factory/9-dedup", 9)]
+    [InlineData("factory/12", 12)]
+    [InlineData("factory/x-1", null)]
+    [InlineData("feature/9-x", null)]
+    [InlineData("factory/0-x", null)]
+    public void A_factory_branch_names_its_issue(string branch, int? issue) => Assert.Equal(issue, new OpenPr(1, branch).Issue);
+
+    [Fact]
+    public void Cost_adds_up_per_ticket_today_and_this_month()
+    {
+        var events = new[]
+        {
+            E(1, "refiner", "done", 60 * 24 * 20, model: "m", cost: 9.0),   // last month (2026-11-24)
+            E(1, "refiner", "done", 60 * 13, model: "m", cost: 1.5),         // this month, yesterday
+            E(1, "spec_critic", "done", 30, model: "m", cost: 0.25),
+            E(2, "refiner", "done", 20, model: "m", cost: 0.5),
+            E(2, "refiner", "done", 10, model: "m", cost: 0.5, repo: "o/other"),
+        };
+        var view = Build([I(1, "critique"), I(2, "critique")], events);
+        Assert.Equal(10.75, view.Pipeline.Single(r => r.Issue == 1).CostUsd, 6);
+        Assert.Equal(0.75, view.Health.CostToday, 6);
+        Assert.Equal(2.25, view.Health.CostMonth, 6);
+        Assert.Equal((15.0, 150.0), (view.Health.PerTicketUsd, view.Health.MonthlyUsd));
+    }
+
+    [Fact]
+    public void Health_counts_runs_today_crashes_throttles_and_failures()
+    {
+        var events = new[]
+        {
+            E(1, "refiner", "done", 30, model: "m"),
+            E(1, "refiner", "needs_human", 20, model: "m", error: "status 429 rate limit"),
+            E(2, "developer", "needs_human", 15, model: "m", error: "no valid output"),
+            E(2, "developer", Tick.Crashed, 10),
+            E(2, Tick.Ui, Tick.RunRequested, 5),
+            E(0, Tick.Ui, "paused", 4),
+            E(3, "refiner", "done", 60 * 30, model: "m"),
+        };
+        var h = Build([], events).Health;
+        Assert.Equal((3, 40), (h.RunsToday, h.RunsPerDay));
+        Assert.Equal((1, 1, 1), (h.Crashes24h, h.Throttled24h, h.Failed24h));
+        Assert.Equal(Now.AddMinutes(-4), h.LastEvent);
+    }
+
+    [Fact]
+    public void Untrusted_text_is_masked_on_one_line_and_cut()
+    {
+        var secret = "ghp_" + new string('a', 36);
+        var view = Build([I(3, "needs-human", "Fix \u001b[31mred\u001b[0m\nnow " + secret)],
+            [E(3, "developer", "needs_human", 5, "in-dev", "needs-human", model: "m", error: "boom " + secret + "\r\n" + new string('x', 2000))]);
+        var title = Assert.Single(view.Pipeline).Title;
+        Assert.DoesNotContain(secret, title, StringComparison.Ordinal);
+        Assert.Contains("[masked]", title, StringComparison.Ordinal);
+        Assert.DoesNotContain(title, char.IsControl);
+        var why = Assert.Single(view.WaitsForYou).Why;
+        Assert.DoesNotContain(secret, why, StringComparison.Ordinal);
+        Assert.True(why.Length <= Dashboard.TextMax);
+        var detail = view.Events[0].Detail!;
+        Assert.DoesNotContain(secret, detail, StringComparison.Ordinal);
+        Assert.DoesNotContain(detail, char.IsControl);
+    }
+
+    [Theory]
+    [InlineData("https://cloud.langfuse.com/project/p/traces/abc", true)]
+    [InlineData("javascript:alert(1)", false)]
+    [InlineData("http://cloud.langfuse.com/x", false)]
+    [InlineData("/relative", false)]
+    [InlineData("https://ok.example/\nx", false)]
+    public void Only_https_links_the_factory_recorded_are_shown(string url, bool shown)
+    {
+        var view = Build([I(2, "critique")], [E(2, "refiner", "done", 5, langfuse: url)]);
+        Assert.Equal(shown, view.Pipeline[0].LangfuseUrl is not null);
+        Assert.Equal(shown, view.Events[0].LangfuseUrl is not null);
+    }
+
+    [Fact]
+    public void Events_show_newest_first_for_this_repo_only_and_tolerate_odd_lines()
+    {
+        var odd = new JsonObject { ["repo"] = Repo, ["stage"] = "tick", ["outcome"] = "waits" };   // no issue, no ts (the audit's records may differ)
+        var view = Build([], [E(1, "refiner", "done", 9), E(1, "refiner", "done", 8, repo: "o/other"), odd, E(2, "scheduler", "picked", 1, "planned", "refining")]);
+        Assert.Equal([2, null, 1], view.Events.Select(e => e.Issue));
+        Assert.Equal("planned → refining", view.Events[0].Move);
+    }
+
+    [Fact]
+    public void A_live_run_is_one_the_tick_runs_or_one_written_lately()
+    {
+        LiveRun Run(int issue, int startedAgo, int writtenAgo, bool ended = false) => new()
+        {
+            Issue = issue,
+            Role = "developer",
+            Started = Now.AddMinutes(-startedAgo),
+            LastWrite = Now.AddMinutes(-writtenAgo),
+            Ended = ended,
+        };
+        var view = Build([], [], running: [new RunningStage(1, "developer", Now.AddMinutes(-30))],
+            runs: [Run(1, 30, 10), Run(2, 5, 0), Run(3, 60, 40), Run(4, 3, 0, ended: true)]);
+        var agents = view.Agents.ToDictionary(a => a.Issue!.Value);
+        Assert.True(agents[1].Running);
+        Assert.Equal(30, agents[1].Minutes);
+        Assert.True(agents[2].Running);
+        Assert.False(agents[3].Running);
+        Assert.Equal(20, agents[3].Minutes);
+        Assert.False(agents[4].Running);
+        Assert.Equal([4, 2, 1, 3], view.Agents.Select(a => a.Issue!.Value));
+    }
+
+    [Fact]
+    public void A_failed_github_read_is_said_masked()
+    {
+        var view = Dashboard.Build(new DashboardInput
+        {
+            Repo = Repo,
+            Now = Now,
+            Issues = [],
+            Events = [],
+            Limits = Limits,
+            GitHubError = "gh failed: bad token ghp_" + new string('b', 36),
+        });
+        Assert.Contains("[masked]", view.GitHubError, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_limits_come_from_budgets_yml_and_a_missing_key_is_no_limit()
+    {
+        var paths = FactoryPaths.Discover(AppContext.BaseDirectory);
+        var limits = DashboardLimits.Parse(File.ReadAllText(Path.Combine(paths.Config, "budgets.yml")));
+        Assert.Equal((40, 3, 15.0, 150.0), (limits.StageRunsPerDay, limits.TickParallel, limits.PerTicketUsd, limits.MonthlyUsd));
+        Assert.Equal(new DashboardLimits(0, 1, 0, 0), DashboardLimits.Parse("rate_limits:\n  wip_in_dev: 2\n"));
+    }
+}
+
+public sealed class LiveRunTests
+{
+    private static readonly DateTimeOffset Written = new(2026, 12, 14, 12, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public void A_run_file_gives_its_issue_last_tool_tokens_and_cost_never_its_prompt()
+    {
+        var secret = "sk-ant-" + new string('c', 30);
+        string[] lines =
+        [
+            """{"type":"factory_run","ts":"2026-12-14T11:40:00Z","product":"shop","issue":9,"role":"developer","model":"claude/x","attempt":2,"trace_id":"t1"}""",
+            """{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"THE PROMPT: secret instructions"}]}}""",
+            """{"type":"tool_execution_start","toolName":"bash","args":{"command":"make check"}}""",
+            """{"type":"tool_execution_end","durationMs":1500,"result":{"content":[{"type":"text","text":"ok"}]}}""",
+            """{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Done, key """ + secret + """\u001b[2J"}],"usage":{"input":100,"cacheRead":900,"cacheWrite":0,"output":50,"cost":{"total":0.25}}}}""",
+            """{"type":"tool_execution_start","toolName":"read","args":{"path":"src/A.cs"}}""",
+            """{"type":"message_end","message":{"role":"assistant","content":[],"usage":{"input":10,"output":5,"cost":{"total":0.05}}}}""",
+            """{"type":"message_end","message":{"role":"assist""",
+        ];
+        var run = LiveRun.Parse(lines, Written);
+
+        Assert.Equal((9, "developer", "claude/x", 2, "t1"), (run.Issue, run.Role, run.Model, run.Attempt, run.TraceId));
+        Assert.Equal(new DateTimeOffset(2026, 12, 14, 11, 40, 0, TimeSpan.Zero), run.Started);
+        Assert.Equal("read: src/A.cs", run.LastTool);
+        Assert.Equal((1010L, 55L), (run.TokensIn, run.TokensOut));
+        Assert.Equal(0.30, run.CostUsd, 6);
+        Assert.False(run.Ended);
+        var tail = string.Join("\n", run.Tail);
+        Assert.DoesNotContain("THE PROMPT", tail, StringComparison.Ordinal);
+        Assert.DoesNotContain(secret, tail, StringComparison.Ordinal);
+        Assert.DoesNotContain(tail, c => char.IsControl(c) && c != '\n');
+        Assert.Contains("make check", tail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_end_of_the_model_ends_the_run_and_the_tail_keeps_the_last_lines()
+    {
+        var lines = Enumerable.Range(0, 50).Select(i => "{\"type\":\"tool_execution_start\",\"toolName\":\"read\",\"args\":{\"path\":\"f" + i.ToString(System.Globalization.CultureInfo.InvariantCulture) + "\"}}")
+            .Append("""{"type":"agent_end"}""");
+        var run = LiveRun.Parse(lines, Written);
+        Assert.True(run.Ended);
+        Assert.Equal(LiveRun.Lines, run.Tail.Count);
+        Assert.Contains("f49", run.Tail[^2], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_missing_file_is_no_run() => Assert.Null(LiveRun.Read(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".jsonl")));
+}
+
+public sealed class UiGuardTests
+{
+    [Theory]
+    [InlineData("localhost:7700", true)]
+    [InlineData("LOCALHOST:7700", true)]
+    [InlineData("127.0.0.1:7700", true)]
+    [InlineData("localhost", false)]
+    [InlineData("localhost:7701", false)]
+    [InlineData("evil.example:7700", false)]
+    [InlineData("localhost.evil.example:7700", false)]
+    [InlineData("127.0.0.1.nip.io:7700", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void Only_localhost_on_its_port_is_served(string? host, bool allowed) => Assert.Equal(allowed, UiGuard.HostAllowed(host, 7700));
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("", true)]
+    [InlineData("http://localhost:7700", true)]
+    [InlineData("http://127.0.0.1:7700", true)]
+    [InlineData("https://evil.example", false)]
+    [InlineData("http://localhost:7701", false)]
+    [InlineData("null", false)]
+    public void An_action_from_another_origin_is_refused(string? origin, bool allowed) => Assert.Equal(allowed, UiGuard.OriginAllowed(origin, 7700));
+
+    [Fact]
+    public void Each_start_has_its_own_token_and_only_it_matches()
+    {
+        var token = UiGuard.NewToken();
+        Assert.Equal(64, token.Length);
+        Assert.NotEqual(token, UiGuard.NewToken());
+        Assert.True(UiGuard.TokenMatches(token, token));
+        Assert.False(UiGuard.TokenMatches(token, token[..^1] + (token[^1] == 'a' ? 'b' : 'a')));
+        Assert.False(UiGuard.TokenMatches(token, null));
+        Assert.False(UiGuard.TokenMatches(token, ""));
+        Assert.False(UiGuard.TokenMatches("", ""));
+    }
+}

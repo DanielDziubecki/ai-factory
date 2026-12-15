@@ -4,6 +4,7 @@ using Factory.Core.Notify;
 using Factory.Core.Plans;
 using Factory.Core.Stages;
 using Factory.Core.Transitions;
+using Factory.Core.Ui;
 
 namespace Factory.Cli;
 
@@ -28,6 +29,15 @@ public static class TickCommand
 {
     /// <summary>How often a tick with running stages looks at GitHub for what humans did meanwhile.</summary>
     public static readonly TimeSpan Poll = TimeSpan.FromMinutes(1);
+
+    /// <summary>How often a tick with running stages looks for a stop asked from `factory ui` (ADR-043).</summary>
+    public static readonly TimeSpan StopCheck = TimeSpan.FromSeconds(5);
+
+    /// <summary>The exit code of a stage stopped from `factory ui`: no failure, its event says it.</summary>
+    private const int Stopped = 4;
+
+    /// <summary>A stage the tick runs: its role, start, the token that stops it alone, and its exit code.</summary>
+    private sealed record Running(string Role, DateTimeOffset Since, CancellationTokenSource Stop, Task<int> Run);
 
     public static async Task<int> RunAsync(Dictionary<string, string> o, CancellationToken cancellationToken)
     {
@@ -65,7 +75,15 @@ public static class TickCommand
         // stages that run at once write to one log: each line names its issue
         var output = IssueLines.Install();
 
-        var running = new Dictionary<int, (string Role, Task<int> Run)>();
+        // Daniel's pause from `factory ui` (ADR-043): nothing new starts, not even the scheduler's moves
+        var control = new FactoryControl(FactoryState.ControlPath());
+        if (apply && control.Paused)
+        {
+            Console.WriteLine("the factory is paused (factory ui); this tick does nothing");
+            return 0;
+        }
+
+        var running = new Dictionary<int, Running>();
         var waiting = new HashSet<int>();
         var ranAt = new Dictionary<int, string>();
         var failed = 0;
@@ -73,8 +91,28 @@ public static class TickCommand
         var changed = true;
         var anyRan = false;
         var limitReached = false;
+        var pauseSaid = false;
         while (true)
         {
+            if (apply && control.Paused)
+            {
+                if (!pauseSaid)
+                {
+                    Console.WriteLine("the factory is paused (factory ui): nothing new starts; the stages that run finish");
+                    pauseSaid = true;
+                }
+
+                if (running.Count == 0)
+                {
+                    break;
+                }
+
+                await WaitAsync(running, control, events, repo, cancellationToken);
+                failed += Collect(running, waiting, ref changed);
+                continue;
+            }
+
+            pauseSaid = false;
             changed |= await MoveAsync(gh, rules, events, budgets, repo, apply, cancellationToken);
             changed |= await MergeGateAsync(paths, product, apply, cancellationToken);
             if (changed)
@@ -140,7 +178,9 @@ public static class TickCommand
                 var role = step.Role!;
                 Console.WriteLine($"#{Num(step.Issue)}: running {role} ({step.Reason})");
                 ranAt[step.Issue] = issues.First(i => i.Number == step.Issue).Statuses.Single();
-                running[step.Issue] = (role, RunStageAsync(output, crashes, root, product.Name, step.Issue, role, cancellationToken));
+                var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                running[step.Issue] = new Running(role, DateTimeOffset.UtcNow, stop,
+                    RunStageAsync(output, crashes, events, repo, root, product.Name, step.Issue, role, stop.Token));
                 anyRan = true;
             }
 
@@ -149,12 +189,8 @@ public static class TickCommand
                 break;
             }
 
-            using var poll = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var tick = Task.Delay(Poll, poll.Token);
-            await Task.WhenAny(running.Values.Select(r => (Task)r.Run).Append(tick));
-            var polled = tick.IsCompletedSuccessfully;
-            await poll.CancelAsync();
-            if (polled)
+            control.WriteRunning(running.Select(r => new RunningStage(r.Key, r.Value.Role, r.Value.Since)));
+            if (await WaitAsync(running, control, events, repo, cancellationToken))
             {
                 // a stage that asked to wait (a review waiting for CI, ADR-036) may run again a minute later
                 foreach (var issue in waiting)
@@ -165,25 +201,13 @@ public static class TickCommand
                 waiting.Clear();
             }
 
-            foreach (var (issue, run) in running.Where(r => r.Value.Run.IsCompleted).ToList())
-            {
-                running.Remove(issue);
-                switch (await run.Run)
-                {
-                    case 0:
-                        changed = true;
-                        break;
-                    case StageCommand.Waits:
-                        waiting.Add(issue);
-                        break;
-                    default:
-                        changed = true;
-                        failed++;
-                        break;
-                }
-            }
-
+            failed += Collect(running, waiting, ref changed);
             first = false;
+        }
+
+        if (apply)
+        {
+            control.WriteRunning([]);
         }
 
         if (anyRan)
@@ -192,6 +216,72 @@ public static class TickCommand
         }
 
         return failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// Waits until a stage ends or <see cref="Poll"/> passes, stopping meanwhile each stage a stop was
+    /// asked for (ADR-043); true when the time passed. A stop for an issue nothing runs on is dropped,
+    /// so an old request can't stop a later run.
+    /// </summary>
+    private static async Task<bool> WaitAsync(Dictionary<int, Running> running, FactoryControl control, EventLog events, string repo, CancellationToken cancellationToken)
+    {
+        var until = DateTimeOffset.UtcNow + Poll;
+        while (true)
+        {
+            var nap = Task.Delay(StopCheck, cancellationToken);
+            var done = await Task.WhenAny(running.Values.Select(r => (Task)r.Run).Append(nap));
+            foreach (var issue in control.TakeStops())
+            {
+                if (running.TryGetValue(issue, out var run))
+                {
+                    Console.WriteLine($"#{Num(issue)}: stopping {run.Role}, asked from the UI");
+                    await run.Stop.CancelAsync();
+                }
+                else
+                {
+                    Console.WriteLine($"#{Num(issue)}: a stop from the UI, but nothing runs on it");
+                }
+            }
+
+            if (done != nap)
+            {
+                return false;
+            }
+
+            if (DateTimeOffset.UtcNow >= until)
+            {
+                return true;
+            }
+        }
+    }
+
+    /// <summary>Takes the stages that ended out of <paramref name="running"/>; the number that failed.</summary>
+    private static int Collect(Dictionary<int, Running> running, HashSet<int> waiting, ref bool changed)
+    {
+        var failed = 0;
+        foreach (var (issue, run) in running.Where(r => r.Value.Run.IsCompleted).ToList())
+        {
+            running.Remove(issue);
+            run.Stop.Dispose();
+            // cancelled before it started: stopped; a stage that threw what the tick doesn't catch still ends the tick, as before
+            var code = run.Run.IsCanceled ? Stopped : run.Run.GetAwaiter().GetResult();
+            switch (code)
+            {
+                case 0:
+                case Stopped:
+                    changed = true;
+                    break;
+                case StageCommand.Waits:
+                    waiting.Add(issue);
+                    break;
+                default:
+                    changed = true;
+                    failed++;
+                    break;
+            }
+        }
+
+        return failed;
     }
 
     /// <summary>
@@ -271,7 +361,8 @@ public static class TickCommand
     }
 
     /// <summary>One stage on its own thread, its lines marked with the issue; its exit code, 1 when it threw.</summary>
-    private static Task<int> RunStageAsync(IssueLines output, CrashLog crashes, string root, string product, int issue, string role, CancellationToken cancellationToken) =>
+    private static Task<int> RunStageAsync(IssueLines output, CrashLog crashes, EventLog events, string repo, string root, string product, int issue, string role,
+        CancellationToken cancellationToken) =>
         Task.Run(async () =>
         {
             using var mark = output.For(issue);
@@ -285,6 +376,21 @@ public static class TickCommand
             try
             {
                 return await StageCommand.RunAsync(role, stage, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // stopped from `factory ui` (ADR-043): an event, so the plan waits for Daniel instead of running it again
+                Console.WriteLine($"{role} stopped from the UI");
+                events.Append(new StageEvent
+                {
+                    Ts = DateTimeOffset.UtcNow,
+                    Repo = repo,
+                    Issue = issue,
+                    Stage = role,
+                    Actor = Tick.Ui,
+                    Outcome = Tick.Stopped,
+                });
+                return Stopped;
             }
             catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException or HttpRequestException or IOException
                 or System.ComponentModel.Win32Exception)

@@ -355,7 +355,8 @@ workflow ran three times in a day), so the VPS runs the tick itself every two mi
 The lock file keeps it to one tick at a time: a call while a tick runs does nothing, and the running
 tick itself looks at GitHub every minute. Keep the product repo's `factory-tick.yml` for runs by hand
 only: a scheduled run of a looping tick would hold the self-hosted runner. Cron runs what is checked out: after a merge to `main`, `git pull` in `~/src/ai-factory`
-before the factory picks it up. To pause the factory, comment the line out.
+before the factory picks it up. To pause the factory, press Pause in `factory ui` (below), or
+comment the line out.
 
 **Where the pipeline stands.** One command shows whether a tick runs now, today's stage runs
 against the daily limit, the open issues per status with the last thing that happened to each,
@@ -382,6 +383,34 @@ It follows the newest run: each tool call with its command or path, how it ended
 says, tokens and cost per turn. Then it waits for the next run, until Ctrl+C. `--once` shows the
 newest run and exits. Model and tool text is untrusted, so escape sequences are removed, lines
 cut, and secrets masked. It only reads, and the pipeline never depends on it.
+
+**One page for all of it (ADR-043).** `factory ui` serves a page with what waits for you, a row
+per open issue with why it waits, the agents at work, the events and `tick.log` by issue, and the
+factory's health and spend. It also has four buttons: pause and resume the factory, run an issue's
+stage now (past a retry pause or a failed run), and stop a running stage. Answers, approvals and
+merges stay on GitHub, from your own login.
+
+It listens on `127.0.0.1` only. Build it into a folder of its own, so cron's `dotnet run` never
+rebuilds the files it runs from, and start it in a tmux or Herdr pane on the VPS as `dev`:
+
+```bash
+ssh -t ai-factory-dev
+cd ~/src/ai-factory && git pull
+dotnet publish src/Factory.Cli -c Release -o ~/.local/share/factory-ui
+tmux new -s ui '~/.local/share/factory-ui/factory ui --product job-radar --root ~/src/ai-factory'
+```
+
+`Ctrl+B D` leaves it running; `tmux attach -t ui` comes back to it, and Ctrl+C there stops it.
+After a `git pull` that changed it, run the `dotnet publish` line again and restart it. Then, on
+your computer (PowerShell), open the tunnel and leave the window open:
+
+```powershell
+ssh -N -L 7700:localhost:7700 ai-factory-dev
+```
+
+and open <http://localhost:7700>. Use the same port on both ends: the page refuses any other
+`Host`, against DNS rebinding. `--port` changes it on the VPS. The buttons work through files in
+`~/.local/state/factory/control/` that the tick reads; each press is also an event with actor `ui`.
 
 **Langfuse traces (ADR-015, ADR-020).** In your Langfuse project `ai-factory` (EU region, Hobby),
 under Settings → API Keys, create a key with the permission **Application** (it sends traces

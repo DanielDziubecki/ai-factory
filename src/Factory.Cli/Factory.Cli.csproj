@@ -6,6 +6,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Factory.Core/Factory.Core.csproj" />
+    <!-- factory ui (ADR-043): the shared framework, no NuGet package -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="OpenTelemetry" />
@@ -13,5 +15,6 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="../../factory/config/**" Link="config/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <EmbeddedResource Include="ui/**" LogicalName="ui/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

@@ -125,6 +125,12 @@ public sealed class IncusAgentRunner : IAgentRunner
             process.Kill(entireProcessTree: true);
             await process.WaitForExitAsync(CancellationToken.None);
         }
+        catch (OperationCanceledException)
+        {
+            // the caller stopped the run (a stop from `factory ui`, ADR-043): the process goes with it
+            process.Kill(entireProcessTree: true);
+            throw;
+        }
 
         // `timeout` inside the sandbox exits 124 (or 137 after --kill-after) when the limit hits
         timedOut |= process.ExitCode is 124 or 137;
