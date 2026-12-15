@@ -44,7 +44,8 @@ function hhmm(iso) {
   const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
   return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
 }
-const hhmm = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "?");
+
+const usd = (n) => (n > 0 ? `$${n.toFixed(n < 1 ? 3 : 2)}` : "–");
 
 async function act(path, question) {
   if (question && !confirm(question)) return;
