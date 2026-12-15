@@ -1208,3 +1208,26 @@ Decision:
 Consequences: Daniel opens `https://<vps>.<tailnet>.ts.net` on his phone. Anyone with a device on
 his tailnet can see and press the page, as anyone with SSH access could before; the tailnet is
 his alone.
+
+## ADR-050 The page leads with what waits, whether the factory runs, and what the agents do — amends ADR-043
+Context: on 2026-12-15 Daniel said the `factory ui` page was hard to read and not intuitive, on the
+desktop and on his phone. It showed everything ADR-043 lists, but as a wide table, an always-open
+log and raw run lines, and it never said in one place whether the factory was working or why it
+wasn't.
+Decision:
+- The first screen answers three questions: what waits for Daniel (each with its issue or PR link
+  and the commands to comment, with a copy button), whether the factory is working, idle, paused
+  or blocked and why, and what each running agent does now (its last tool call).
+- "Blocked" means the tick starts no stage: the holds it applies itself (`stage_runs_per_day`,
+  `monthly_usd` and the failure-rate breaker of ADR-040, counted over all products' events as the
+  tick counts them) and a tick that hasn't written `tick.log` for ten minutes. The page warns
+  before a hold (80% of the daily runs, `monthly_alert_at`) and when GitHub couldn't be read. It
+  only reports: the brakes stay in the tick and the stage, unchanged.
+- Tickets are grouped by status in the pipeline's order, like the board, each with its time in the
+  status and its last event in plain words (`Dashboard.Say`; a clean injection gate and the tick's
+  notes are skipped as noise). Events show the same plain words.
+- Logs, run output and health are folded by default and newest first. One column on a phone, big
+  tap targets for Pause, Run now and Stop, light and dark. Still one static page with no build or
+  CDN, the same CSP, token and four actions.
+Consequences: the page reads at a glance; the summary is pure code in `Dashboard`, tested like the
+rest of it.
