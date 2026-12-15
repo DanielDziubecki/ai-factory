@@ -164,7 +164,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
 
             error = string.Join("; ", errors.Take(5));
             generation?.SetStatus(ActivityStatusCode.Error, "invalid output");
-            prompt += PromptBuilder.RetryNote(errors, output?.ToJsonString(Indented));
+            prompt += PromptBuilder.RetryNote(PromptBuilder.WithLengths(errors, output), output?.ToJsonString(Indented));
         }
 
         return Finish(request, record, provider, model, attempts, pi, StageOutcome.NeedsHuman, null, stage, traceId,

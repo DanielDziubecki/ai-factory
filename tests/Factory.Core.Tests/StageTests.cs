@@ -441,6 +441,44 @@ public sealed class StageTests : IDisposable
         Assert.Contains("`````json\n", note, StringComparison.Ordinal);   // one backtick longer than any run inside
     }
 
+    [Fact]
+    public void A_too_long_field_gets_its_length_and_a_target()
+    {
+        var answer = JsonNode.Parse($$"""{"summary":"{{new string('x', 3412)}}","assumptions":["short","{{new string('y', 450)}}"]}""");
+        string[] errors =
+        [
+            "properties: Some properties did not match the required schema: [\"summary\"]",
+            "/summary: maxLength: Value should be at most 3000 characters",
+            "/assumptions/1: maxLength: Value should be at most 400 characters",
+        ];
+
+        var shown = PromptBuilder.WithLengths(errors, answer);
+
+        Assert.Equal(errors[0], shown[0]);
+        Assert.EndsWith("(yours has 3412; rewrite it to at most 2400 characters, shorter rather than cut off)", shown[1], StringComparison.Ordinal);
+        Assert.Contains("(yours has 450; rewrite it to at most 320 characters", shown[2], StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("/missing: maxLength: Value should be at most 10 characters")]
+    [InlineData("/assumptions/9: maxLength: Value should be at most 10 characters")]
+    [InlineData("/assumptions: maxLength: Value should be at most 10 characters")]
+    [InlineData("/n: maxLength: Value should be at most 10 characters")]
+    public void A_length_error_that_leads_nowhere_stays_as_it_was(string error)
+    {
+        var answer = JsonNode.Parse("""{"assumptions":["a"],"n":12345678901}""");
+
+        Assert.Equal(error, PromptBuilder.WithLengths([error], answer)[0]);
+    }
+
+    [Fact]
+    public void A_key_with_a_slash_is_found()
+    {
+        var answer = JsonNode.Parse("""{"a/b":"0123456789AB"}""");
+
+        Assert.Contains("yours has 12", PromptBuilder.WithLengths(["/a~1b: maxLength: Value should be at most 10 characters"], answer)[0], StringComparison.Ordinal);
+    }
+
 
     [Fact]
     public async Task Two_invalid_answers_need_a_human()
