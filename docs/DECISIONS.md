@@ -38,7 +38,7 @@ by ADR-011. Deploy credentials stay out of agent stages, unchanged.
 Every stage run appends an event (`factory/schemas/event.schema.json`) and emits an
 OTel span. Comments on issues are the human-readable mirror, not the source of truth.
 
-## ADR-007 Visibility tools — accepted
+## ADR-007 Visibility tools — accepted (amended by ADR-043)
 GitHub Projects (what is happening), Grafana (health/cost), Langfuse (LLM detail),
 herdr (live agent terminals). No custom UI until these prove insufficient.
 
@@ -1049,6 +1049,62 @@ the inputs do, as for the reviewer. Main holds only what a human or Jev's merge 
 the common rules treat code as data. As for the reviewer, `read` can open any file the sandbox's
 `agent` user can, outside the worktree too, the logins Pi uses for its providers among them; the
 sandbox holds no GitHub login (ADR-022), and the common rules forbid putting secrets in an output.
+
+## ADR-043 One local page shows and steers the factory, through an SSH tunnel — accepted (amends ADR-007)
+Context: on 2026-12-14 Daniel said he couldn't see the logs or what the agents were doing. What the
+factory does was spread over `factory status`, `factory watch`, `tick.log`, `events.jsonl`, the
+board, ntfy and Langfuse, each in its own window, and stopping or retrying anything meant a shell on
+the VPS: commenting out the cron line to pause, killing processes by hand, editing the event log to
+skip ADR-038's pause. ADR-007 held off a custom UI until the existing tools proved insufficient;
+they had.
+Decision:
+- `factory ui --product P [--port 7700]` serves one page from the CLI: ASP.NET Core's minimal API,
+  from the shared framework (a `FrameworkReference`, no NuGet package, so central package
+  management and the locked restore are unchanged), and one static HTML/JS/CSS page embedded in the
+  CLI, with no frontend build. The page updates every two seconds over server-sent events.
+- What it shows, built purely from the open issues and PRs (GitHub, with the factory's token, every
+  30 seconds), the event log, the tick's plan (`Tick.Plan`, so its reasons and ADR-038's retry
+  times) and the run files (`src/Factory.Core/Ui/Dashboard`):
+  what waits for Daniel (escalations, plans, approved or held PRs) with a link and the command to
+  type; one work row per open issue (running, due at the next round, waits for you, or waiting,
+  with why, the time in its status, its PR, Langfuse trace and cost); the newest model runs (stage,
+  minutes, last tool, tokens, cost, the lines `factory watch` shows); the events and the tail of
+  `tick.log`, filtered by issue; and health: runs today against `stage_runs_per_day`, crashes,
+  throttles and failed runs in 24 hours, and the estimated spend today and this month against
+  `budgets.yml`. Events are read defensively: unknown fields are ignored and odd lines skipped.
+- Four actions, each also an event with stage and actor `ui` (issue 0 for the whole factory). The
+  page never runs a stage: it leaves files in `~/.local/state/factory/control/` and events, and the
+  tick, with its lock, limits and order, does the work.
+  - Pause and resume: a `paused` file. A tick that finds it does nothing; a running tick starts
+    nothing new (not the scheduler, the merge gate or a stage) and lets its stages finish.
+  - Run now (an issue whose status a tick role leaves): a `run_requested` event. While it is the
+    issue's last word, the plan runs the role at the next round past ADR-038's pause, a failed run
+    or an approved review. The run counts against `stage_runs_per_day` and `tick_parallel` like any
+    other; no other brake changes.
+  - Stop (a stage the tick runs): a `stop-N` file. The tick, which looks every five seconds, cancels
+    that stage alone; its process is killed (killing `incus exec` ends the command in the sandbox
+    too), and the tick records `outcome: stopped` by `ui`. The plan then waits until Daniel runs it
+    again. A stop for an issue nothing runs on is dropped.
+  - The tick writes the stages it runs to `running.json` each round, for the page.
+  Of the `ui` events only `run_requested` is an issue's last word for the plan; a status repair
+  (ADR-037) and the tick's note that an issue waits aren't one either.
+- `/answer`, `/approve`, `/reject` and merges stay on GitHub, from Daniel's own login: the
+  FACTORY_HUMANS brake checks the author, and the page would act as the factory's account.
+- Safety: the server binds to 127.0.0.1 only and Daniel opens it through
+  `ssh -L 7700:localhost:7700`, so no port opens on the VPS (ADR-009, ADR-014) and there is no
+  login beyond SSH. A request whose `Host` isn't `localhost` or `127.0.0.1` on the port gets 421
+  (DNS rebinding). An action is a POST with a token made at each start and given only to the page,
+  and an `Origin`, when sent, of the page itself. A strict Content-Security-Policy allows only the
+  page's own script. Everything shown is untrusted model or GitHub text: masked with
+  `SecretMasker`, on one line without control characters, cut, and put in the page as text, never
+  HTML; links are built from issue and PR numbers and the product's repo, or are https URLs the
+  factory recorded. Prompts are never shown (only what `factory watch` renders of a run), nor any
+  `*.env` file.
+Consequences: one tab answers "what is it doing, what waits for me, is it healthy", and pausing,
+retrying and stopping need no shell. The tick changes only by its inputs: it reads the control
+directory and one more kind of event. The page runs while Daniel keeps it running (a tmux pane on
+the VPS); it reads GitHub twice a minute, like an idle tick. The UI adds the ASP.NET Core shared
+framework to the CLI, which the VPS's .NET install already has.
 
 ## ADR-044 A merge Daniel made while the issue waited for him takes it to merged — amends ADR-032
 Context: on 2026-12-14 Daniel merged job-radar PR #28 while issue #12 waited in `needs-human`

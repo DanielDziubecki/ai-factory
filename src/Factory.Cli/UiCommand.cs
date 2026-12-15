@@ -1,0 +1,316 @@
+using System.Globalization;
+using System.Net;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Factory.Core.GitHub;
+using Factory.Core.Notify;
+using Factory.Core.Stages;
+using Factory.Core.Transitions;
+using Factory.Core.Ui;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace Factory.Cli;
+
+/// <summary>
+/// factory ui --product NAME [--port 7700] [--root DIR]
+///
+/// One local page to see and steer the factory (ADR-043): what waits for Daniel, a row per open
+/// issue with why it waits, the agents at work, the tick's log and the events, and the factory's
+/// health; and four actions, each an event with actor `ui`: pause and resume the tick, run an
+/// issue's stage now (past ADR-038's pause or a failed run), and stop a running stage. The tick
+/// does the work; the page only leaves it files in the control directory and events
+/// (src/Factory.Core/Ui/FactoryControl). Listens on 127.0.0.1 only, for an SSH tunnel; refuses a
+/// Host that isn't localhost on its port; an action needs the token the page got at start.
+/// Reads GitHub with the factory's token every 30 seconds. Runs until Ctrl+C.
+/// </summary>
+public static class UiCommand
+{
+    public const int DefaultPort = 7700;
+    private static readonly TimeSpan GitHubEvery = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan PushEvery = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan LockEvery = TimeSpan.FromSeconds(10);
+    private const int RunsShown = 8;
+    private const int LogBytes = 256 * 1024;
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
+    };
+
+    public static async Task<int> RunAsync(Dictionary<string, string> o, CancellationToken cancellationToken)
+    {
+        var root = Path.GetFullPath(o.GetValueOrDefault("root", Directory.GetCurrentDirectory()));
+        var paths = FactoryPaths.Discover(root);
+        var product = ProductRegistration.Load(paths, Program.Require(o, "product"));
+        var port = o.TryGetValue("port", out var p) ? int.Parse(p, NumberStyles.None, CultureInfo.InvariantCulture) : DefaultPort;
+        if (port is < 1024 or > 65535)
+        {
+            throw new ArgumentException("--port must be 1024–65535");
+        }
+
+        var tokens = FactoryState.GitHub()
+            ?? throw new InvalidOperationException($"the UI reads the issues with the factory's GitHub token in {FactoryState.GitHubEnvPath()} (bash scripts/setup-github.sh)");
+        using var source = new Source(paths, product.MainRepo, new GhCli(tokens));
+        var csrf = UiGuard.NewToken();
+
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.Logging.AddSimpleConsole().SetMinimumLevel(LogLevel.Warning);
+        builder.WebHost.ConfigureKestrel(k => k.Listen(IPAddress.Loopback, port));
+        await using var app = builder.Build();
+
+        app.Use(async (context, next) =>
+        {
+            // DNS rebinding: a page on another name that resolves to 127.0.0.1 sends its own Host
+            if (!UiGuard.HostAllowed(context.Request.Host.Value, port))
+            {
+                context.Response.StatusCode = StatusCodes.Status421MisdirectedRequest;
+                return;
+            }
+
+            var h = context.Response.Headers;
+            h.ContentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+            h.XContentTypeOptions = "nosniff";
+            h.XFrameOptions = "DENY";
+            h["Referrer-Policy"] = "no-referrer";
+            h.CacheControl = "no-store";
+            if (HttpMethods.IsPost(context.Request.Method)
+                && (!UiGuard.TokenMatches(csrf, context.Request.Headers[UiGuard.TokenHeader].ToString())
+                    || !UiGuard.OriginAllowed(context.Request.Headers.Origin.ToString(), port)))
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
+
+            await next(context);
+        });
+
+        app.MapGet("/", () => Results.Content(Asset("index.html").Replace("{{TOKEN}}", csrf, StringComparison.Ordinal), "text/html; charset=utf-8"));
+        app.MapGet("/app.js", () => Results.Content(Asset("app.js"), "text/javascript; charset=utf-8"));
+        app.MapGet("/app.css", () => Results.Content(Asset("app.css"), "text/css; charset=utf-8"));
+        app.MapGet("/api/state", async (CancellationToken ct) => Results.Content(Serialize(await source.ViewAsync(ct)), "application/json"));
+        app.MapGet("/api/stream", async (HttpContext context) =>
+        {
+            context.Response.Headers.ContentType = "text/event-stream";
+            var ct = context.RequestAborted;
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    await context.Response.WriteAsync("data: " + Serialize(await source.ViewAsync(ct)) + "\n\n", ct);
+                    await context.Response.Body.FlushAsync(ct);
+                    await Task.Delay(PushEvery, ct);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // the page closed
+            }
+        });
+
+        app.MapPost("/api/pause", () => source.Act(0, "paused", c => c.Pause()));
+        app.MapPost("/api/resume", () => source.Act(0, "resumed", c => c.Resume()));
+        app.MapPost("/api/issues/{issue:int}/run", async (int issue, CancellationToken ct) =>
+            (await source.ViewAsync(ct)).Pipeline.Any(r => r.Issue == issue && r.CanRun)
+                ? source.Act(issue, Tick.RunRequested, _ => { })
+                : Results.Conflict(new { error = "no stage the tick runs leaves this issue's status, or one runs now" }));
+        app.MapPost("/api/issues/{issue:int}/stop", async (int issue, CancellationToken ct) =>
+            (await source.ViewAsync(ct)).Pipeline.Any(r => r.Issue == issue && r.CanStop)
+                ? source.Act(issue, "stop_requested", c => c.RequestStop(issue))
+                : Results.Conflict(new { error = "no stage runs on this issue now" }));
+
+        Console.WriteLine($"factory ui for {product.MainRepo} on http://localhost:{port.ToString(CultureInfo.InvariantCulture)} (127.0.0.1 only; Ctrl+C stops it)");
+        await app.StartAsync(cancellationToken);
+        await app.WaitForShutdownAsync(cancellationToken);
+        return 0;
+    }
+
+    private static string Serialize(DashboardView view) => JsonSerializer.Serialize(view, Json);
+
+    private static string Asset(string name)
+    {
+        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("ui/" + name)
+            ?? throw new InvalidOperationException($"the UI's {name} is missing from the build");
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        return reader.ReadToEnd();
+    }
+
+    /// <summary>What the page shows, gathered: GitHub at most every 30 seconds, the local files at every view.</summary>
+    private sealed class Source(FactoryPaths paths, string repo, GhCli gh) : IDisposable
+    {
+        private readonly SemaphoreSlim _gate = new(1, 1);
+        private readonly TransitionRules _rules = TransitionRules.Load(paths);
+        private readonly ModelsConfig _models = ModelsConfig.Load(Path.Combine(paths.Config, "models.yml"));
+        private readonly DashboardLimits _limits = DashboardLimits.Parse(File.ReadAllText(Path.Combine(paths.Config, "budgets.yml")));
+        private readonly FactoryControl _control = new(FactoryState.ControlPath());
+        private readonly EventLog _events = new(FactoryState.EventsPath());
+        private readonly Dictionary<string, (DateTime Written, long Length, LiveRun Run)> _runs = new(StringComparer.Ordinal);
+        private IReadOnlyList<StatusIssue> _issues = [];
+        private IReadOnlyList<OpenPr> _prs = [];
+        private DateTimeOffset? _read;
+        private string? _error;
+        private DateTimeOffset _lockAt = DateTimeOffset.MinValue;
+        private bool _tickRunning;
+
+        public void Dispose() => _gate.Dispose();
+
+        public async Task<DashboardView> ViewAsync(CancellationToken cancellationToken)
+        {
+            await _gate.WaitAsync(cancellationToken);
+            try
+            {
+                var now = DateTimeOffset.UtcNow;
+                if (_read is null || now - _read > GitHubEvery)
+                {
+                    await ReadGitHubAsync(cancellationToken);
+                    _read = now;
+                }
+
+                if (now - _lockAt > LockEvery)
+                {
+                    // the lock is held while a tick runs; taking it for a moment is how to ask (as `factory status` does)
+                    using (var probe = TickLock.TryAcquire(FactoryState.TickLockPath()))
+                    {
+                        _tickRunning = probe is null;
+                    }
+
+                    _lockAt = now;
+                }
+
+                var events = new EventReader(_events.Path).All();
+                var running = _tickRunning ? _control.ReadRunning() : [];
+                var state = new TickState(running.ToDictionary(r => r.Issue, r => r.Role), new Dictionary<int, string>(), _limits.TickParallel) { Now = now };
+                var plan = Tick.Plan(repo, [.. _issues.Select(i => new OpenIssue(i.Number, i.Labels))], _rules, _models, new EventReader(_events.Path), state);
+                var log = FactoryState.TickLogPath();
+                return Dashboard.Build(new DashboardInput
+                {
+                    Repo = repo,
+                    Now = now,
+                    Issues = _issues,
+                    Prs = _prs,
+                    Events = events,
+                    Plan = plan,
+                    Running = running,
+                    Runs = Runs(),
+                    StatusOrder = StatusCommand.Order(_rules),
+                    TickRunning = _tickRunning,
+                    Paused = _control.Paused,
+                    TickLogWritten = File.Exists(log) ? new DateTimeOffset(File.GetLastWriteTimeUtc(log), TimeSpan.Zero) : null,
+                    TickLog = Tail(log),
+                    Limits = _limits,
+                    GitHubRead = _read,
+                    GitHubError = _error,
+                });
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+
+        /// <summary>One action from the page: the control file and an event with actor `ui` (issue 0 for the whole factory).</summary>
+        public IResult Act(int issue, string outcome, Action<FactoryControl> apply)
+        {
+            apply(_control);
+            _events.Append(new StageEvent
+            {
+                Ts = DateTimeOffset.UtcNow,
+                Repo = repo,
+                Issue = issue,
+                Stage = Tick.Ui,
+                Actor = Tick.Ui,
+                Outcome = outcome,
+            });
+            return Results.Ok(new { done = outcome });
+        }
+
+        private async Task ReadGitHubAsync(CancellationToken cancellationToken)
+        {
+            try
+            {
+                var issues = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "open", "--limit", "1000", "--json", "number,title,labels"], null, cancellationToken);
+                var prs = await gh.RunAsync(repo, ["pr", "list", "--repo", repo, "--state", "open", "--limit", "200", "--json", "number,headRefName"], null, cancellationToken);
+                if (issues.ExitCode != 0 || prs.ExitCode != 0)
+                {
+                    _error = "gh failed: " + SecretMasker.Mask((issues.ExitCode != 0 ? issues.Stderr : prs.Stderr).Trim());
+                    return;
+                }
+
+                _issues = StatusCommand.Parse(issues.Stdout);
+                using var doc = JsonDocument.Parse(prs.Stdout);
+                _prs = [.. doc.RootElement.EnumerateArray().Select(e => new OpenPr(e.GetProperty("number").GetInt32(), e.GetProperty("headRefName").GetString() ?? ""))];
+                _error = null;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or JsonException or KeyNotFoundException or IOException or System.ComponentModel.Win32Exception)
+            {
+                // the page keeps showing the last read, and says what failed
+                _error = "GitHub not read: " + SecretMasker.Mask(ex.Message);
+            }
+        }
+
+        /// <summary>The newest run files, each parsed again only when it grew.</summary>
+        private List<LiveRun> Runs()
+        {
+            var files = new RunFiles(FactoryState.RunsPath()).Runs().TakeLast(RunsShown).ToList();
+            foreach (var gone in _runs.Keys.Except(files, StringComparer.Ordinal).ToList())
+            {
+                _runs.Remove(gone);
+            }
+
+            var result = new List<LiveRun>();
+            foreach (var file in files)
+            {
+                var info = new FileInfo(file);
+                if (!info.Exists)
+                {
+                    continue;
+                }
+
+                if (!_runs.TryGetValue(file, out var cached) || cached.Written != info.LastWriteTimeUtc || cached.Length != info.Length)
+                {
+                    if (LiveRun.Read(file) is not { } run)
+                    {
+                        continue;
+                    }
+
+                    cached = (info.LastWriteTimeUtc, info.Length, run);
+                    _runs[file] = cached;
+                }
+
+                result.Add(cached.Run);
+            }
+
+            return result;
+        }
+
+        /// <summary>The end of the tick's log: whole lines from its last quarter megabyte.</summary>
+        private static List<string> Tail(string path)
+        {
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                var start = Math.Max(0, stream.Length - LogBytes);
+                stream.Seek(start, SeekOrigin.Begin);
+                using var reader = new StreamReader(stream, Encoding.UTF8);
+                var lines = reader.ReadToEnd().Split('\n').ToList();
+                if (start > 0 && lines.Count > 0)
+                {
+                    lines.RemoveAt(0);   // cut in the middle
+                }
+
+                return [.. lines.Where(l => l.Trim().Length > 0).TakeLast(Dashboard.LogLines)];
+            }
+            catch (IOException)
+            {
+                return [];
+            }
+        }
+    }
+}

@@ -221,6 +221,9 @@ observable.
 - [x] `factory watch`: every model run's Pi events go to a run file as they happen; the command
       follows the newest run in a Herdr or tmux pane. A window onto the agents, never a
       dependency of the pipeline.
+- [x] `factory ui` (ADR-043): one local page, through an SSH tunnel, with what waits for Daniel,
+      a row per issue with why it waits, the agents at work, logs, health and spend; pause,
+      run now and stop go to the tick through files it reads.
 - [ ] Try Happier (self-hosted relay on the VPS behind Tailscale, pinned version, its host on the
       allowlist by PR) for the same view on the phone.
 

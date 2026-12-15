@@ -20,6 +20,7 @@ namespace Factory.Cli;
 /// factory watch [--once]                                                          (the agents at work, live)
 /// factory jev-eval [--pr] [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]   (ADR-024, ADR-035)
 /// factory merge-gate --product NAME [--issue N] [--apply] [--root DIR]              (ADR-013, ADR-035)
+/// factory ui --product NAME [--port 7700] [--root DIR]                             (one page to see and steer it, ADR-043)
 /// factory revision [--role ROLE] [--labels L1,L2] [--root DIR]                       (ADR-041)
 /// </summary>
 public static class Program
@@ -51,6 +52,7 @@ public static class Program
                 "watch" => await WatchCommand.RunAsync(ParseOptions(args.Skip(1))),
                 "jev-eval" => await JevEvalCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "merge-gate" => await MergeGateCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
+                "ui" => await UiCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "revision" => RevisionCommand.Run(ParseOptions(args.Skip(1))),
                 _ => Usage(),
             };
@@ -125,6 +127,7 @@ public static class Program
               factory watch [--once]
               factory jev-eval [--pr] [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]
               factory merge-gate --product NAME [--issue N] [--apply] [--root DIR]
+              factory ui --product NAME [--port 7700] [--root DIR]
               factory revision [--role ROLE] [--labels L1,L2] [--root DIR]
             """);
         return 2;
