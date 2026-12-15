@@ -247,7 +247,7 @@ public sealed class HumanBriefTests
     [Fact]
     public void A_brief_is_masked_on_one_line_and_cut()
     {
-        var brief = HumanBrief.Of(O("""{"brief":"Use token ghp_abcdefghijklmnopqrstuvwxyz0123\nor\u0007not."}""" ))!;
+        var brief = HumanBrief.Of(O("""{"brief":"Use token ghp_abcdefghijklmnopqrstuvwxyz0123\nor\u0007not."}"""))!;
         Assert.DoesNotContain("ghp_abcdefghijklmnopqrstuvwxyz0123", brief, StringComparison.Ordinal);
         Assert.DoesNotContain(brief, char.IsControl);
 
@@ -332,8 +332,14 @@ public sealed class HumanBriefDecisionTests : IDisposable
 
     private void Round() => Events.Append(new StageEvent
     {
-        Ts = DateTimeOffset.UtcNow, Repo = "o/shop", Issue = 7, Stage = "spec_critic", Actor = "spec_critic",
-        Outcome = "changes", FromStatus = "critique", ToStatus = "refining",
+        Ts = DateTimeOffset.UtcNow,
+        Repo = "o/shop",
+        Issue = 7,
+        Stage = "spec_critic",
+        Actor = "spec_critic",
+        Outcome = "changes",
+        FromStatus = "critique",
+        ToStatus = "refining",
     });
 
     [Fact]
