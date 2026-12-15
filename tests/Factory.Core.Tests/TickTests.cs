@@ -402,6 +402,44 @@ public sealed class TickTests : IDisposable
     }
 
     [Fact]
+    public void An_issue_a_stage_started_outside_the_tick_runs_on_waits()
+    {
+        var steps = PlanWhile(State(2) with { Elsewhere = new HashSet<int> { 10 } }, Issue(10, "status:refining"), Issue(11, "status:refining"));
+
+        Assert.Equal([11], steps.Where(s => s.Role is not null).Select(s => s.Issue));
+        var waits = Assert.Single(steps, s => s.Issue == 10);
+        Assert.Null(waits.Role);
+        Assert.Contains("issue lock is held", waits.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_issue_lock_is_held_by_one_run_and_free_once_it_ends()
+    {
+        var dir = Path.Combine(_tmp, "locks");
+        using (var first = IssueLock.TryTake(dir, "o/shop", 10))
+        {
+            Assert.NotNull(first);
+            Assert.Null(IssueLock.TryTake(dir, "o/shop", 10));
+            using (var other = IssueLock.TryTake(dir, "o/shop", 11))
+            {
+                Assert.NotNull(other);   // another issue is free
+            }
+
+            Assert.Equal([10], IssueLock.Held(dir, "o/shop", new HashSet<int>()));
+            Assert.Empty(IssueLock.Held(dir, "o/shop", new HashSet<int> { 10 }));   // the tick's own runs are left out
+            Assert.Empty(IssueLock.Held(dir, "o/other", new HashSet<int>()));
+        }
+
+        using (var again = IssueLock.TryTake(dir, "o/shop", 10))
+        {
+            Assert.NotNull(again);
+        }
+
+        Assert.Empty(IssueLock.Held(dir, "o/shop", new HashSet<int>()));
+        Assert.Empty(IssueLock.Held(Path.Combine(_tmp, "none"), "o/shop", new HashSet<int>()));
+    }
+
+    [Fact]
     public void An_issue_runs_one_stage_at_a_time()
     {
         var step = Assert.Single(PlanWhile(State(5, running: new() { [4] = "refiner" }), Issue(4, "status:critique")));

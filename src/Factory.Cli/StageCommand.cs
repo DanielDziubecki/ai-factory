@@ -44,6 +44,14 @@ public static class StageCommand
         // ADR-041: one job id for every event of this run; the tick passes its own, so its crash record joins them
         var events = new EventLog(FactoryState.EventsPath()).For(EventLog.Job(o.GetValueOrDefault("job")), EventLog.Starter(o.GetValueOrDefault("started-by"), EventLog.ByHuman));
 
+        // ADR-047: one stage at a time on an issue, whoever started it; the other one does nothing and waits
+        using var issueLock = issue > 0 ? IssueLock.TryTake(FactoryState.IssueLocksPath(), product.MainRepo, issue) : null;
+        if (issue > 0 && issueLock is null)
+        {
+            Console.Error.WriteLine($"another factory stage runs on {product.MainRepo}#{issue}; this one does nothing");
+            return Waits;
+        }
+
         using var http = new HttpClient();
         http.DefaultRequestHeaders.UserAgent.ParseAdd("ai-factory-stage-executor");
         var sources = new ProductSources(http);
