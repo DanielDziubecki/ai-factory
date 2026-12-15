@@ -120,7 +120,9 @@ public static class TickCommand
             }
 
             pauseSaid = false;
-            changed |= await MoveAsync(gh, rules, events, budgets, repo, apply, running.Keys.ToHashSet(), cancellationToken);
+            // ADR-047: an issue a stage started outside this tick runs on is as busy as one of the tick's own
+            var elsewhere = IssueLock.Held(FactoryState.IssueLocksPath(), repo, running.Keys.ToHashSet());
+            changed |= await MoveAsync(gh, rules, events, budgets, repo, apply, running.Keys.Concat(elsewhere).ToHashSet(), cancellationToken);
             changed |= await MergeGateAsync(paths, product, apply, cancellationToken);
             if (changed)
             {
@@ -130,13 +132,13 @@ public static class TickCommand
             }
 
             var issues = await OpenIssuesAsync(gh, repo, cancellationToken);
-            if (await RepairAsync(gh, rules, events, repo, [.. issues.Where(i => !running.ContainsKey(i.Number))], apply, cancellationToken) && apply)
+            if (await RepairAsync(gh, rules, events, repo, [.. issues.Where(i => !running.ContainsKey(i.Number) && !elsewhere.Contains(i.Number))], apply, cancellationToken) && apply)
             {
                 issues = await OpenIssuesAsync(gh, repo, cancellationToken);
                 changed = true;
             }
 
-            var state = new TickState(running.ToDictionary(r => r.Key, r => r.Value.Role), ranAt, apply ? parallel : int.MaxValue) { RetryAfter = retryAfter };
+            var state = new TickState(running.ToDictionary(r => r.Key, r => r.Value.Role), ranAt, apply ? parallel : int.MaxValue) { RetryAfter = retryAfter, Elsewhere = elsewhere };
             var steps = Tick.Plan(repo, issues, rules, models, new EventReader(events.Path), state);
             var hold = await BrakesAsync(brakes, repo, issues, Tick.StageStatuses(rules, models), new EventReader(events.Path).All(), first, apply, cancellationToken);
             if (hold is not null && hold != holding && steps.Any(s => s.Role is not null))

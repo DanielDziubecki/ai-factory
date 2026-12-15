@@ -1155,3 +1155,18 @@ Decision:
   runs made without `--post`.
 Consequences: a broken stage stops in a status the page, the board and the phone all show, with
 the reason on the issue; Daniel can send it back without the CLI.
+
+## ADR-047 One stage at a time on an issue, whoever started it — amends ADR-034
+Context: on 2026-12-15 a refiner started by hand on job-radar #10 wrote an injection-gate event
+while the cron tick was running. The tick knew only its own running stages, read that event as "the
+failed run is behind us", and started a second refiner on #10. It rebuilt the issue's worktree
+under the first run, whose Claude Code then found its directory gone and failed.
+Decision:
+- `factory stage` on an issue holds that issue's lock (`~/.local/state/factory/locks/<owner>_<repo>-<n>.lock`,
+  an exclusive open the OS drops when the process ends) for the whole run, whether the tick or a
+  human started it. A second stage on the same issue does nothing and exits `Waits` (3).
+- The tick probes the locks each round. An issue whose lock another process holds is as busy as
+  one of the tick's own runs: the plan waits on it, and the merge watch and the status repair leave
+  it alone.
+Consequences: running a stage by hand while the cron tick works is safe; a crashed process can't
+leave a stale lock behind.

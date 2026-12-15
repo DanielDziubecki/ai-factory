@@ -53,6 +53,9 @@ public sealed record TickState(IReadOnlyDictionary<int, string> Running, IReadOn
     /// <summary>How long a throttled or crashed stage waits before it runs again (ADR-038).</summary>
     public TimeSpan RetryAfter { get; init; } = TimeSpan.FromMinutes(30);
 
+    /// <summary>Issues a stage started outside this tick runs on: their lock is held (ADR-047).</summary>
+    public IReadOnlySet<int> Elsewhere { get; init; } = new HashSet<int>();
+
     /// <summary>A tick that runs nothing yet, with no cap but the roles' own <c>tick_max</c>.</summary>
     public static TickState Idle { get; } = new(new Dictionary<int, string>(), new Dictionary<int, string>(), int.MaxValue);
 }
@@ -216,6 +219,12 @@ public static class Tick
                 continue;
             }
 
+            if (state.Elsewhere.Contains(issue.Number))
+            {
+                steps.Add(new(issue.Number, null, "a stage started outside this tick runs on it (its issue lock is held)", Passing: true));
+                continue;
+            }
+
             // a run that didn't move the issue doesn't run again in the same tick: no loop on a stuck stage
             if (state.RanAt.TryGetValue(issue.Number, out var ranAt) && ranAt == statuses[0])
             {
@@ -335,4 +344,56 @@ public static class TickLock
             return null;
         }
     }
+}
+
+/// <summary>
+/// One stage at a time on an issue (ADR-047): `factory stage` holds the issue's lock while it runs,
+/// whether the tick started it or a human did, and the tick starts nothing on an issue whose lock
+/// another process holds.
+/// </summary>
+public static class IssueLock
+{
+    private const string Suffix = ".lock";
+
+    /// <summary>The lock file of one issue of a repository.</summary>
+    public static string PathFor(string dir, string repo, int issue)
+    {
+        ArgumentNullException.ThrowIfNull(repo);
+        return Path.Combine(dir, Prefix(repo) + issue.ToString(CultureInfo.InvariantCulture) + Suffix);
+    }
+
+    /// <summary>The held lock, or null when another run holds it.</summary>
+    public static IDisposable? TryTake(string dir, string repo, int issue) => TickLock.TryAcquire(PathFor(dir, repo, issue));
+
+    /// <summary>The issues of a repository whose lock someone holds now, leaving out the given ones.</summary>
+    public static IReadOnlySet<int> Held(string dir, string repo, IReadOnlySet<int> except)
+    {
+        ArgumentNullException.ThrowIfNull(except);
+        var held = new HashSet<int>();
+        if (!Directory.Exists(dir))
+        {
+            return held;
+        }
+
+        var prefix = Prefix(repo);
+        foreach (var file in Directory.EnumerateFiles(dir, prefix + "*" + Suffix))
+        {
+            var name = Path.GetFileName(file);
+            if (!int.TryParse(name.AsSpan(prefix.Length, name.Length - prefix.Length - Suffix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var issue)
+                || except.Contains(issue))
+            {
+                continue;
+            }
+
+            using var probe = TickLock.TryAcquire(file);
+            if (probe is null)
+            {
+                held.Add(issue);
+            }
+        }
+
+        return held;
+    }
+
+    private static string Prefix(string repo) => repo.Replace('/', '_') + "-";
 }
