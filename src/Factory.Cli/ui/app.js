@@ -7,7 +7,7 @@ const $ = (id) => document.getElementById(id);
 let view = null;
 let tab = "events";
 let issueFilter = "";
-const opened = new Set();   // the runs whose "what it did" is open, kept across the updates
+const folds = new Map();   // key -> open, so a fold Daniel opened or closed stays so across the updates
 
 function el(tag, attrs, ...children) {
   const node = document.createElement(tag);
@@ -15,37 +15,72 @@ function el(tag, attrs, ...children) {
     if (v === null || v === undefined || v === false) continue;
     if (k === "class") node.className = v;
     else if (k === "onclick") node.addEventListener("click", v);
-    else node.setAttribute(k, v);
+    else node.setAttribute(k, v === true ? "" : v);
   }
-  for (const c of children) {
-    if (c === null || c === undefined || c === false) continue;
+  for (const c of children.flat()) {
+    if (c === null || c === undefined || c === false || c === "") continue;
     node.append(c instanceof Node ? c : document.createTextNode(String(c)));
   }
   return node;
 }
 
-function link(url, text) {
+function link(url, text, cls) {
   if (typeof url !== "string" || !url.startsWith("https://")) return null;
-  return el("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, text);
+  return el("a", { href: url, target: "_blank", rel: "noopener noreferrer", class: cls }, text);
 }
 
-function ago(iso, now) {
-  if (!iso) return "?";
-  const s = Math.max(0, (new Date(now) - new Date(iso)) / 1000);
+/** A <details> whose open state is remembered under key; closed unless open is asked for. */
+function fold(key, open, cls, summary, ...body) {
+  const box = el("details", { class: cls, open: folds.has(key) ? folds.get(key) : open }, el("summary", {}, summary), ...body);
+  box.addEventListener("toggle", () => folds.set(key, box.open));
+  return box;
+}
+
+function span(seconds) {
+  const s = Math.max(0, seconds);
   if (s < 60) return `${Math.floor(s)}s`;
   if (s < 3600) return `${Math.floor(s / 60)}m`;
   if (s < 86400) return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
   return `${Math.floor(s / 86400)}d ${String(Math.floor((s % 86400) / 3600)).padStart(2, "0")}h`;
 }
 
+const ago = (iso, now) => (iso ? span((new Date(now) - new Date(iso)) / 1000) : "?");
+
 function hhmm(iso) {
   if (!iso) return "?";
   const d = new Date(iso);
-  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
 }
 
 const usd = (n) => (n > 0 ? `$${n.toFixed(n < 1 ? 3 : 2)}` : "–");
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const shortModel = (m) => (m || "").split("/").pop();
+const issueUrl = (v, n) => `https://github.com/${v.repo}/issues/${n}`;
+
+function toast(text) {
+  const t = el("div", { class: "toast", role: "status" }, text);
+  document.body.append(t);
+  setTimeout(() => t.remove(), 1800);
+}
+
+async function copy(text) {
+  try {
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
+    else {
+      // http over a tunnel name isn't a secure context: the old way still works there
+      const area = el("textarea", { readonly: true });
+      area.value = text;
+      document.body.append(area);
+      area.select();
+      document.execCommand("copy");
+      area.remove();
+    }
+    toast(`copied: ${text.trim()}`);
+  } catch {
+    toast("could not copy; select it by hand");
+  }
+}
 
 async function act(path, question) {
   if (question && !confirm(question)) return;
@@ -54,78 +89,182 @@ async function act(path, question) {
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       alert(`refused (${res.status}): ${body.error || "see the server's log"}`);
-    }
+    } else toast("sent; the tick picks it up");
   } catch (e) {
     alert(`not sent: ${e}`);
   }
 }
 
-function renderHeader(v) {
-  $("repo").textContent = v.repo;
+// ---- top: is it running, paused or blocked, and why
+
+function renderStatus(v) {
+  const o = v.overall;
   const h = v.health;
-  const chips = [
-    el("span", { class: v.paused ? "chip bad" : v.tick_running ? "chip on" : "chip" },
-      v.paused ? "paused" : v.tick_running ? `tick running · ${h.running}/${h.parallel}` : "tick idle"),
-    el("span", { class: h.runs_per_day && h.runs_today >= h.runs_per_day ? "chip bad" : "chip" },
-      `runs today ${h.runs_today}${h.runs_per_day ? "/" + h.runs_per_day : ""}`),
-    el("span", { class: "chip" }, `last tick output ${ago(h.tick_log_written, v.now)} ago`),
-  ];
-  if (v.waits_for_you.length) chips.push(el("span", { class: "chip warn" }, `${v.waits_for_you.length} wait${v.waits_for_you.length === 1 ? "s" : ""} for you`));
-  if (v.git_hub_error) chips.push(el("span", { class: "chip bad", title: v.git_hub_error }, "GitHub: last read failed"));
-  $("chips").replaceChildren(...chips);
+  $("repo").textContent = v.repo.split("/").pop();
+  $("repo").title = v.repo;
+  $("pill").textContent = o.state;
+  $("pill").className = `pill ${o.state}`;
+  $("status").className = `status card ${o.state}`;
+  $("headline").textContent = o.headline;
+  $("holds").replaceChildren(...o.holds.map((t) => el("li", {}, t)));
+  $("warnings").replaceChildren(...o.warnings.map((t) => el("li", {}, t)));
+  const full = h.runs_per_day && h.runs_today >= h.runs_per_day;
+  const near = h.runs_per_day && h.runs_today >= 0.8 * h.runs_per_day;
+  $("stats").replaceChildren(
+    el("span", {}, "runs today ", el("b", { class: full ? "bad" : near ? "warn" : "" }, `${h.runs_today}${h.runs_per_day ? "/" + h.runs_per_day : ""}`)),
+    el("span", {}, "running ", el("b", {}, `${h.running}/${h.parallel}`)),
+    el("span", {}, "spent today ", el("b", {}, usd(h.cost_today))),
+    el("span", {}, "this month ", el("b", {}, `${usd(h.cost_month)}${h.monthly_usd ? " of $" + h.monthly_usd : ""}`)),
+    el("span", {}, "tick ", el("b", {}, h.tick_log_written ? `${ago(h.tick_log_written, v.now)} ago` : "never")),
+    el("span", {}, "GitHub read ", el("b", { class: v.git_hub_error ? "bad" : "" }, v.git_hub_read ? `${ago(v.git_hub_read, v.now)} ago` : "not yet")));
+
   const pause = $("pause");
   pause.hidden = false;
   pause.textContent = v.paused ? "▶ Resume" : "⏸ Pause";
-  pause.className = v.paused ? "" : "danger";
+  pause.className = v.paused ? "big primary" : "big danger";
   pause.onclick = () => v.paused
     ? act("/api/resume")
     : act("/api/pause", "Pause the factory? The tick starts nothing new; the stages that run now finish.");
 }
 
-function renderYou(v) {
-  const cards = v.waits_for_you.map((w) =>
-    el("div", { class: "card" },
-      el("div", { class: "t" }, link(w.issue_url, `#${w.issue}`), " ", w.title),
-      el("div", { class: "why" }, `${w.kind}: ${w.why}`),
-      el("div", {}, "type on GitHub: ", el("code", {}, w.hint), " ", link(w.pr_url, w.pr ? `PR #${w.pr}` : ""))));
-  $("you").replaceChildren(...(cards.length ? cards : [el("div", { class: "empty" }, "nothing waits for you")]));
+// ---- what waits for Daniel: the link and the exact command
+
+function commands(hint) {
+  return hint.split(" · ").map((part) => {
+    const text = part.trim();
+    if (!text.startsWith("/")) return el("span", { class: "hint" }, text);
+    const cut = text.indexOf(" <");
+    const typed = cut < 0 ? text.split(" (")[0] : text.slice(0, cut) + " ";
+    const note = cut < 0 ? text.slice(typed.length).trim() : text.slice(cut).trim();
+    return el("span", { class: "cmd" }, typed.trim(), note ? el("span", { class: "hint" }, note) : null,
+      el("button", { type: "button", title: `copy ${typed.trim()}`, onclick: () => copy(typed) }, "Copy"));
+  });
 }
 
-function renderPipeline(v) {
-  const rows = v.pipeline.map((r) =>
-    el("tr", {},
-      el("td", {}, link(r.issue_url, `#${r.issue}`)),
-      el("td", {}, r.title),
-      el("td", {}, r.status),
-      el("td", { title: r.since || "no recorded move into it" }, r.since ? ago(r.since, v.now) : "–"),
-      el("td", { class: `state ${r.state}` }, r.state === "you" ? "for you" : r.state),
-      el("td", { class: "why" }, r.why),
-      el("td", { class: "links" }, link(r.pr_url, `PR #${r.pr}`), link(r.langfuse_url, "trace")),
-      el("td", { class: "num" }, usd(r.cost_usd)),
-      el("td", {},
-        r.can_stop ? el("button", { type: "button", class: "danger", onclick: () => act(`/api/issues/${r.issue}/stop`, `Stop the ${r.role} run on #${r.issue}? It then waits until you run it again.`) }, "■ Stop") : null,
-        r.can_run ? el("button", { type: "button", title: "the tick runs it at its next round, past any pause or failed run", onclick: () => act(`/api/issues/${r.issue}/run`, `Run #${r.issue}'s stage at the tick's next round?`) }, "↻ Run now") : null)));
-  $("pipeline").replaceChildren(...(rows.length ? rows : [el("tr", {}, el("td", { colspan: "9", class: "empty" }, "no open issue in the pipeline"))]));
+function renderYou(v) {
+  const items = v.waits_for_you;
+  $("you-count").textContent = String(items.length);
+  $("you-count").className = items.length ? "count hot" : "count";
+  const cards = items.map((w) => {
+    const typed = w.hint.includes("/");
+    return el("div", { class: "card wait" },
+      el("div", { class: "title" }, el("span", { class: "kind" }, w.kind), link(w.issue_url, `#${w.issue}`), " ", w.title),
+      el("div", { class: "why" }, w.why),
+      typed ? el("div", { class: "hint" }, "Comment on the issue with one of:") : null,
+      el("div", { class: "do" }, commands(w.hint)),
+      el("div", { class: "do" },
+        link(w.issue_url, `Open issue #${w.issue} ↗`, "linkbtn"),
+        w.pr ? link(w.pr_url, `Open PR #${w.pr} ↗`, "linkbtn") : null));
+  });
+  $("you").replaceChildren(...(cards.length ? cards : [el("div", { class: "empty" }, "Nothing waits for you.")]));
+}
+
+// ---- what each agent does now
+
+function stream(tail, key) {
+  return el("div", { class: "stream", "data-scroll": key }, [...tail].reverse().map((raw) => {
+    const line = raw.trim();
+    const cls = line.startsWith("→") ? "call" : line.startsWith("“") ? "said" : line.startsWith("■") ? "end" : "dim";
+    return el("div", { class: cls }, line.startsWith("“") ? line.slice(1).trim() : line);
+  }));
+}
+
+function agentCard(v, a, live) {
+  const key = `${a.issue}|${a.role}|${a.started}`;
+  return el("div", { class: live ? "card agent live" : "card agent" },
+    el("div", { class: "head" },
+      live ? el("span", { class: "dot", "aria-hidden": "true" }) : null,
+      el("strong", {}, a.issue ? link(issueUrl(v, a.issue), `#${a.issue}`) : null, " ", a.role),
+      el("span", { class: "meta" }, live ? `for ${a.minutes} min` : `${a.ended ? "done" : "cut off"} · ${a.minutes} min · ${hhmm(a.started)}`)),
+    el("div", { class: "meta" }, `${shortModel(a.model)} · attempt ${a.attempt} · ${(a.tokens_in + a.tokens_out).toLocaleString()} tokens · ${usd(a.cost_usd)}`),
+    a.last_tool ? el("div", { class: "tool" }, live ? "now: " : "last: ", a.last_tool) : null,
+    fold(`run:${key}`, false, "sub", live ? "Live output, newest first" : "What it did, newest first", stream(a.tail, `run:${key}`)));
 }
 
 function renderAgents(v) {
-  const cards = v.agents.map((a) =>
-    el("div", { class: a.running ? "agent live" : "agent" },
-      el("div", { class: "head" },
-        el("strong", {}, a.issue ? `#${a.issue} ${a.role}` : a.role),
-        el("span", { class: "meta" }, `${a.model} · attempt ${a.attempt} · ${a.running ? "running" : a.ended ? "done" : "cut off"} · ${a.minutes} min`)),
-      el("div", { class: "meta" }, `tokens ${a.tokens_in.toLocaleString()} in / ${a.tokens_out.toLocaleString()} out · ${usd(a.cost_usd)} · started ${hhmm(a.started)}`),
-      el("div", {}, "last tool: ", el("code", {}, a.last_tool || "–")),
-      a.running
-        ? el("pre", {}, a.tail.join("\n"))
-        : details(`${a.issue}|${a.role}|${a.started}`, a.tail)));
-  $("agents").replaceChildren(...(cards.length ? cards : [el("div", { class: "empty" }, "no run yet")]));
+  const live = v.agents.filter((a) => a.running);
+  const done = v.agents.filter((a) => !a.running);
+  $("agents-count").textContent = String(live.length);
+  const due = v.pipeline.filter((r) => r.state === "due");
+  const idle = [el("div", { class: "empty" }, "No agent is running.",
+    due.length ? ` Next round: ${due.map((r) => `#${r.issue} ${r.why.split(" ")[0]}`).join(", ")}.` : "")];
+  $("agents").replaceChildren(...(live.length ? live.map((a) => agentCard(v, a, true)) : idle));
+  $("recent").replaceChildren(done.length
+    ? fold("recent", false, "sub", `Recent runs (${done.length})`, el("div", { class: "recent-list" }, done.map((a) => agentCard(v, a, false))))
+    : "");
 }
 
-function details(key, tail) {
-  const box = el("details", { open: opened.has(key) }, el("summary", {}, "what it did"), el("pre", {}, tail.join("\n")));
-  box.addEventListener("toggle", () => (box.open ? opened.add(key) : opened.delete(key)));
-  return box;
+// ---- tickets grouped by stage, like the board
+
+const wide = window.matchMedia("(min-width: 1100px)");   // columns side by side: each has room to stay open
+const stateLabel = { running: "running", due: "next round", you: "waits for you", waiting: "waiting" };
+
+function ticket(v, r) {
+  return el("div", { class: `ticket ${r.state}` },
+    el("div", { class: "title" }, el("span", { class: `badge ${r.state}` }, stateLabel[r.state] || r.state), " ",
+      link(r.issue_url, `#${r.issue}`), " ", r.title),
+    (r.since || r.last)
+      ? el("div", { class: "line" }, el("span", { class: "k" }, "in status "), r.since ? ago(r.since, v.now) : "–",
+        r.last ? [el("span", { class: "k" }, " · last: "), r.last, el("span", { class: "k" }, ` (${ago(r.last_at, v.now)} ago)`)] : null)
+      : null,
+    el("div", { class: "line k" }, r.why),
+    (r.pr || r.langfuse_url || r.cost_usd > 0)
+      ? el("div", { class: "links" }, r.pr ? link(r.pr_url, `PR #${r.pr} ↗`) : null, link(r.langfuse_url, "trace ↗"),
+        r.cost_usd > 0 ? el("span", { class: "meta" }, `spent ${usd(r.cost_usd)}`) : null)
+      : null,
+    (r.can_stop || r.can_run)
+      ? el("div", { class: "actions" },
+        r.can_stop ? el("button", { type: "button", class: "danger", onclick: () => act(`/api/issues/${r.issue}/stop`, `Stop the ${r.role} run on #${r.issue}? It then waits until you run it again.`) }, "■ Stop") : null,
+        r.can_run ? el("button", { type: "button", title: "the tick runs it at its next round, past any pause or failed run", onclick: () => act(`/api/issues/${r.issue}/run`, `Run #${r.issue}'s stage at the tick's next round?`) }, "↻ Run now") : null)
+      : null);
+}
+
+function renderBoard(v) {
+  const cols = [];
+  for (const r of v.pipeline) {
+    const last = cols[cols.length - 1];
+    if (last && last.status === r.status) last.rows.push(r);
+    else cols.push({ status: r.status, rows: [r] });
+  }
+  $("tickets-count").textContent = String(v.pipeline.length);
+  const nodes = cols.map((c) => {
+    const busy = c.rows.some((r) => r.state !== "waiting");
+    return fold(`col:${c.status}`, wide.matches || busy || c.rows.length <= 4, "col",
+      [c.status, " ", el("span", { class: "count" }, String(c.rows.length))],
+      el("div", { class: "col-body", "data-scroll": `col:${c.status}` }, c.rows.map((r) => ticket(v, r))));
+  });
+  $("board").replaceChildren(...(nodes.length ? nodes : [el("div", { class: "empty" }, "No open issue in the pipeline.")]));
+}
+
+// ---- logs, newest first, only while open
+
+function renderFilter(v) {
+  const select = $("issue-filter");
+  const issues = [...new Set(v.pipeline.map((r) => r.issue).concat(v.events.map((e) => e.issue).filter((n) => n > 0)))].sort((a, b) => a - b);
+  const have = [...select.options].slice(1).map((o) => Number(o.value));
+  if (issues.join() !== have.join()) {
+    select.replaceChildren(el("option", { value: "" }, "all"), ...issues.map((n) => el("option", { value: String(n) }, `#${n}`)));
+    select.value = issueFilter;
+  }
+}
+
+function renderLog(v) {
+  if (!$("logs-box").open) return;
+  renderFilter(v);
+  let rows;
+  if (tab === "events") {
+    rows = v.events
+      .filter((e) => !issueFilter || String(e.issue) === issueFilter)
+      .map((e) => el("div", { class: "ev" },
+        el("span", { class: "ts" }, hhmm(e.ts)),
+        el("span", { class: /crash|needs_human|fail|stopped/.test(e.outcome) ? "what bad" : "what" }, e.issue ? `#${e.issue} ` : "", e.text || `${e.stage} ${e.outcome}`),
+        (e.detail || e.langfuse_url) ? el("span", { class: "detail" }, e.detail || "", " ", link(e.langfuse_url, "trace ↗")) : null));
+  } else {
+    rows = [...v.tick_log].reverse()
+      .filter((l) => !issueFilter || l.startsWith(`#${issueFilter} `) || l.includes(`#${issueFilter}:`) || l.includes(`#${issueFilter} `))
+      .map((l) => el("div", { class: /error|failed|crash/i.test(l) ? "tl bad" : "tl" }, l));
+  }
+  $("log").replaceChildren(...(rows.length ? rows : [el("div", { class: "empty" }, "nothing")]));
 }
 
 function stat(k, v, cls, frac) {
@@ -140,6 +279,7 @@ function stat(k, v, cls, frac) {
 
 function renderHealth(v) {
   const h = v.health;
+  $("health-sum").textContent = `${plural(h.crashes24h, "crash")} · ${plural(h.failed24h, "failed run")} in 24h`;
   $("health").replaceChildren(
     stat("stage runs today", `${h.runs_today}${h.runs_per_day ? " / " + h.runs_per_day : ""}`, h.runs_per_day && h.runs_today >= h.runs_per_day ? "bad" : "", h.runs_per_day ? h.runs_today / h.runs_per_day : undefined),
     stat("running now", `${h.running} / ${h.parallel}`),
@@ -152,69 +292,39 @@ function renderHealth(v) {
     stat("limit per ticket", h.per_ticket_usd ? `$${h.per_ticket_usd}` : "none"));
 }
 
-function renderFilter(v) {
-  const select = $("issue-filter");
-  const issues = [...new Set(v.pipeline.map((r) => r.issue).concat(v.events.map((e) => e.issue).filter((n) => n > 0)))].sort((a, b) => a - b);
-  const have = [...select.options].slice(1).map((o) => Number(o.value));
-  if (issues.join() !== have.join()) {
-    select.replaceChildren(el("option", { value: "" }, "all"), ...issues.map((n) => el("option", { value: String(n) }, `#${n}`)));
-    select.value = issueFilter;
-  }
-}
-
-function renderLog(v) {
-  const box = $("log");
-  let rows;
-  if (tab === "events") {
-    rows = v.events
-      .filter((e) => !issueFilter || String(e.issue) === issueFilter)
-      .map((e) => el("div", { class: "row" },
-        el("span", { class: "ts" }, `${hhmm(e.ts)}`),
-        e.issue ? `#${e.issue} ` : "",
-        el("strong", {}, e.stage), " ",
-        el("span", { class: /crash|needs_human|fail|stopped/.test(e.outcome) ? "bad" : "" }, e.outcome),
-        e.move ? ` ${e.move}` : "", e.actor !== e.stage ? ` (${e.actor})` : "",
-        e.detail ? ` · ${e.detail}` : "", " ", link(e.langfuse_url, "trace")));
-  } else {
-    rows = v.tick_log
-      .filter((l) => !issueFilter || l.startsWith(`#${issueFilter} `) || l.includes(`#${issueFilter}:`) || l.includes(`#${issueFilter} `))
-      .map((l) => el("div", { class: /error|failed|crash/i.test(l) ? "row bad" : "row" }, l));
-  }
-
-  const top = box.scrollTop;
-  box.replaceChildren(...(rows.length ? rows : [el("div", { class: "empty" }, "nothing")]));
-  if ($("follow").checked) box.scrollTop = tab === "events" ? 0 : box.scrollHeight;
-  else box.scrollTop = top;
-}
-
 function render(v) {
   view = v;
-  renderHeader(v);
+  // the page is rebuilt every two seconds: a box Daniel scrolled keeps its place
+  const scrolled = new Map([...document.querySelectorAll("[data-scroll]")].map((n) => [n.dataset.scroll, n.scrollTop]));
+  renderStatus(v);
   renderYou(v);
-  renderPipeline(v);
   renderAgents(v);
-  renderHealth(v);
-  renderFilter(v);
+  renderBoard(v);
   renderLog(v);
+  renderHealth(v);
+  document.querySelectorAll("[data-scroll]").forEach((n) => { const top = scrolled.get(n.dataset.scroll); if (top) n.scrollTop = top; });
 }
 
 for (const b of document.querySelectorAll(".tab")) {
   b.addEventListener("click", () => {
     tab = b.dataset.tab;
-    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t === b));
+    document.querySelectorAll(".tab").forEach((t) => { t.classList.toggle("active", t === b); t.setAttribute("aria-selected", String(t === b)); });
     if (view) renderLog(view);
   });
 }
 document.querySelector('.tab[data-tab="events"]').classList.add("active");
 $("issue-filter").addEventListener("change", (e) => { issueFilter = e.target.value; if (view) renderLog(view); });
+$("logs-box").addEventListener("toggle", () => { if (view) renderLog(view); });
 
-const stream = new EventSource("/api/stream");
-stream.onmessage = (m) => {
-  $("conn").textContent = `live · ${new Date().toLocaleTimeString()}`;
+const stream_ = new EventSource("/api/stream");
+stream_.onmessage = (m) => {
   $("conn").className = "conn";
+  $("conn").replaceChildren("● ", el("span", { class: "conn-text" }, "live"));
+  $("conn").title = `updated ${new Date().toLocaleTimeString()}`;
   render(JSON.parse(m.data));
 };
-stream.onerror = () => {
-  $("conn").textContent = "disconnected; retrying…";
+stream_.onerror = () => {
   $("conn").className = "conn bad";
+  $("conn").replaceChildren("● ", el("span", { class: "conn-text" }, "offline, retrying"));
+  $("conn").title = "the page lost the server; it reconnects by itself";
 };

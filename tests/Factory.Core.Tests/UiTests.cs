@@ -524,6 +524,159 @@ public sealed class DashboardTests
         var limits = DashboardLimits.Parse(File.ReadAllText(Path.Combine(paths.Config, "budgets.yml")));
         Assert.Equal((40, 3, 15.0, 150.0), (limits.StageRunsPerDay, limits.TickParallel, limits.PerTicketUsd, limits.MonthlyUsd));
         Assert.Equal(new DashboardLimits(0, 1, 0, 0), DashboardLimits.Parse("rate_limits:\n  wip_in_dev: 2\n"));
+        Assert.True(limits.FailureRate1h > 0);
+        Assert.True(limits.MinRuns1h > 0);
+        Assert.Equal(0.8, limits.MonthlyAlertAt, 6);
+    }
+
+    private static Overall Overall(IReadOnlyList<JsonObject> events, bool paused = false, IReadOnlyList<RunningStage>? running = null,
+        IReadOnlyList<StatusIssue>? issues = null, IReadOnlyList<TickStep>? plan = null, DashboardLimits? limits = null,
+        DateTimeOffset? tickLog = null, string? githubError = null, bool noTickLog = false) =>
+        Dashboard.Build(new DashboardInput
+        {
+            Repo = Repo,
+            Now = Now,
+            Issues = issues ?? [],
+            Events = events,
+            Plan = plan ?? [],
+            Running = running ?? [],
+            TickRunning = true,
+            Paused = paused,
+            StatusOrder = Order,
+            Limits = limits ?? Limits,
+            TickLogWritten = noTickLog ? null : tickLog ?? Now.AddMinutes(-1),
+            GitHubError = githubError,
+        }).Overall;
+
+    [Fact]
+    public void An_idle_factory_says_what_starts_next_and_what_waits_for_you()
+    {
+        var o = Overall([E(3, "spec_critic", "escalate", 5, "critique", "needs-human")],
+            issues: [I(2, "refining"), I(3, "needs-human")], plan: [new TickStep(2, "refiner", "status:refining")]);
+        Assert.Equal("idle", o.State);
+        Assert.Equal("Idle: 1 stage starts at the next round; 1 waits for you", o.Headline);
+        Assert.Empty(o.Holds);
+
+        Assert.Equal("Idle: nothing to run", Overall([]).Headline);
+    }
+
+    [Fact]
+    public void A_running_stage_makes_it_working()
+    {
+        var o = Overall([], issues: [I(1, "in-dev"), I(2, "refining")], running: [new RunningStage(1, "developer", Now.AddMinutes(-3))],
+            plan: [new TickStep(2, "refiner", "status:refining")]);
+        Assert.Equal(("working", "Working: 1 stage running, 1 due next"), (o.State, o.Headline));
+    }
+
+    [Fact]
+    public void Paused_wins_over_everything_and_says_running_stages_finish()
+    {
+        var o = Overall([], paused: true, issues: [I(1, "in-dev")], running: [new RunningStage(1, "developer", Now.AddMinutes(-3))],
+            tickLog: Now.AddHours(-1));
+        Assert.Equal("paused", o.State);
+        Assert.Contains("1 running stage finishes", o.Headline, StringComparison.Ordinal);
+        Assert.Single(o.Holds);   // the silent tick is still said
+    }
+
+    [Fact]
+    public void The_daily_limit_blocks_and_warns_when_near()
+    {
+        var limits = new DashboardLimits(5, 3, 0, 0);
+        var runs = Enumerable.Range(1, 5).Select(i => E(1, "refiner", "done", i, model: "m")).ToList();
+        var blocked = Overall(runs, limits: limits);
+        Assert.Equal("blocked", blocked.State);
+        Assert.Contains("5 of 5 stage runs today", Assert.Single(blocked.Holds), StringComparison.Ordinal);
+
+        // another product's runs count too: the limit is the factory's, not the repo's
+        var near = Overall([.. runs.Take(3), E(1, "refiner", "done", 1, model: "m", repo: "o/other")], limits: limits);
+        Assert.Equal("idle", near.State);
+        Assert.Contains("daily limit is near", Assert.Single(near.Warnings), StringComparison.Ordinal);
+
+        // refusals and the tick's own lines are no runs
+        Assert.Equal("idle", Overall([.. runs.Take(4), E(1, "refiner", "budget_exceeded", 1, model: "m")], limits: limits with { StageRunsPerDay = 5 }).State);
+    }
+
+    [Fact]
+    public void The_monthly_budget_blocks_at_100_percent_and_warns_at_the_alert_share()
+    {
+        var limits = new DashboardLimits(0, 3, 0, 10);
+        Assert.Equal("blocked", Overall([E(1, "refiner", "done", 30, model: "m", cost: 10.5)], limits: limits).State);
+        var warned = Overall([E(1, "refiner", "done", 30, model: "m", cost: 8.5)], limits: limits);
+        Assert.Equal("idle", warned.State);
+        Assert.Contains("$8.50 of $10.00", Assert.Single(warned.Warnings), StringComparison.Ordinal);
+        Assert.Empty(Overall([E(1, "refiner", "done", 30, model: "m", cost: 5)], limits: limits).Warnings);
+    }
+
+    [Fact]
+    public void The_failure_breaker_blocks_only_on_enough_runs()
+    {
+        var limits = new DashboardLimits(0, 3, 0, 0) { FailureRate1h = 0.5, MinRuns1h = 3 };
+        var failing = new[]
+        {
+            E(1, "refiner", Tick.FailedRun, 10, model: "m"),
+            E(2, "developer", Tick.Crashed, 20),
+            E(3, "refiner", "done", 30, model: "m"),
+        };
+        Assert.Contains("2 of the last hour's 3", Assert.Single(Overall(failing, limits: limits).Holds), StringComparison.Ordinal);
+        Assert.Empty(Overall(failing[..2], limits: limits).Holds);
+    }
+
+    [Fact]
+    public void A_silent_tick_blocks_and_a_failed_github_read_warns()
+    {
+        var silent = Overall([], tickLog: Now.AddMinutes(-25));
+        Assert.Equal("blocked", silent.State);
+        Assert.Contains("25m", Assert.Single(silent.Holds), StringComparison.Ordinal);
+        Assert.Equal("idle", Overall([], tickLog: Now.AddMinutes(-3)).State);
+        Assert.Contains("no tick.log", Assert.Single(Overall([], noTickLog: true).Warnings), StringComparison.Ordinal);
+
+        var gh = Overall([], githubError: "gh failed: token ghp_" + new string('c', 36));
+        Assert.Contains("[masked]", Assert.Single(gh.Warnings), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("refiner", "done", "refining", "critique", null, "the refiner finished (refining → critique)")]
+    [InlineData("spec_critic", "escalate", "critique", "needs-human", null, "the spec critic asked you a question (critique → needs-human)")]
+    [InlineData("developer", "pr_opened", "in-dev", "in-review", null, "the developer opened its PR (in-dev → in-review)")]
+    [InlineData("developer", "needs_human", null, null, "make check failed", "the developer failed: make check failed")]
+    [InlineData("developer", "crashed", null, null, null, "the developer crashed")]
+    [InlineData("reviewer", "changes", "in-review", "in-dev", null, "the reviewer asked for changes (in-review → in-dev)")]
+    [InlineData("injection_gate", "clean", null, null, "Jev found nothing", "the injection gate found nothing")]
+    [InlineData("schedule", "picked", "planned", "refining", null, "the scheduler picked it up (planned → refining)")]
+    [InlineData("ui", "run_requested", null, null, null, "you asked to run it now (UI)")]
+    [InlineData("developer", "stopped", null, null, null, "the developer was stopped from the UI")]
+    [InlineData("developer", "something_new", null, null, null, "the developer: something new")]
+    public void An_event_is_said_in_plain_words(string stage, string outcome, string? from, string? to, string? error, string said) =>
+        Assert.Equal(said, Dashboard.Say(E(1, stage, outcome, 1, from, to, error: error)));
+
+    [Fact]
+    public void A_command_and_a_merge_name_who_and_which_pr()
+    {
+        var command = E(1, "command", "approve", 1, "needs-human", "ready");
+        command["actor"] = "DanielDziubecki";
+        Assert.Equal("DanielDziubecki typed /approve (needs-human → ready)", Dashboard.Say(command));
+        Assert.Equal("PR #26 was merged (in-review → merged)", Dashboard.Say(E(8, "merge", "pr_merged", 1, "in-review", "merged", pr: 26)));
+    }
+
+    [Fact]
+    public void A_row_says_its_last_event_skipping_a_clean_injection_gate_and_events_say_theirs()
+    {
+        var view = Build([I(2, "critique")],
+            [E(2, "refiner", "done", 20, "refining", "critique"), E(2, "injection_gate", "clean", 10), E(2, "tick", "waits", 5)]);
+        var row = Assert.Single(view.Pipeline);
+        Assert.Equal("the refiner finished (refining → critique)", row.Last);
+        Assert.Equal(Now.AddMinutes(-20), row.LastAt);
+        Assert.Equal("the injection gate found nothing", view.Events[1].Text);
+
+        Assert.Null(Build([I(3, "planned")], []).Pipeline[0].Last);
+    }
+
+    [Fact]
+    public void Plain_words_are_masked_and_on_one_line()
+    {
+        var said = Dashboard.Say(E(1, "developer", "needs_human", 1, error: "boom\nghp_" + new string('d', 36)));
+        Assert.Contains("[masked]", said, StringComparison.Ordinal);
+        Assert.DoesNotContain(said, char.IsControl);
     }
 }
 
