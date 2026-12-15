@@ -10,7 +10,7 @@ using Factory.Core.Transitions;
 namespace Factory.Cli;
 
 /// <summary>
-/// factory command --product NAME --issue N --author LOGIN [--repo OWNER/NAME] [--body FILE|-] [--dry-run] [--root DIR]
+/// factory command --product NAME --issue N --author LOGIN [--repo OWNER/NAME] [--body FILE|-] [--dry-run] [--no-wake] [--root DIR]
 ///
 /// Applies a human's comment command (/approve, /reject, /answer, /pick) to an issue of the
 /// product's main repo. --repo, when given, must be that repo (factory-commands.yml passes the
@@ -18,6 +18,8 @@ namespace Factory.Cli;
 /// FACTORY_HUMANS from the environment (a JSON array of logins). --dry-run decides and writes
 /// nothing. Prints {status, command, from, to, reason}; exit 0 when applied, accepted or ignored,
 /// 1 when a human's command was refused, 2 on a usage or config error.
+/// A command that moved a label starts a tick in the background (ADR-041), unless --no-wake; its
+/// events share one job id and say a command started them.
 /// </summary>
 public static class CommandCommand
 {
@@ -66,7 +68,7 @@ public static class CommandCommand
         }
         else
         {
-            var handler = new CommandHandler(rules, humans, new EventLog(FactoryState.EventsPath()), gh, plans: new PlanStore(FactoryState.PlansPath()));
+            var handler = new CommandHandler(rules, humans, new EventLog(FactoryState.EventsPath()).For(EventLog.NewJobId(), EventLog.ByCommand), gh, plans: new PlanStore(FactoryState.PlansPath()));
             d = await handler.HandleAsync(new CommandRequest(product.MainRepo, target.Issue, author, body), apply, cancellationToken);
         }
 
@@ -89,6 +91,17 @@ public static class CommandCommand
             to = d.To,
             reason = d.Reason,
         }, Json));
+
+        // ADR-041: a moved label wakes the tick now, not at the next cron round; its lock keeps it to one
+        if (TickWaker.ShouldWake(d.Status == CommandStatus.Applied, apply, o.ContainsKey("no-wake")))
+        {
+            var self = TickWaker.Self(Environment.ProcessPath ?? "dotnet", typeof(CommandCommand).Assembly.Location);
+            if (TickWaker.Wake(TickWaker.Command(self, product.Name, paths.Root, FactoryState.TickLogPath()), Console.Error))
+            {
+                Console.Error.WriteLine("woke the tick");
+            }
+        }
+
         return d.Status == CommandStatus.Rejected ? 1 : 0;
     }
 

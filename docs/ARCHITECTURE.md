@@ -103,7 +103,8 @@ Cap: `budgets.yml: proposals_per_day`.
   to `tick_parallel`), one stage per issue at a time; when a stage ends, and every minute, the tick
   looks again and starts what is next. A status label a half-done move lost comes back from the event log
   first (ADR-037). A run the provider throttled, or a stage that crashed, runs again after a
-  pause; a crash is an event and one push (ADR-038). One tick at a time, within the daily run limit. An issue whose last run of that role failed waits for a
+  pause; a crash is an event and one push (ADR-038). A wait that outlasts the tick (a human, a pause,
+  a config problem) goes into the event log once per reason, as `stage: tick`, `outcome: waits` (ADR-041). One tick at a time, within the daily run limit. An issue whose last run of that role failed waits for a
   human, and so does one whose review approved: it waits for the merge. Each round, for a product
   attention.yml lets merge without Daniel, the merge gate (ADR-035, §3.6).
 * The tick's brakes (ADR-040) are code, read from the event log's `cost_usd` and outcomes. At
@@ -229,6 +230,8 @@ Human answers by commenting on the issue (from the GitHub mobile app):
 Only comments from users listed in the repo variable `FACTORY_HUMANS` are accepted.
 A command on the factory's own PR (branch `factory/N-…` in the repo, not a fork) applies to issue N,
 and the factory replies on the PR with the outcome (ADR-039).
+A command that moved a label wakes the tick at once in the background, so the next stage starts
+within seconds; the tick's lock keeps it to one tick (ADR-041).
 
 `factory command` (src/Factory.Core/Commands) applies them, in this order:
 * A command is the first non-blank line of the comment, from its first column. A quoted, indented
@@ -262,6 +265,7 @@ command posted while one runs and another waits cancels the waiting one.
 | What is the agent doing this minute? | `factory watch` on the VPS (Pi's events per run, live) |
 | Is the factory healthy and what does it cost? | Grafana dashboard "Factory" |
 | What exactly did the model do in this step? | Langfuse trace linked from the issue comment |
+| Which instructions and settings did a run have? | The event's `revision` and `factory revision --role R` (ADR-041) |
 | Why is an agent stuck? | herdr session on the VPS (`herdr --remote`) |
 | What needs me? | ntfy push + Projects view filtered to `status:needs-human` |
 
@@ -281,4 +285,6 @@ factory-tick.yml (schedule) on the self-hosted runner (one tick at a time)
         5. validate structured output against schema (invalid → retry once → needs-human)
         6. post comment (or, on a retry in the same turn, edit the marked one), set labels (write token scoped to issues/PRs only)
         7. append event (events.jsonl + OTel span) with cost, tokens, duration, outcome
+           and the run's record: its job id, who started it, its Revision, the factory's commit and Pi's
+           version (ADR-041); the same record heads the run's file and the trace's metadata
 ```
