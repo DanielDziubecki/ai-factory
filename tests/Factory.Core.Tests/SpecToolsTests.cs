@@ -85,6 +85,17 @@ public sealed class SpecToolsConfigTests
         Assert.Contains("read-only tools", text, StringComparison.Ordinal);
         Assert.DoesNotContain("no contents yet", text, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void The_spec_critic_keeps_to_the_ticket_and_converges()
+    {
+        var text = File.ReadAllText(Path.Combine(Paths.Prompts, "spec-critic.md"));
+
+        // ADR-048: proportion, later rounds block only on blockers or unaddressed findings, no escalation for running out of rounds
+        Assert.Contains("The product's own code is trusted", text, StringComparison.Ordinal);
+        Assert.Contains("From the second round on", text, StringComparison.Ordinal);
+        Assert.Contains("Never escalate because the rounds ran out", text, StringComparison.Ordinal);
+    }
 }
 
 public sealed class MainCheckoutWorkspaceTests

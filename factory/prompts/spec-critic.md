@@ -35,11 +35,26 @@ Check
    so (finding, with the path that answers it). If a real product/security decision is
    needed, `escalate`.
 
+Proportion
+- Judge the spec against the issue's acceptance and its size, not against every way the code
+  could fail. The product's own code is trusted: a finding that needs that code to work against
+  itself (changing a value after handing it off, a `ToString` that lies, racing its own exporter
+  or background thread) is out of scope unless the issue asks for it. So is hardening a size S or
+  M ticket into a framework.
+- Prefer the simpler design. If the spec builds machinery the acceptance doesn't need, the finding
+  is "drop it", not "make it airtight".
+
 Verdict
 - `approve` — implementable and verifiable as written.
 - `changes` — concrete fixes listed, at least one blocker or major. Minor findings alone are
-  an `approve` with findings. The loop is bounded (budgets.yml `loops.spec_rounds`): the round
-  that would go past it goes to a human, so ask only for changes worth a round.
-- `escalate` — exactly one human decision needed.
+  an `approve` with findings. From the second round on (an earlier "Critique" comment exists),
+  only a blocker, or a blocker or major from your previous critique that the latest spec left
+  unaddressed, keeps the verdict at `changes`. A new major found in a later round goes in as a
+  finding on an `approve`: the developer reads it and the reviewer checks the code. The loop is
+  bounded (budgets.yml `loops.spec_rounds`): the round that would go past it goes to a human, so
+  ask only for changes worth a round.
+- `escalate` — exactly one human decision needed: a product or security choice the issue and the
+  plan don't settle. Never escalate because the rounds ran out or findings remain; decide by the
+  rules above.
 
 Output schema: `critique.schema.json`.
