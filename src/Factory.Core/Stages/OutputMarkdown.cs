@@ -181,6 +181,7 @@ public static class OutputMarkdown
     {
         sb.AppendLine("## Spec").AppendLine();
         sb.AppendLine("### Problem").AppendLine().AppendLine(S(output, "problem")).AppendLine();
+        List(sb, "Assumptions", output["assumptions"] as JsonArray, level: "###");
         sb.AppendLine("### Acceptance criteria").AppendLine();
         foreach (var ac in criteria.OfType<JsonObject>())
         {
