@@ -1171,6 +1171,28 @@ Decision:
 Consequences: running a stage by hand while the cron tick works is safe; a crashed process can't
 leave a stale lock behind.
 
+## ADR-048 The spec critic keeps to the ticket and converges
+Context: by 2026-12-15 the spec critic had sent four job-radar tickets (#7, #9, #10, #11) to
+Daniel, the largest single source of `needs-human`. On #10 (redact profile text from telemetry,
+size M) each round found new, deeper blockers: values the product's own code might change after
+handing them to the exporter, a `ToString` that returns different text the second time, events
+forged by the product's own code. Each fix grew the spec, which gave the next round more to find,
+so the loop never closed and the human got a threat-model question the ticket never asked.
+Decision (prompt only, `factory/prompts/spec-critic.md`; no schema, code or budget change):
+- Proportion: judge the spec against the issue's acceptance and size. The product's own code is
+  trusted; findings that need it to work against itself are out of scope unless the issue asks.
+  Prefer the simpler design: machinery the acceptance doesn't need is a "drop it" finding.
+- Convergence: from the second round on, only a blocker, or a blocker or major from the previous
+  critique left unaddressed, keeps the verdict at `changes`. A new major found later goes in as a
+  finding on an `approve`; the developer reads it and the reviewer checks the code.
+- `escalate` is for one product or security choice the issue and plan don't settle, never for
+  running out of rounds.
+`loops.spec_rounds` stays 3, and the round past it still goes to a human.
+Consequences: fewer escalations and cheaper specs. A spec can reach `ready` with open majors from
+a later round; they stay on the issue as findings, and `make check`, the reviewer and Daniel's
+merge still stand between them and `main`. If that lets real gaps through, it shows up in the
+reviewer's findings and the ADR can be revisited.
+
 ## ADR-049 The page can be served on the tailnet — amends ADR-043
 Context: Daniel wants to watch and steer the factory from his phone. `factory ui` listens on
 127.0.0.1 only and is opened through an SSH tunnel, which a phone doesn't keep open. The VPS and
