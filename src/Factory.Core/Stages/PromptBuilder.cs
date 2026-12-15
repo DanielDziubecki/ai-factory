@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace Factory.Core.Stages;
 
@@ -80,6 +82,57 @@ public static class PromptBuilder
     }
 
     public const int RetryAnswerLimit = 6000;
+
+    // Models can't count characters, and "at most 400" alone didn't get them under it on retry (#10, #11):
+    // each maxLength error gets the length the answer had and a target below the limit.
+    public static IReadOnlyList<string> WithLengths(IReadOnlyList<string> errors, JsonNode? answer)
+    {
+        if (answer is null)
+        {
+            return errors;
+        }
+
+        return [.. errors.Select(e =>
+        {
+            var match = MaxLengthError.Match(e);
+            if (!match.Success
+                || !int.TryParse(match.Groups["limit"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var limit)
+                || Resolve(answer, match.Groups["path"].Value) is not JsonValue value
+                || !value.TryGetValue<string>(out var text))
+            {
+                return e;
+            }
+
+            var length = new StringInfo(text).LengthInTextElements;
+            var target = limit * 8 / 10;
+            return $"{e} (yours has {length}; rewrite it to at most {target} characters, shorter rather than cut off)";
+        })];
+    }
+
+    private static readonly Regex MaxLengthError =
+        new(@"^(?<path>(/[^:\s]*)+): maxLength: Value should be at most (?<limit>\d+) characters", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+
+    // a JSON pointer (RFC 6901) into the answer; null when it doesn't lead anywhere
+    private static JsonNode? Resolve(JsonNode node, string pointer)
+    {
+        JsonNode? current = node;
+        foreach (var raw in pointer.Split('/')[1..])
+        {
+            var key = raw.Replace("~1", "/", StringComparison.Ordinal).Replace("~0", "~", StringComparison.Ordinal);
+            current = current switch
+            {
+                JsonObject o => o[key],
+                JsonArray a when int.TryParse(key, NumberStyles.None, CultureInfo.InvariantCulture, out var i) && i < a.Count => a[i],
+                _ => null,
+            };
+            if (current is null)
+            {
+                return null;
+            }
+        }
+
+        return current;
+    }
 
     // a fence longer than any run of backticks in the text, so the text can't close it
     private static string Fence(string text)
