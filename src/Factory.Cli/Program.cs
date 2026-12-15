@@ -20,7 +20,7 @@ namespace Factory.Cli;
 /// factory watch [--once]                                                          (the agents at work, live)
 /// factory jev-eval [--pr] [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]   (ADR-024, ADR-035)
 /// factory merge-gate --product NAME [--issue N] [--apply] [--root DIR]              (ADR-013, ADR-035)
-/// factory ui --product NAME [--port 7700] [--root DIR]                             (one page to see and steer it, ADR-043)
+/// factory ui --product NAME [--port 7700] [--tailnet-host NAME] [--root DIR]     (one page to see and steer it, ADR-043, ADR-049)
 /// factory revision [--role ROLE] [--labels L1,L2] [--root DIR]                       (ADR-041)
 /// </summary>
 public static class Program
@@ -127,7 +127,7 @@ public static class Program
               factory watch [--once]
               factory jev-eval [--pr] [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]
               factory merge-gate --product NAME [--issue N] [--apply] [--root DIR]
-              factory ui --product NAME [--port 7700] [--root DIR]
+              factory ui --product NAME [--port 7700] [--tailnet-host NAME] [--root DIR]
               factory revision [--role ROLE] [--labels L1,L2] [--root DIR]
             """);
         return 2;

@@ -25,8 +25,9 @@ namespace Factory.Cli;
 /// health; and four actions, each an event with actor `ui`: pause and resume the tick, run an
 /// issue's stage now (past ADR-038's pause or a failed run), and stop a running stage. The tick
 /// does the work; the page only leaves it files in the control directory and events
-/// (src/Factory.Core/Ui/FactoryControl). Listens on 127.0.0.1 only, for an SSH tunnel; refuses a
-/// Host that isn't localhost on its port; an action needs the token the page got at start.
+/// (src/Factory.Core/Ui/FactoryControl). Listens on 127.0.0.1 only, for an SSH tunnel or `tailscale serve`
+/// (ADR-049); refuses a Host that isn't localhost on its port or the `--tailnet-host` name; an
+/// action needs the token the page got at start.
 /// Reads GitHub with the factory's token every 30 seconds. Runs until Ctrl+C.
 /// </summary>
 public static class UiCommand
@@ -55,6 +56,9 @@ public static class UiCommand
             throw new ArgumentException("--port must be 1024–65535");
         }
 
+        // ADR-049: `tailscale serve` proxies https://<this name> on the tailnet to the loopback port
+        var tailnetHost = o.TryGetValue("tailnet-host", out var t) ? UiGuard.TailnetHost(t) : null;
+
         var tokens = FactoryState.GitHub()
             ?? throw new InvalidOperationException($"the UI reads the issues with the factory's GitHub token in {FactoryState.GitHubEnvPath()} (bash scripts/setup-github.sh)");
         using var source = new Source(paths, product.MainRepo, new GhCli(tokens));
@@ -69,7 +73,7 @@ public static class UiCommand
         app.Use(async (context, next) =>
         {
             // DNS rebinding: a page on another name that resolves to 127.0.0.1 sends its own Host
-            if (!UiGuard.HostAllowed(context.Request.Host.Value, port))
+            if (!UiGuard.HostAllowed(context.Request.Host.Value, port, tailnetHost))
             {
                 context.Response.StatusCode = StatusCodes.Status421MisdirectedRequest;
                 return;
@@ -83,7 +87,7 @@ public static class UiCommand
             h.CacheControl = "no-store";
             if (HttpMethods.IsPost(context.Request.Method)
                 && (!UiGuard.TokenMatches(csrf, context.Request.Headers[UiGuard.TokenHeader].ToString())
-                    || !UiGuard.OriginAllowed(context.Request.Headers.Origin.ToString(), port)))
+                    || !UiGuard.OriginAllowed(context.Request.Headers.Origin.ToString(), port, tailnetHost)))
             {
                 context.Response.StatusCode = StatusCodes.Status403Forbidden;
                 return;
