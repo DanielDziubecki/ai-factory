@@ -18,7 +18,8 @@ public static class SummaryCommand
     {
         var hours = o.TryGetValue("hours", out var h) ? int.Parse(h, CultureInfo.InvariantCulture) : 24;
         var since = DateTimeOffset.UtcNow.AddHours(-hours);
-        var runs = new EventReader(FactoryState.EventsPath()).Since(since);
+        // the tick's journaled waits (ADR-041) are no runs
+        var runs = new EventReader(FactoryState.EventsPath()).Since(since).Where(e => !EventReader.IsWait(e)).ToList();
 
         var sb = new StringBuilder();
         sb.AppendLine(CultureInfo.InvariantCulture, $"Last {hours} h: {runs.Count} run(s).");
