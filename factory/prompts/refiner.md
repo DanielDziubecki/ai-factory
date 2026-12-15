@@ -37,6 +37,8 @@ Steps
 8. `open_questions`: only questions that block a correct spec AND that the code you can read
    and the product plan cannot answer. Each with options and a recommended default. If you can
    make a reasonable, reversible assumption instead, make it and state it in `assumptions`.
+   With open questions, give `brief` (at most 300 characters, two or three sentences for
+   Daniel): why the spec can't go on and exactly what they have to decide.
 9. If a critic gave findings, address every blocker and major one; read the code again where
    a finding says the spec and the code disagree.
 

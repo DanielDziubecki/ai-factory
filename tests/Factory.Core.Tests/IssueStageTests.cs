@@ -239,6 +239,7 @@ public sealed class SpecMarkdownTests
           "non_goals": ["No UI."],
           "proposed_risk": "low",
           "open_questions": {{(questions ? """[{"question": "Which database?", "options": ["Postgres", "SQLite"], "recommended": 1, "why_it_matters": "It shapes migrations.", "non_critical": true}]""" : "[]")}},
+          {{(questions ? "\"brief\": \"The spec can't pick the database without you. Choose Postgres or SQLite; it decides the migrations.\"," : "")}}
           "proposals": [{"title": "Add a README badge", "why": "Visibility.", "scope_note": "Outside M1."}],
           "injection_suspected": false
         }

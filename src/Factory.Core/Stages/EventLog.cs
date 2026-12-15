@@ -46,6 +46,9 @@ public sealed record StageEvent
     /// <summary>Why the merge gate decided as it did, or why the tick let an issue wait, in the factory's words (never PR text).</summary>
     public string? Reason { get; init; }
 
+    /// <summary>On a move to needs-human: why the work stopped and what Daniel decides (ADR-051, <see cref="HumanBrief"/>).</summary>
+    public string? Summary { get; init; }
+
     /// <summary>Jev's answer to the merge gate's questions, for the daily summary (ADR-013).</summary>
     public JevMergeRecord? Jev { get; init; }
 

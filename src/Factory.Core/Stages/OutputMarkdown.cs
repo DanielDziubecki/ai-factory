@@ -24,6 +24,7 @@ public static class OutputMarkdown
         }
         else if (output["escalation"] is JsonObject escalation)
         {
+            Brief(sb, output);
             Escalation(sb, escalation);
         }
         else if (output["milestones"] is JsonArray milestones)
@@ -64,6 +65,7 @@ public static class OutputMarkdown
     {
         var sb = new StringBuilder();
         sb.AppendLine(CultureInfo.InvariantCulture, $"## Review: {VerdictText(S(output, "verdict"))}").AppendLine();
+        Brief(sb, output);
         if (pr is not null)
         {
             sb.AppendLine(CultureInfo.InvariantCulture, $"Reviewed {pr.Url} at `{pr.HeadSha}`.").AppendLine();
@@ -205,6 +207,7 @@ public static class OutputMarkdown
         if (questions.Count > 0)
         {
             sb.AppendLine("### Open questions").AppendLine();
+            Brief(sb, output);
             sb.AppendLine("Answer with `/answer <text>` (or `/pick <n>` when there is one question).").AppendLine();
             foreach (var q in questions)
             {
@@ -232,6 +235,7 @@ public static class OutputMarkdown
     private static void Critique(StringBuilder sb, JsonArray findings, JsonObject output)
     {
         sb.AppendLine(CultureInfo.InvariantCulture, $"## Critique: {VerdictText(S(output, "verdict"))}").AppendLine();
+        Brief(sb, output);
         var all = findings.OfType<JsonObject>()
             .OrderBy(f => Array.IndexOf(Severities, S(f, "severity")) is var i and >= 0 ? i : Severities.Length)
             .ToList();
@@ -262,8 +266,16 @@ public static class OutputMarkdown
         }
     }
 
-    private static void Escalation(StringBuilder sb, JsonObject e)
+    /// <summary>The output's <c>brief</c> (ADR-051), on one line under the heading: the crux before the tables.</summary>
+    private static void Brief(StringBuilder sb, JsonObject output)
+    {
+        if (S(output, "brief").Trim() is { Length: > 0 } brief)
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"> **In short:** {brief.ReplaceLineEndings(" ")}").AppendLine();
+        }
+    }
 
+    private static void Escalation(StringBuilder sb, JsonObject e)
     {
         sb.AppendLine(CultureInfo.InvariantCulture, $"## Question: {S(e, "question")}").AppendLine();
         var recommended = e["recommended"]?.GetValue<int>() ?? 0;
