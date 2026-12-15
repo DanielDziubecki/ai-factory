@@ -124,10 +124,12 @@ Cap: `budgets.yml: proposals_per_day`.
   its rows in `transitions.yml`, so the code names no role. Its input is the issue and each
   comment (one untrusted block each, read from GitHub as the factory), the product plan,
   `AGENTS.md`, the file list of main, and the ticket's milestone from the plan record (its goal
-  and every ticket with its number, so it doesn't propose another ticket's work). No tools yet: reading code comes when Pi's tool flag is
-  verified. `--post` comments the spec, then moves the label (`done` → `critique`; open
-  questions → `needs-human`), then records the
-  move. A run's event never records a move; whoever moves the label does, only once GitHub made it.
+  and every ticket with its number, so it doesn't propose another ticket's work). It reads the
+  code itself (ADR-042): the executor rebuilds the issue's worktree in the sandbox
+  (`~/work/<repo>-<N>`) detached at `origin/main`, and Pi runs there with read-only tools
+  (`models.yml tools.read_only`), so each affected area is a path it read. `--post` comments
+  the spec, then moves the label (`done` → `critique`; open questions → `needs-human`), then
+  records the move. A run's event never records a move; whoever moves the label does, only once GitHub made it.
 * The injection gate (ADR-024, ADR-025, ADR-027) runs before every issue stage's model: Jev reads
   everything the model would read except the issue and comments by accounts with write access
   to the repo (the factory's own and the maintainers', asked from GitHub), and answers one typed
@@ -136,7 +138,8 @@ Cap: `budgets.yml: proposals_per_day`.
   to `needs-human` by `system`, flagged `flag:injection-suspected`, and no model sees the input.
   Jev unreachable: nothing runs, nothing moves. A model's own `injection_suspected` is shown as a warning only.
 * Spec critic (model B, `factory stage spec_critic --issue N [--post]`) works on an issue in
-  `critique`, with the same inputs; the spec it reviews is the refiner's latest comment. It
+  `critique`, with the same inputs and the same read-only checkout of main, where it checks the
+  spec's paths and testability against the code; the spec it reviews is the refiner's latest comment. It
   returns `approve | changes | escalate` with findings by severity and an optional `risk_raise`
   (`schemas/critique.schema.json`). The verdict is the outcome the move resolves on:
   `approve` → `ready`, `changes` → `refining` (the refiner addresses the findings),
