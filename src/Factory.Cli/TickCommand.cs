@@ -120,7 +120,7 @@ public static class TickCommand
             }
 
             pauseSaid = false;
-            changed |= await MoveAsync(gh, rules, events, budgets, repo, apply, cancellationToken);
+            changed |= await MoveAsync(gh, rules, events, budgets, repo, apply, running.Keys.ToHashSet(), cancellationToken);
             changed |= await MergeGateAsync(paths, product, apply, cancellationToken);
             if (changed)
             {
@@ -349,12 +349,12 @@ public static class TickCommand
     }
 
     /// <summary>Merges humans made, then the scheduler's lanes; true when anything moved.</summary>
-    private static async Task<bool> MoveAsync(GhCli gh, TransitionRules rules, EventLog events, BudgetsConfig budgets, string repo, bool apply, CancellationToken cancellationToken)
+    private static async Task<bool> MoveAsync(GhCli gh, TransitionRules rules, EventLog events, BudgetsConfig budgets, string repo, bool apply, IReadOnlySet<int> busy, CancellationToken cancellationToken)
     {
         var moved = false;
 
         // first what humans merged, so the scheduler sees those dependencies met (ADR-032)
-        foreach (var m in await new MergeWatch(gh, rules, events).RunAsync(repo, apply, cancellationToken))
+        foreach (var m in await new MergeWatch(gh, rules, events).RunAsync(repo, apply, busy, cancellationToken))
         {
             Console.WriteLine($"#{Num(m.Issue)}: {(apply ? "moved" : "would move")}, {m.Reason}");
             moved = true;

@@ -56,6 +56,8 @@ public sealed record DashboardInput
     public required DateTimeOffset Now { get; init; }
     public required IReadOnlyList<StatusIssue> Issues { get; init; }
     public IReadOnlyList<OpenPr> Prs { get; init; } = [];
+    /// <summary>Recently closed issues: one closed in a status the factory never leaves on its own waits for Daniel (ADR-045).</summary>
+    public IReadOnlyList<StatusIssue> Closed { get; init; } = [];
     public required IReadOnlyList<JsonObject> Events { get; init; }
 
     /// <summary>What `Tick.Plan` makes of the open issues now: who runs next, and why the rest wait.</summary>
@@ -166,6 +168,17 @@ public static class Dashboard
                 // a run asked from the UI goes through the tick: only where a tick role leaves the status
                 CanRun: run is null && step is not null && issue.Statuses.Count == 1,
                 CanStop: run is not null));
+        }
+
+        // a closed issue still in a status the work goes on from: the tick reads open issues only, so
+        // nothing moves it, and every ticket that depends on it waits (ADR-045)
+        foreach (var issue in input.Closed.Where(i => i.Statuses is [var s] && !Settled.Contains(s)).OrderBy(i => i.Number))
+        {
+            var status = issue.Statuses[0];
+            waits.Add(new WaitItem(issue.Number, Clean(issue.Title, TitleMax), "closed",
+                Clean($"closed with status:{status}: the tick doesn't move closed issues, so tickets that depend on it wait", TextMax),
+                "its work is on main: set status:merged · otherwise reopen it, or set status:rejected",
+                IssueUrl(repo, issue.Number), null, null));
         }
 
         var agents = input.Runs
@@ -304,6 +317,9 @@ public static class Dashboard
         url is not null && Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && !url.Any(char.IsControl)
             ? uri.AbsoluteUri
             : null;
+
+    /// <summary>Statuses a closed issue may rest in: done, refused, or a proposal never taken up.</summary>
+    public static readonly IReadOnlySet<string> Settled = new HashSet<string>(StringComparer.Ordinal) { "merged", "deployed", "rejected", "proposed" };
 
     public static string IssueUrl(string repo, int issue) => $"https://github.com/{repo}/issues/{Num(issue)}";
 
