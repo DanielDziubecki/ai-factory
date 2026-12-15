@@ -338,6 +338,7 @@ public sealed class DashboardTests
     {
         var view = Build([I(3, "needs-human")], [E(3, "spec_critic", "escalate", 5, "critique", "needs-human")]);
         Assert.StartsWith("/approve", Assert.Single(view.WaitsForYou).Hint, StringComparison.Ordinal);
+        Assert.Equal("spec_critic escalated from critique: see the issue's last comment", view.WaitsForYou[0].Why);
     }
 
     [Fact]
