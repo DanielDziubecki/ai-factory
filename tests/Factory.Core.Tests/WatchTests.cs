@@ -81,6 +81,15 @@ public sealed class WatchTests : IDisposable
         Assert.Contains("shop #9 developer, claude-code/claude-opus-5-5, attempt 2, trace t1", line, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void The_header_says_who_started_the_run_and_its_revision()   // ADR-041
+    {
+        var rev = new string('c', 64);
+        var line = RunView.Render($$"""{"type":"factory_run","ts":"2026-12-10T15:00:00+00:00","product":"shop","issue":9,"role":"developer","model":"m","attempt":1,"started_by":"command","revision":"{{rev}}"}""").Single();
+
+        Assert.Contains("attempt 1, started by command, revision cccccccccccc", line, StringComparison.Ordinal);
+    }
+
     // ---------- the files ----------
 
     [Fact]

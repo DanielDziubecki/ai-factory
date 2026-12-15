@@ -4,6 +4,12 @@ using System.Text.Json.Nodes;
 namespace Factory.Core.Stages;
 
 /// <summary>
+/// Which run this is, for its record (ADR-041): its job, who started it, its Revision, the
+/// factory's commit and Pi's version. The event, the trace and the run file all carry it.
+/// </summary>
+public sealed record RunRecord(string? JobId, string? StartedBy, string? Revision, string? FactorySha, string? PiVersion);
+
+/// <summary>
 /// Where Pi's events of each run go as they happen, for `factory watch` (a window onto the agents,
 /// never a dependency of the pipeline). One file per model run: a first line of our own that says
 /// which run it is, then Pi's JSON lines as Pi writes them. The files hold prompts and tool output,
@@ -19,8 +25,8 @@ public sealed class RunFiles(string directory, TimeProvider? clock = null)
 
     public string Directory { get; } = directory;
 
-    /// <summary>Creates the run's file with its header line and returns its path.</summary>
-    public string Start(string product, int issue, string role, string model, int attempt, string? traceId)
+    /// <summary>Creates the run's file with its header line and returns its path; the header carries the run's record when given (ADR-041).</summary>
+    public string Start(string product, int issue, string role, string model, int attempt, string? traceId, RunRecord? record = null)
     {
         System.IO.Directory.CreateDirectory(Directory);
         if (!OperatingSystem.IsWindows())
@@ -43,6 +49,15 @@ public sealed class RunFiles(string directory, TimeProvider? clock = null)
             ["attempt"] = attempt,
             ["trace_id"] = traceId,
         };
+        if (record is not null)
+        {
+            header["job_id"] = record.JobId;
+            header["started_by"] = record.StartedBy;
+            header["revision"] = record.Revision;
+            header["factory_sha"] = record.FactorySha;
+            header["pi_version"] = record.PiVersion;
+        }
+
         using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
         using (var writer = new StreamWriter(file))
         {
