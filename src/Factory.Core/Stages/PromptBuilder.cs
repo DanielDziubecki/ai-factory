@@ -62,6 +62,51 @@ public static class PromptBuilder
     }
 
     /// <summary>
+    /// The inputs of a prompt <see cref="Build"/> made, in order (ADR-051: a stage's answer key replays a
+    /// real run's inputs under today's prompt). Reads the boundary id the prompt states and every block
+    /// with it; a retry note after the blocks is not an input. Trusted marks aren't in the prompt, so
+    /// every input comes back untrusted.
+    /// </summary>
+    public static IReadOnlyList<StageInput> ParseInputs(string prompt)
+    {
+        ArgumentNullException.ThrowIfNull(prompt);
+        prompt = prompt.Replace("\r\n", "\n", StringComparison.Ordinal);   // Build ends lines with the OS's newline
+        const string Stated = "Its boundary id is ";
+        var at = prompt.IndexOf("\n## Input\n", StringComparison.Ordinal);
+        var idAt = at < 0 ? -1 : prompt.IndexOf(Stated, at, StringComparison.Ordinal);
+        if (idAt < 0)
+        {
+            throw new FormatException("the prompt has no input section");
+        }
+
+        var idEnd = prompt.IndexOf(';', idAt);
+        var boundary = idEnd < 0 ? "" : prompt[(idAt + Stated.Length)..idEnd];
+        if (boundary.Length == 0 || !boundary.All(Uri.IsHexDigit))
+        {
+            throw new FormatException("the prompt states no boundary id");
+        }
+
+        var open = $"<untrusted_data id=\"{boundary}\" source=\"";
+        var close = $"\n</untrusted_data id=\"{boundary}\">";
+        var inputs = new List<StageInput>();
+        var pos = idEnd;
+        while ((pos = prompt.IndexOf(open, pos, StringComparison.Ordinal)) >= 0)
+        {
+            var sourceEnd = prompt.IndexOf("\">\n", pos + open.Length, StringComparison.Ordinal);
+            var end = sourceEnd < 0 ? -1 : prompt.IndexOf(close, sourceEnd, StringComparison.Ordinal);
+            if (end < 0)
+            {
+                throw new FormatException("an input block isn't closed");
+            }
+
+            inputs.Add(new(prompt[(pos + open.Length)..sourceEnd], prompt[(sourceEnd + 3)..end]));
+            pos = end + close.Length;
+        }
+
+        return inputs.Count > 0 ? inputs : throw new FormatException("the prompt has no input blocks");
+    }
+
+    /// <summary>
     /// The follow-up after an output that failed validation (budgets.loops.output_retries). A retry
     /// starts a new model session, so it shows the rejected answer (when it was JSON, cut at
     /// <see cref="RetryAnswerLimit"/> characters): the model fixes the fields the errors name

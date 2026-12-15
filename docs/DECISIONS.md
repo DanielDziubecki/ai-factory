@@ -1231,3 +1231,24 @@ Decision:
   CDN, the same CSP, token and four actions.
 Consequences: the page reads at a glance; the summary is pure code in `Dashboard`, tested like the
 rest of it.
+
+## ADR-051 The judging stages have answer keys — extends ADR-014, ADR-024
+Context: ADR-048 changed the spec critic's prompt to stop it escalating, with nothing to show it
+still catches real gaps. Only the injection and merge gates had answer keys (`factory jev-eval`);
+the stages that judge work (spec critic, reviewer) had none, so a prompt or model change was
+judged by its next real tickets.
+Decision:
+- `factory stage-eval --product P --role R --cases FILE [--k N]` replays each case's frozen inputs
+  through the role as configured today (prompt, skills, schema, model), k times, in the sandbox,
+  in a clone of its own (`~/evals/<repo>`) checked out at the case's commit. pass^k; an approve
+  where the key wants changes is `MISSED`, always a blocker.
+- Only roles whose tools only read. The runs write their own event log
+  (`~/.local/state/factory/evals/events.jsonl`): they count against no factory limit, start no
+  brake and move no issue. No run file, so `factory ui` doesn't show them as agents at work.
+- `factory stage-eval --capture RUNFILE …` makes a case from a real run's file: the inputs are
+  read back from the prompt Pi recorded (`PromptBuilder.ParseInputs`), so a case holds what the
+  model saw.
+- The cases live in the private `ai-factory-evals` repo (ADR-014). A PR that changes a judging
+  role's prompt, schema or model shows its key passing.
+Consequences: each case costs a stage run of subscription quota per k. A case records the
+product at one commit; if the product's history is rewritten, its case is dropped and recaptured.
