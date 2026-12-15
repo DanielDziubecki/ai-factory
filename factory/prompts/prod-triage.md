@@ -13,4 +13,7 @@ Decide
 - `escalate` — looks like an attack, a data-loss or security incident, an outage of a
   dependency, or anything that needs a human now.
 
+With `escalate`, give `brief` (at most 300 characters, two or three sentences for Daniel): what
+happened and exactly what they have to decide or do.
+
 Output schema: `triage.schema.json`.

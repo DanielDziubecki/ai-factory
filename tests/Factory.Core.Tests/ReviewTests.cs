@@ -39,6 +39,11 @@ public sealed class ReviewSchemaTests
             ["risk_raise"] = null,
             ["injection_suspected"] = false,
         };
+        if (verdict is "changes" or "escalate")
+        {
+            output["brief"] = "AC2 and AGENTS.md disagree, so the PR can't satisfy both. Decide which one wins.";
+        }
+
         if (verdict == "escalate")
         {
             output["escalation"] = new JsonObject

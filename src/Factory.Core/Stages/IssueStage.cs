@@ -14,9 +14,14 @@ public sealed record IssueComment(string Author, string Body, string? Url = null
 /// <summary>
 /// Where a stage result moves an issue: the outcome it moves on, the status (null when there is
 /// no move, with the reason), the flags to add, and a note for the comment when the factory itself
-/// changed the move.
+/// changed the move. A move to needs-human carries its <see cref="Summary"/>: why the work stopped
+/// and what Daniel decides (ADR-051), which the move's event records for the page.
 /// </summary>
-public sealed record IssueDecision(string? On, string? To, string Reason, IReadOnlyList<string> Flags, string? Note);
+public sealed record IssueDecision(string? On, string? To, string Reason, IReadOnlyList<string> Flags, string? Note)
+{
+    /// <summary>On a move to needs-human: the stage's own brief, or the factory's sentence (<see cref="HumanBrief"/>).</summary>
+    public string? Summary { get; init; }
+}
 
 /// <summary>An issue as GitHub showed it when the stage started: all of it untrusted.</summary>
 public sealed record IssueSnapshot(string Title, string Body, bool Open, IReadOnlyList<string> Labels, IReadOnlyList<IssueComment> Comments, string Author = "ghost")
@@ -157,7 +162,10 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
         var move = rules.Resolve(from, role, on);
         if (move.To is not { } to || rules.BoundOf(new Transition(from, to, role, on)) is not { } bound)
         {
-            return new(on, move.To, move.Reason, flags, null);
+            return new(on, move.To, move.Reason, flags, null)
+            {
+                Summary = move.To == TransitionRules.NeedsHuman ? HumanBrief.Escalated(role, result.Output) : null,
+            };
         }
 
         var limit = loops.Rounds(bound);
@@ -172,6 +180,9 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
         return stop.To is { } human
             ? new("escalate", human, why, [.. flags, BudgetLabel],
                 $"The factory stopped this loop: {why}. Answer with `/answer <text>` to start another {Number(limit)} rounds, or `/reject`.")
+            {
+                Summary = HumanBrief.RoundsOut(role, on, round, limit, bound, result.Output),
+            }
             : new(null, null, $"{why}, but transitions.yml has no escalation from {from} by {role}", [], null);
     }
 
@@ -186,7 +197,7 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
     {
         var move = rules.Resolve(from, TransitionRules.SystemActor, InjectionOutcome);
         return move.To is { } to
-            ? new(InjectionOutcome, to, reason, [InjectionLabel], null)
+            ? new(InjectionOutcome, to, reason, [InjectionLabel], null) { Summary = HumanBrief.Injection() }
             : new(null, null, move.Reason, [], null);
     }
 
@@ -194,11 +205,14 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
     /// The move when the ticket reached budgets.yml per_ticket_usd (ADR-040), before the stage's
     /// model runs: to needs-human, flagged <c>flag:budget-exceeded</c>, by <c>system</c>.
     /// </summary>
-    public IssueDecision OverBudget(string from, double spent, double limit)
+    public IssueDecision OverBudget(string from, double spent, double limit, string role)
     {
         var move = rules.Resolve(from, TransitionRules.SystemActor, Spend.TicketOutcome);
         return move.To is { } to
             ? new(Spend.TicketOutcome, to, $"the ticket's estimated spend {Usd(spent)} reached budgets.yml per_ticket_usd {Usd(limit)}", [BudgetLabel], null)
+            {
+                Summary = HumanBrief.OverBudget(role, spent, limit),
+            }
             : new(null, null, move.Reason, [], null);
     }
 
@@ -225,7 +239,7 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
     {
         var move = rules.Resolve(from, TransitionRules.SystemActor, NoOutputOutcome);
         return move.To is { } to
-            ? new(NoOutputOutcome, to, $"the {role} gave no valid output", [], null)
+            ? new(NoOutputOutcome, to, $"the {role} gave no valid output", [], null) { Summary = HumanBrief.NoOutput(role) }
             : new(null, null, move.Reason, [], null);
     }
 
@@ -310,6 +324,7 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
             Outcome = on,
             FromStatus = from,
             ToStatus = to,
+            Summary = decision.Summary is { } summary ? HumanBrief.Clean(summary) : null,
         });
     }
 

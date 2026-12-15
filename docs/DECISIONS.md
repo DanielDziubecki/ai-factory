@@ -1231,3 +1231,35 @@ Decision:
   CDN, the same CSP, token and four actions.
 Consequences: the page reads at a glance; the summary is pure code in `Dashboard`, tested like the
 rest of it.
+
+## ADR-051 Every wait for Daniel says why it stopped and what to decide, in the stage's own words — amends ADR-043, ADR-050
+Context: on 2026-12-15 Daniel said the page's "waits for you" items were no help: each showed the
+issue link and a command to paste, so learning what was asked meant opening GitHub and reading
+long comments: three rounds of critique tables on job-radar #10, a three-row critique on #11. The
+crux was in there, but only a model that had read the whole thread could say it in a few words,
+and nothing asked a model to.
+Decision:
+- The outputs that can send an issue to needs-human carry `brief`: at most 300 characters, two or
+  three plain sentences for Daniel saying why the work stops and exactly what decision or input
+  is needed. Required in `critique.schema.json` (spec and plan critic) and `review.schema.json`
+  when the verdict is `changes` or `escalate` (a `changes` may be the loop's last round), in
+  `development.schema.json`, `triage.schema.json` and `plan.schema.json` with an `escalation`,
+  and in `refined-spec.schema.json` with open questions. `_common.md` and each producing prompt
+  say what it holds; the critic and the reviewer name, with `changes`, the decision Daniel would
+  make if the round were the last. The issue comment shows it under the heading ("In short").
+- The move to needs-human records a `summary` in its event (`event.schema.json`, at most 500
+  characters, masked, one line): the stage's brief on an escalation; on rounds running out, the
+  factory's sentence (which round of which `loops` limit) followed by the last verdict's brief;
+  a fallback to the escalation's question when a model left `brief` out. Where no model answered
+  — no valid output (ADR-046), the ticket budget (ADR-040), the injection gate (ADR-024), the
+  factory's checks (ADR-026) — the sentence is the factory's own, from code (`HumanBrief`).
+- The page reads it from events.jsonl and shows it on each waiting item, above the commands, as
+  text. A move recorded before this ADR, or by a writer that records none (the merge gate), gets a
+  sentence from its outcome and recorded reason; a plan, an approved review, a held merge and a
+  closed issue left in flight (ADR-045) get theirs from code too. GitHub isn't read for it.
+Consequences: Daniel decides from the page and opens the issue only for the detail. The
+brief is model text, so it is treated like the rest: masked, one line, cut, never HTML; it can be
+wrong or vague, and the full comment stays one tap away. Model outputs grow by up to 300
+characters on the verdicts that need it; an output missing a required brief fails the schema and
+is retried like any other invalid output. Waits from before this change show the factory's
+generic sentence until their next move.
