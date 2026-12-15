@@ -17,6 +17,9 @@ public static class FactoryState
 
     public static string TickLockPath() => Path.Combine(StateDir(), "tick.lock");
 
+    /// <summary>Where `factory ui` leaves the pause and stops for the tick, and the tick what it runs (ADR-043).</summary>
+    public static string ControlPath() => Path.Combine(StateDir(), "control");
+
     /// <summary>The pushes the tick's brakes already sent, so each comes once (ADR-040).</summary>
     public static string BrakesPath() => Path.Combine(StateDir(), "brakes.json");
 
