@@ -10,7 +10,7 @@ using OpenTelemetry.Trace;
 namespace Factory.Cli;
 
 /// <summary>
-/// factory stage &lt;role&gt; --product &lt;name&gt; [--issue N] [--post] [--dry-run] [--root DIR]
+/// factory stage &lt;role&gt; --product &lt;name&gt; [--issue N] [--post] [--dry-run] [--started-by tick|human|command] [--job ID] [--root DIR]
 ///
 /// Runs one stage of the factory for a product (ADR-017): on the VPS, outside the sandbox; the
 /// model work inside the product's sandbox. --dry-run prints the prompt and Pi's arguments and
@@ -19,6 +19,7 @@ namespace Factory.Cli;
 /// is in a status the role moves from (transitions.yml); --post comments the result there and
 /// moves the label. A role with `input: pr` (the reviewer, ADR-030) works on the issue's open PR by
 /// the factory, in a worktree at the PR's head; --post comments the review on the PR and the issue.
+/// Its events share one job id (--job, else a new one) and say who started it (--started-by, else human; ADR-041).
 /// Exit 0 for a valid output (including a question for Daniel), 1 when a human
 /// has to look.
 /// </summary>
@@ -40,7 +41,8 @@ public static class StageCommand
                 ? number
                 : throw new ArgumentException("--issue must be a positive issue number")
             : 0;
-        var events = new EventLog(FactoryState.EventsPath());
+        // ADR-041: one job id for every event of this run; the tick passes its own, so its crash record joins them
+        var events = new EventLog(FactoryState.EventsPath()).For(EventLog.Job(o.GetValueOrDefault("job")), EventLog.Starter(o.GetValueOrDefault("started-by"), EventLog.ByHuman));
 
         using var http = new HttpClient();
         http.DefaultRequestHeaders.UserAgent.ParseAdd("ai-factory-stage-executor");

@@ -20,6 +20,9 @@ public static class FactoryState
     /// <summary>The pushes the tick's brakes already sent, so each comes once (ADR-040).</summary>
     public static string BrakesPath() => Path.Combine(StateDir(), "brakes.json");
 
+    /// <summary>The tick's log: cron's line appends to it (docs/SETUP.md), and so does a tick a command woke (ADR-041).</summary>
+    public static string TickLogPath() => Path.Combine(StateDir(), "tick.log");
+
     /// <summary>The executor's bare clones, where a developer's commits are checked and pushed from (ADR-026).</summary>
     public static string ReposPath() => Path.Combine(StateDir(), "repos");
 

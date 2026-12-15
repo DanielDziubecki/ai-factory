@@ -56,7 +56,9 @@ public static class RunView
         var started = DateTimeOffset.TryParse(Str(e, "ts"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var ts)
             ? ts.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture) : "?";
         return Line($"━━ {started} {Str(e, "product")} {issue}{Str(e, "role")}, {Str(e, "model")}, attempt {attempt.ToString(CultureInfo.InvariantCulture)}"
-            + (Str(e, "trace_id") is { } t ? $", trace {t}" : ""));
+            + (Str(e, "trace_id") is { } t ? $", trace {t}" : "")
+            + (Str(e, "started_by") is { } by ? $", started by {by}" : "")
+            + (Str(e, "revision") is { Length: >= 12 } rev ? $", revision {rev[..12]}" : ""));
     }
 
     /// <summary>What a tool call acts on: the command, the path or the pattern; else its arguments.</summary>

@@ -37,6 +37,19 @@ public sealed class EventReader(string path)
         return events;
     }
 
+    /// <summary>
+    /// A wait the tick journaled (ADR-041): a record that nothing ran and why, never a run, a move or
+    /// an outcome. Whatever asks "what happened last" or counts runs leaves these out.
+    /// </summary>
+    public static bool IsWait(JsonObject e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        return e["stage"]?.ToString() == Stages.Tick.WaitStage && e["outcome"]?.ToString() == Stages.Tick.Waits;
+    }
+
+    /// <summary>Every event but the tick's journaled waits: what ran, moved or was decided.</summary>
+    public IReadOnlyList<JsonObject> Done() => [.. All().Where(e => !IsWait(e))];
+
     public JsonObject? ByTrace(string traceId) => All().LastOrDefault(e => e["trace_id"]?.ToString() == traceId);
 
     public JsonObject? LastWithOutcome(params string[] outcomes) =>
@@ -81,5 +94,5 @@ public sealed class EventReader(string path)
     /// </summary>
     public bool WithinDailyRuns(int limit, DateTimeOffset now) =>
         limit <= 0 || Since(new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero))
-            .Count(e => e["model"] is JsonValue && e["outcome"]?.ToString() != "budget_exceeded") < limit;
+            .Count(e => e["model"] is JsonValue && e["outcome"]?.ToString() != "budget_exceeded" && !IsWait(e)) < limit;
 }

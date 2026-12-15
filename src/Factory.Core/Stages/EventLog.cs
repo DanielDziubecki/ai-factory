@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace Factory.Core.Stages;
@@ -6,6 +7,15 @@ namespace Factory.Core.Stages;
 /// <summary>One line of events.jsonl (factory/schemas/event.schema.json).</summary>
 public sealed record StageEvent
 {
+    /// <summary>The event's own id, made with the record (ADR-041): the same record appended twice is one line.</summary>
+    public string Id { get; init; } = NewId();
+
+    /// <summary>The job the event belongs to: every event of one stage run shares it (gate, run, move, crash; ADR-041).</summary>
+    public string? JobId { get; init; }
+
+    /// <summary>Who started the work: <see cref="EventLog.ByTick"/>, <see cref="EventLog.ByHuman"/> or <see cref="EventLog.ByCommand"/> (ADR-041).</summary>
+    public string? StartedBy { get; init; }
+
     public required DateTimeOffset Ts { get; init; }
     public required string Repo { get; init; }
     public required int Issue { get; init; }
@@ -33,19 +43,42 @@ public sealed record StageEvent
     /// <summary>The deterministic risk tier the merge gate computed.</summary>
     public string? RiskTier { get; init; }
 
-    /// <summary>Why the merge gate decided as it did, in the factory's words (never PR text).</summary>
+    /// <summary>Why the merge gate decided as it did, or why the tick let an issue wait, in the factory's words (never PR text).</summary>
     public string? Reason { get; init; }
 
     /// <summary>Jev's answer to the merge gate's questions, for the daily summary (ADR-013).</summary>
     public JevMergeRecord? Jev { get; init; }
+
+    /// <summary>The run's Revision: one sha256 over everything that shaped the model's run (ADR-041, <see cref="Stages.Revision"/>).</summary>
+    public string? Revision { get; init; }
+
+    /// <summary>The factory's git HEAD when the run started (ADR-041).</summary>
+    public string? FactorySha { get; init; }
+
+    /// <summary>What `pi --version` printed in the product's sandbox (ADR-041).</summary>
+    public string? PiVersion { get; init; }
+
+    /// <summary>A new id: a version 7 GUID, so ids sort by the time they were made.</summary>
+    public static string NewId() => Guid.CreateVersion7().ToString("D");
 }
 
 /// <summary>
 /// The factory's own record of what each stage did, appended on the VPS outside every sandbox,
-/// so no agent can change the log that records it (ADR-006, ADR-017).
+/// so no agent can change the log that records it (ADR-006, ADR-017). A log made with
+/// <see cref="For"/> writes for one job: each event it appends carries the job's id and who started
+/// it (ADR-041).
 /// </summary>
 public sealed class EventLog(string path)
 {
+    /// <summary>Started by the tick (cron, or a tick a command woke; ADR-041).</summary>
+    public const string ByTick = "tick";
+
+    /// <summary>Started by a human by hand (`factory stage …`).</summary>
+    public const string ByHuman = "human";
+
+    /// <summary>Started by a human's comment command (factory-commands.yml, `factory command`).</summary>
+    public const string ByCommand = "command";
+
     public static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
@@ -56,20 +89,89 @@ public sealed class EventLog(string path)
 
     public string Path { get; } = path;
 
-    public void Append(StageEvent e)
+    /// <summary>The job this log writes for: stamped on every event that names none.</summary>
+    public string? JobId { get; private init; }
+
+    /// <summary>Who started the work this log writes for: stamped on every event that names no one.</summary>
+    public string? StartedBy { get; private init; }
+
+    /// <summary>The same file, written for one job; a null keeps this log's value.</summary>
+    public EventLog For(string? jobId, string? startedBy) => new(Path) { JobId = jobId ?? JobId, StartedBy = startedBy ?? StartedBy };
+
+    /// <summary>A new job id: a version 7 GUID, so ids sort by the time they were made.</summary>
+    public static string NewJobId() => Guid.CreateVersion7().ToString("D");
+
+    /// <summary>The job id given (a GUID, as the tick passes it), or a new one when none is.</summary>
+    public static string Job(string? given) =>
+        given is null ? NewJobId()
+        : Guid.TryParseExact(given, "D", out var id) ? id.ToString("D")
+        : throw new ArgumentException($"--job must be a job id (a GUID), not '{given}'");
+
+    /// <summary>Who started the work, checked: one of tick, human or command; <paramref name="fallback"/> when none is given.</summary>
+    public static string Starter(string? given, string fallback) =>
+        given is null ? fallback
+        : given is ByTick or ByHuman or ByCommand ? given
+        : throw new ArgumentException($"--started-by must be {ByTick}, {ByHuman} or {ByCommand}, not '{given}'");
+
+    /// <summary>
+    /// Appends the event, stamped with this log's job and starter. False when an event with its id is
+    /// already in the log: an event written twice (a retried append) stays one line (ADR-041).
+    /// </summary>
+    public bool Append(StageEvent e)
     {
+        ArgumentNullException.ThrowIfNull(e);
         var dir = System.IO.Path.GetDirectoryName(Path);
         if (!string.IsNullOrEmpty(dir))
         {
             Directory.CreateDirectory(dir);
         }
 
-        var line = JsonSerializer.Serialize(e, Json) + "\n";
+        var stamped = e with { JobId = e.JobId ?? JobId, StartedBy = e.StartedBy ?? StartedBy };
+        var line = JsonSerializer.Serialize(stamped, Json) + "\n";
         lock (Writing)
         {
             // stages that run at once (ADR-034) append from several threads; one line at a time
+            if (Contains(stamped.Id))
+            {
+                return false;
+            }
+
             File.AppendAllText(Path, line);
+            return true;
         }
+    }
+
+    /// <summary>True when a line of the log is the event with this id.</summary>
+    public bool Contains(string id)
+    {
+        if (!File.Exists(Path))
+        {
+            return false;
+        }
+
+        // a cheap text test first, confirmed by reading the line: the text inside another field never counts
+        var needle = "\"id\":" + JsonSerializer.Serialize(id);
+        foreach (var line in File.ReadLines(Path))
+        {
+            if (!line.Contains(needle, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            try
+            {
+                if (JsonNode.Parse(line) is JsonObject o && o["id"]?.ToString() == id)
+                {
+                    return true;
+                }
+            }
+            catch (JsonException)
+            {
+                // a broken line holds no event
+            }
+        }
+
+        return false;
     }
 }
 

@@ -553,6 +553,15 @@ gh variable set FACTORY_HUMANS --repo DanielDziubecki/job-radar --body '["Daniel
    factory-tick → **Run workflow**. Its log is the tick's output. GitHub turns schedules off after
    60 days without commits; running it by hand turns them back on.
 
+A command that moved a label wakes the tick at once (ADR-041): `factory command` starts
+`factory tick --apply --started-by command` in the background, with its output in
+`~/.local/state/factory/tick.log` like cron's. If a tick already runs, the new one does nothing
+and the running one sees the move within a minute. `--no-wake` turns it off for one call.
+
+Which instructions a run had: its event's `revision` (also in its Langfuse trace and its file in
+`runs/`). `dotnet run --project src/Factory.Cli -- revision --role developer` prints the hash the
+factory holds now and its parts; a different hash means a prompt, skill, schema or config changed.
+
 ## 14. You: the injection gate (Phase 2 step 3, ADR-024)
 
 Before any issue stage runs a model, Jev reads everything that model would read and says whether
