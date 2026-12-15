@@ -506,6 +506,76 @@ public sealed class TicketBudgetTests : IDisposable
         "{\"title\":\"t\",\"body\":\"b\",\"state\":\"OPEN\",\"labels\":[{\"name\":\"status:" + status + "\"}],\"comments\":" + comments + ",\"author\":{\"login\":\"someone\"}}";
 }
 
+public sealed class NoOutputTests : IDisposable
+{
+    private static readonly FactoryPaths Paths = FactoryPaths.Discover(AppContext.BaseDirectory);
+    private static readonly TransitionRules Rules = TransitionRules.Load(Paths);
+    private readonly string _tmp = Directory.CreateTempSubdirectory("factory-no-output-").FullName;
+
+    public void Dispose() => Directory.Delete(_tmp, recursive: true);
+
+    private IssueStage Stage(IGh gh) => new(Rules, IssueStageTests.Loops, gh, new EventLog(Path.Combine(_tmp, "events.jsonl")));
+
+    [Theory]
+    [InlineData("refining")]
+    [InlineData("critique")]
+    [InlineData("in-dev")]
+    [InlineData("in-review")]
+    public void A_stage_with_no_valid_output_takes_the_issue_to_a_human_from_every_status_a_stage_works_on(string from)
+    {
+        var decision = Stage(new PostedCommentTests.Gh()).NoOutput(from, "refiner");
+
+        Assert.Equal((IssueStage.NoOutputOutcome, "needs-human"), (decision.On, decision.To));
+        Assert.Empty(decision.Flags);
+    }
+
+    [Fact]
+    public void Only_the_system_moves_on_no_output_and_never_from_a_human_s_status()
+    {
+        Assert.Null(Stage(new PostedCommentTests.Gh()).NoOutput("needs-human", "refiner").To);
+        Assert.Null(Stage(new PostedCommentTests.Gh()).NoOutput("planned", "refiner").To);
+        Assert.Null(Rules.Resolve("refining", "refiner", IssueStage.NoOutputOutcome).To);
+    }
+
+    [Theory]
+    [InlineData("no valid output after 2 attempts: /problem: maxLength", false)]
+    [InlineData("pi exited 1: boom", false)]
+    [InlineData(null, false)]
+    [InlineData("pi's provider stopped with error: status 429", true)]
+    [InlineData("Rate limit reached", true)]
+    [InlineData("usage limit for this month", true)]
+    public void A_throttled_run_retries_by_itself_any_other_failure_waits_for_a_human(string? error, bool throttled) =>
+        Assert.Equal(throttled, Tick.IsThrottledError(error));
+
+    [Fact]
+    public void The_comment_shows_the_executor_s_error_cut_and_without_a_fence_it_could_close()
+    {
+        var error = "no valid output: `x`\n" + new string('a', IssueStage.NoOutputReasonLimit + 50);
+
+        var comment = IssueStage.NoOutputComment("refiner", error);
+
+        Assert.Contains("### ⏹️ The refiner gave no valid output", comment, StringComparison.Ordinal);
+        Assert.Contains("no valid output: 'x' ", comment, StringComparison.Ordinal);
+        Assert.Contains("…`", comment, StringComparison.Ordinal);
+        Assert.DoesNotContain(new string('a', IssueStage.NoOutputReasonLimit), comment, StringComparison.Ordinal);
+        Assert.Contains("`/answer <what to change>`", comment, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_stop_is_a_comment_a_move_and_an_event_answer_returns_to()
+    {
+        var gh = new PostedCommentTests.Gh(TicketBudgetTests.IssueStageTestsJson("refining"));
+        var stage = Stage(gh);
+        var events = new EventLog(Path.Combine(_tmp, "events.jsonl"));
+
+        await stage.ApplyAsync("o/shop", 10, "refiner", "refining", stage.NoOutput("refining", "refiner"),
+            IssueStage.NoOutputComment("refiner", "no valid output after 2 attempts: /problem: maxLength"), CancellationToken.None, actor: TransitionRules.SystemActor);
+
+        Assert.Contains("/problem: maxLength", gh.Stdins[1], StringComparison.Ordinal);
+        Assert.Equal("refining", new EventReader(events.Path).OriginOf("o/shop", 10));   // /answer goes back to refining
+    }
+}
+
 public sealed class PostedCommentTests : IDisposable
 {
     private static readonly FactoryPaths Paths = FactoryPaths.Discover(AppContext.BaseDirectory);

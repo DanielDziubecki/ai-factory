@@ -1137,3 +1137,21 @@ Decision:
 Consequences: merging a factory PR moves its issue on whatever happened just before; an issue
 closed by hand in flight is visible instead of silently blocking the plan. The page makes one more
 GitHub read every 30 seconds.
+
+## ADR-046 A stage with no valid output takes its issue to needs-human — amends ADR-038, ADR-041
+Context: on 2026-12-15 the refiner on job-radar #10 gave a spec whose `problem` broke the schema's
+length limit, twice. The run ended `needs_human`, but nothing moved: the issue stayed
+`status:refining`, and the tick logged "run `factory stage refiner` by hand" every round. No label,
+no comment, and `factory ui` showed nothing waiting for Daniel, while #10 held a `wip_refining`
+slot.
+Decision:
+- A stage run on an issue that ends with no valid output, for any reason other than the provider's
+  rate or usage limit, moves the issue to `needs-human` by `system` on `no_output`, from
+  `refining`, `critique`, `in-dev` or `in-review`. The comment shows the executor's own error
+  (masked, cut to 500 characters, never the model's answer) and how to go on: `/answer` returns the
+  issue to its origin and the stage runs again; `/reject` ends it. The push goes out as before.
+- A throttled run (429, rate or usage limit) keeps ADR-038: it retries by itself after the pause.
+- Without `--post` the stage only says what it would do. The tick's "run it by hand" wait stays for
+  runs made without `--post`.
+Consequences: a broken stage stops in a status the page, the board and the phone all show, with
+the reason on the issue; Daniel can send it back without the CLI.

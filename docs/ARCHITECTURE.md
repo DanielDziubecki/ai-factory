@@ -104,8 +104,8 @@ Cap: `budgets.yml: proposals_per_day`.
   looks again and starts what is next. A status label a half-done move lost comes back from the event log
   first (ADR-037). A run the provider throttled, or a stage that crashed, runs again after a
   pause; a crash is an event and one push (ADR-038). A wait that outlasts the tick (a human, a pause,
-  a config problem) goes into the event log once per reason, as `stage: tick`, `outcome: waits` (ADR-041). One tick at a time, within the daily run limit. An issue whose last run of that role failed waits for a
-  human, and so does one whose review approved: it waits for the merge. Each round, for a product
+  a config problem) goes into the event log once per reason, as `stage: tick`, `outcome: waits` (ADR-041). One tick at a time, within the daily run limit. An issue whose last run of that role failed (without `--post`; with it, the issue moves to
+  `needs-human` on `no_output`, ADR-046) waits for a human, and so does one whose review approved: it waits for the merge. Each round, for a product
   attention.yml lets merge without Daniel, the merge gate (ADR-035, §3.6).
 * The tick's brakes (ADR-040) are code, read from the event log's `cost_usd` and outcomes. At
   `budgets.yml monthly_usd` (all products, one UTC month), or above `circuit_breakers.stage_failure_rate_1h`

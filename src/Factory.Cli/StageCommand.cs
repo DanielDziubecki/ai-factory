@@ -259,6 +259,13 @@ public static class StageCommand
         if (result.Output is null)
         {
             Console.Error.WriteLine($"needs a human: {result.Error}");
+            // ADR-046: a run with no valid output takes the issue to needs-human with a comment, so it
+            // doesn't sit in its status; a 429 doesn't, it retries by itself after the pause (ADR-038)
+            if (issueStage is not null && status is not null && !Tick.IsThrottledError(result.Error))
+            {
+                await StopForNoOutputAsync(issueStage, request, status, result.Error, o.ContainsKey("post"), cancellationToken);
+            }
+
             // the diagnosis comes from the executor's own result: instant, and it doesn't wait for
             // Langfuse to ingest the trace (ADR-020); `factory diagnose --trace` reads Langfuse later
             await FactoryState.NotifyAsync(notifier, Diagnosis.FromResult(request, result, model).ToNotification(
@@ -359,6 +366,31 @@ public static class StageCommand
         var stopped = new Diagnosis(request.Product.Name, repo, request.Role, IssueStage.InjectionOutcome, null, verdict.Model ?? "jev", verdict.Reason, null, null, null, null, []);
         await FactoryState.NotifyAsync(notifier, stopped.ToNotification(link, request.Issue, request.Title), Console.Error, cancellationToken);
         return 0;
+    }
+
+    /// <summary>
+    /// A stage gave no valid output (ADR-046): shown (without --post), or a comment with the executor's
+    /// error and the move to needs-human by <c>system</c>. The push goes out from the caller.
+    /// </summary>
+    private static async Task StopForNoOutputAsync(IssueStage stage, StageRequest request, string from, string? error,
+        bool post, CancellationToken cancellationToken)
+    {
+        var repo = request.Product.MainRepo;
+        var decision = stage.NoOutput(from, request.Role);
+        if (decision.To is not { } to)
+        {
+            Console.Error.WriteLine($"no valid output, but transitions.yml has no move for it: {decision.Reason}");
+            return;
+        }
+
+        if (!post)
+        {
+            Console.Error.WriteLine($"with --post: comment on {repo}#{request.Issue}, status:{from} → status:{to}");
+            return;
+        }
+
+        await stage.ApplyAsync(repo, request.Issue, request.Role, from, decision, IssueStage.NoOutputComment(request.Role, error), cancellationToken, actor: TransitionRules.SystemActor);
+        Console.Error.WriteLine($"{repo}#{request.Issue}: commented, status:{from} → status:{to}");
     }
 
     /// <summary>
