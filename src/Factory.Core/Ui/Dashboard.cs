@@ -356,7 +356,13 @@ public static class Dashboard
             ("injection_gate", _) => $"the injection gate: {outcome}",
             ("schedule", _) => "the scheduler picked it up",
             ("merge", "pr_merged") => $"{pr} was merged",
+            ("command", _) when e["started_by"]?.ToString() == EventLog.ByUi => $"you decided /{outcome} in the panel's chat",
             ("command", _) => $"{actor} typed /{outcome}",
+            (Chat.IssueChat.Role, Chat.IssueChat.Replied) => "the issue chat answered you",
+            (Chat.IssueChat.Role, Chat.IssueChat.Failed) => "the issue chat gave no answer" + (text is null ? "" : ": " + text),
+            (Chat.IssueChat.Role, Chat.IssueChat.Refused) => "a chat turn didn't run" + (text is null ? "" : ": " + text),
+            (Chat.IssueChat.Role, _) when outcome.StartsWith(Chat.IssueChat.GatePrefix, StringComparison.Ordinal) =>
+                $"the issue chat's injection gate: {outcome[Chat.IssueChat.GatePrefix.Length..]}",
             (Spend.TickStage, _) => "the tick: " + (text ?? outcome),
             (_, "done") => $"{who} finished",
             (_, "pr_opened") => $"{who} opened {pr}",

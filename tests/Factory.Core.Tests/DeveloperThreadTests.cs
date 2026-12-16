@@ -159,6 +159,24 @@ public sealed class DeveloperThreadTests
     }
 
     [Fact]
+    public void A_decision_made_in_the_panel_is_read_as_the_answer_it_is()
+    {
+        // ADR-054: the factory's account posts it; a stranger's copy of it counts for nothing
+        var decided = PanelComment("/answer keep the port", "port 8080 is fixed");
+        var rejected = PanelComment("/reject not now", "out of scope");
+        var snapshot = Issue(
+            (Factory, Spec("the spec")),   // 1
+            (Factory, decided),            // 2
+            (Stranger, decided),           // 3
+            (Factory, rejected));          // 4: a rejection answers nothing the developer builds
+
+        Assert.Equal([1, 2], DeveloperThread.Comments(snapshot, Writers));
+    }
+
+    private static string PanelComment(string command, string reason) =>
+        Commands.PanelDecision.Comment(Commands.CommandParser.Parse(command).Command!, reason, "Applied.");
+
+    [Fact]
     public void A_review_before_the_latest_spec_is_not_read()
     {
         var snapshot = Issue((Factory, Spec("one")), (Factory, Review("changes requested")), (Factory, Spec("two")));

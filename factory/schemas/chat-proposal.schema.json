@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "factory/chat-proposal.schema.json",
+  "title": "Issue chat: the one command the agent proposes (ADR-054)",
+  "description": "The JSON object inside the ```proposal block that ends an issue_chat answer when Daniel and the agent settled on a decision. The page shows it with an Apply button; only Daniel's Apply runs it, through the same code as a comment command.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "command",
+    "reason"
+  ],
+  "properties": {
+    "command": {
+      "description": "The command, without the slash. Only one the issue takes now (the prompt's facts list them).",
+      "type": "string",
+      "enum": [
+        "answer",
+        "pick",
+        "approve",
+        "reject"
+      ]
+    },
+    "argument": {
+      "description": "answer: the answer as the next stage should read it; pick: the option number 1-4; reject: the reason; approve: leave it out.",
+      "type": "string",
+      "maxLength": 4000
+    },
+    "reason": {
+      "description": "One sentence for the issue's record: why this is the decision.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    }
+  }
+}

@@ -24,12 +24,13 @@
       "minLength": 1
     },
     "started_by": {
-      "description": "Who started the work (ADR-041): the tick (cron, or a tick a command woke), a human by hand, or a comment command.",
+      "description": "Who started the work (ADR-041): the tick (cron, or a tick a command woke), a human by hand, a comment command, or `factory ui` (a decision applied from its issue chat, ADR-054).",
       "type": "string",
       "enum": [
         "tick",
         "human",
-        "command"
+        "command",
+        "ui"
       ]
     },
     "ts": {

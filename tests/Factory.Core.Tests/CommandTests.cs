@@ -310,6 +310,83 @@ public sealed class CommandHandlerTests : IDisposable
         Assert.Contains("refining", gh.Reply, StringComparison.Ordinal);
     }
 
+    // ---- ADR-054: Apply in `factory ui`'s issue chat runs the same code as a comment command
+
+    private async Task<CommandDecision> Panel(FakeGh gh, string body, string reason = "The blocker is already fixed on main.", bool apply = true) =>
+        await new CommandHandler(Rules, new HashSet<string>(), Events().For("job-ui", EventLog.ByUi), gh)
+            .HandleAsync(new CommandRequest("o/shop", 7, TransitionRules.HumanActor, body, CommandVia.Panel, reason), apply, CancellationToken.None);
+
+    [Fact]
+    public async Task A_decision_from_the_panel_moves_the_label_like_a_comment_and_says_so_on_the_issue()
+    {
+        Escalated(7, "critique");
+        var gh = new FakeGh("status:needs-human");
+
+        var d = await Panel(gh, "/answer Use the existing limiter.\nNo new dependency.");
+
+        Assert.Equal(CommandStatus.Applied, d.Status);
+        Assert.Equal("refining", d.To);
+        Assert.Equal(["issue", "edit", "7", "--repo", "o/shop", "--remove-label", "status:needs-human", "--add-label", "status:refining"], gh.Calls.Single(c => c[1] == "edit"));
+        var e = LoggedEvents().Last();
+        Assert.Equal("command", e["stage"]!.GetValue<string>());
+        Assert.Equal("human", e["actor"]!.GetValue<string>());
+        Assert.Equal("ui", e["started_by"]!.GetValue<string>());
+        Assert.Equal("refining", e["to_status"]!.GetValue<string>());
+        Assert.DoesNotContain("limiter", File.ReadAllText(Events().Path), StringComparison.Ordinal);
+
+        // one comment: the decision, its reason and text, and the move; never a command itself
+        Assert.Single(gh.Calls, c => c[1] == "comment");
+        var reply = gh.Reply!;
+        Assert.StartsWith(PanelDecision.Heading, reply, StringComparison.Ordinal);
+        Assert.Contains("Command: /answer", reply, StringComparison.Ordinal);
+        Assert.Contains("Reason: The blocker is already fixed on main.", reply, StringComparison.Ordinal);
+        Assert.Contains("> Use the existing limiter.\n> No new dependency.", reply, StringComparison.Ordinal);
+        Assert.Contains("status:needs-human → status:refining", reply, StringComparison.Ordinal);
+        Assert.Contains("ADR-054", reply, StringComparison.Ordinal);
+        Assert.Null(CommandParser.Parse(reply).Command);
+        Assert.Equal(CommandKind.Answer, PanelDecision.KindOf(reply));
+        Assert.Equal("you decided /answer in the panel's chat (needs-human → refining)", Ui.Dashboard.Say(e));
+    }
+
+    [Fact]
+    public async Task The_panel_keeps_every_rule_a_comment_has()
+    {
+        Escalated(7, "refining");
+        var gh = new FakeGh("status:needs-human");
+
+        var d = await Panel(gh, "/approve");   // a refiner's question can't be approved away
+
+        Assert.Equal(CommandStatus.Rejected, d.Status);
+        Assert.False(gh.Edited);
+        Assert.DoesNotContain(gh.Calls, c => c[1] == "comment");   // the page shows a refusal; the issue gets nothing
+        Assert.DoesNotContain(LoggedEvents(), e => e["stage"]?.GetValue<string>() == "command");
+
+        var moving = new FakeGh("status:in-review");
+        Assert.Equal(CommandStatus.Rejected, (await Panel(moving, "/answer x")).Status);
+        Assert.False(moving.Edited);
+    }
+
+    [Fact]
+    public async Task The_panel_decides_only_as_human()
+    {
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            new CommandHandler(Rules, Humans, Events(), new FakeGh("status:needs-human"))
+                .HandleAsync(new CommandRequest("o/shop", 7, "daniel", "/reject no", CommandVia.Panel), true, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_comment_by_human_is_still_checked_against_FACTORY_HUMANS()
+    {
+        // `human` isn't a login anyone can claim on GitHub: a comment never gets the panel's way in
+        Escalated(7, "critique");
+        var gh = new FakeGh("status:needs-human");
+
+        var d = await new CommandHandler(Rules, Humans, Events(), gh).HandleAsync(new CommandRequest("o/shop", 7, "human", "/approve"), true, CancellationToken.None);
+
+        Assert.Equal(CommandStatus.Ignored, d.Status);
+        Assert.Empty(gh.Calls);
+    }
+
     [Fact]
     public async Task After_the_answer_the_origin_is_gone()
     {
