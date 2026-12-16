@@ -5,7 +5,7 @@ using Factory.Core.Notify;
 namespace Factory.Core.Stages;
 
 /// <summary>
-/// Why an issue stopped for Daniel and what Daniel has to decide, in two or three sentences (ADR-051).
+/// Why an issue stopped for Daniel and what Daniel has to decide, in two or three sentences (ADR-052).
 /// A stage that sends the work to a human writes its own <c>brief</c> in its structured output;
 /// where no model answered (no valid output, the budget or the injection gate stopped it, the
 /// factory's checks failed) the sentence is the factory's own, from code. The move to needs-human
@@ -24,7 +24,7 @@ public static class HumanBrief
     public const int ReasonMax = 160;
 
     /// <summary>
-    /// The output's own brief; for an output without one (made before ADR-051, or a model that left
+    /// The output's own brief; for an output without one (made before ADR-052, or a model that left
     /// it out where the schema doesn't ask for it), its escalation's question. Null when it has neither.
     /// </summary>
     public static string? Of(JsonObject? output)
@@ -66,7 +66,7 @@ public static class HumanBrief
         $"This ticket's stages cost an estimated {Usd(spent)}, which reached budgets.yml per_ticket_usd {Usd(limit)}, so the {Name(role)} didn't run. "
         + $"Decide whether it is worth another {Usd(limit)} (/answer) or should end (/reject).";
 
-    /// <summary>The same, for a move recorded without the amounts (before ADR-051).</summary>
+    /// <summary>The same, for a move recorded without the amounts (before ADR-052).</summary>
     public static string OverBudget(string role) =>
         $"This ticket's stages reached budgets.yml per_ticket_usd, so the {Name(role)} didn't run. "
         + "Decide whether it is worth another budget (/answer) or should end (/reject).";

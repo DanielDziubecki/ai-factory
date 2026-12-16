@@ -229,7 +229,7 @@ arrives within `escalation_default_after_hours` (only for non-critical questions
 risk merges never default to yes).
 Every output that sends work to a human also gives `brief`: two or three sentences on why it
 stopped and what to decide, which the move to needs-human records as the event's `summary` and
-`factory ui` shows on the waiting item (ADR-051).
+`factory ui` shows on the waiting item (ADR-052).
 
 Human answers by commenting on the issue (from the GitHub mobile app):
 * `/approve`, `/reject <reason>`, `/answer <text>`, `/pick <n>`.

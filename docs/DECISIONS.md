@@ -1232,7 +1232,7 @@ Decision:
 Consequences: the page reads at a glance; the summary is pure code in `Dashboard`, tested like the
 rest of it.
 
-## ADR-051 Every wait for Daniel says why it stopped and what to decide, in the stage's own words — amends ADR-043, ADR-050
+## ADR-052 Every wait for Daniel says why it stopped and what to decide, in the stage's own words — amends ADR-043, ADR-050
 Context: on 2026-12-15 Daniel said the page's "waits for you" items were no help: each showed the
 issue link and a command to paste, so learning what was asked meant opening GitHub and reading
 long comments: three rounds of critique tables on job-radar #10, a three-row critique on #11. The

@@ -15,7 +15,7 @@ public sealed record IssueComment(string Author, string Body, string? Url = null
 /// Where a stage result moves an issue: the outcome it moves on, the status (null when there is
 /// no move, with the reason), the flags to add, and a note for the comment when the factory itself
 /// changed the move. A move to needs-human carries its <see cref="Summary"/>: why the work stopped
-/// and what Daniel decides (ADR-051), which the move's event records for the page.
+/// and what Daniel decides (ADR-052), which the move's event records for the page.
 /// </summary>
 public sealed record IssueDecision(string? On, string? To, string Reason, IReadOnlyList<string> Flags, string? Note)
 {

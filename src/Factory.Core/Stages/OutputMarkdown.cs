@@ -266,7 +266,7 @@ public static class OutputMarkdown
         }
     }
 
-    /// <summary>The output's <c>brief</c> (ADR-051), on one line under the heading: the crux before the tables.</summary>
+    /// <summary>The output's <c>brief</c> (ADR-052), on one line under the heading: the crux before the tables.</summary>
     private static void Brief(StringBuilder sb, JsonObject output)
     {
         if (S(output, "brief").Trim() is { Length: > 0 } brief)

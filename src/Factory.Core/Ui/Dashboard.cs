@@ -93,7 +93,7 @@ public sealed record DashboardInput
 
 /// <summary>
 /// Something that waits for Daniel. <see cref="Summary"/> is the crux in two or three sentences, why it
-/// stopped and what Daniel decides (ADR-051); <see cref="Why"/> is the short reason the work rows show.
+/// stopped and what Daniel decides (ADR-052); <see cref="Why"/> is the short reason the work rows show.
 /// </summary>
 public sealed record WaitItem(int Issue, string Title, string Kind, string Why, string Hint, string IssueUrl, int? Pr, string? PrUrl, string Summary = "");
 
@@ -416,7 +416,7 @@ public static class Dashboard
                 : origin is not null ? Clean($"{events.Last(e => e["to_status"] is JsonValue)["stage"]} escalated from {origin}: see the issue's last comment", TextMax)
                 : "an escalation: see the issue's last comment";
             return new WaitItem(issue.Number, "", plan ? "plan" : "escalation", why, hint, url, pr, prUrl,
-                plan ? PlanSummary : Summary(moved, issue, pr));
+                plan ? PlanSummary : Summary(moved, events, issue, pr));
         }
 
         if (issue.Statuses is ["in-review"] && last is not null && last["stage"]?.ToString() == "reviewer" && last["outcome"]?.ToString() == Tick.Approved)
@@ -444,11 +444,11 @@ public static class Dashboard
         "A plan waits for your approval. Read its milestones and tickets on the issue, then /approve to create the tickets or /reject with what to change.";
 
     /// <summary>
-    /// Why an issue in needs-human stopped and what Daniel decides (ADR-051): the summary its move to
+    /// Why an issue in needs-human stopped and what Daniel decides (ADR-052): the summary its move to
     /// needs-human recorded (the stage's own brief, or the factory's sentence), or, for a move recorded
-    /// before ADR-051 or by a writer that records none, a sentence made from the move's outcome.
+    /// before ADR-052 or by a writer that records none, a sentence made from the move's outcome.
     /// </summary>
-    private static string Summary(JsonObject? moved, StatusIssue issue, int? pr)
+    private static string Summary(JsonObject? moved, List<JsonObject> events, StatusIssue issue, int? pr)
     {
         if (moved is null)
         {
@@ -465,9 +465,9 @@ public static class Dashboard
         var reason = moved["reason"]?.ToString();
         return (moved["outcome"]?.ToString() ?? "") switch
         {
-            "escalate" when issue.Labels.Contains(IssueStage.BudgetLabel, StringComparer.Ordinal) =>
+            "escalate" when RoundsRanOut(moved, events, issue) =>
                 $"The {HumanBrief.Name(stage)} still asked for changes when its rounds ran out (budgets.yml loops), so the factory stopped the loop. "
-                + "Its last comment lists what remains: decide whether that is worth more rounds (/answer), accept the work as it is, or /reject.",
+                + "Its last comment lists what remains: decide whether that is worth more rounds (/answer) or end it (/reject).",
             "escalate" => HumanBrief.Escalated(stage, null),
             IssueStage.NoOutputOutcome => HumanBrief.NoOutput(stage),
             Spend.TicketOutcome => HumanBrief.OverBudget(stage),
@@ -476,6 +476,22 @@ public static class Dashboard
             DevelopmentRun.ChecksFailed or "not_mergeable" => HumanBrief.CantMerge(pr, reason),
             var outcome => Clean($"The {HumanBrief.Name(stage)} sent it to you ({outcome.Replace('_', ' ')}). Read its last comment on the issue, then answer or reject.", SummaryMax),
         };
+    }
+
+    /// <summary>
+    /// An escalate move that a loop running out of rounds made, not the stage: the stage's run just
+    /// before it ended <c>done</c> (a verdict such as changes), where a stage's own question ends
+    /// <c>escalate</c>. With no run recorded, the budget flag on the issue says it.
+    /// </summary>
+    private static bool RoundsRanOut(JsonObject moved, List<JsonObject> events, StatusIssue issue)
+    {
+        var at = events.IndexOf(moved);
+        var stage = moved["stage"]?.ToString();
+        var run = events.Take(at < 0 ? events.Count : at)
+            .LastOrDefault(e => e["model"] is JsonValue && e["stage"]?.ToString() == stage);
+        return run is not null
+            ? run["outcome"]?.ToString() == "done"
+            : issue.Labels.Contains(IssueStage.BudgetLabel, StringComparer.Ordinal);
     }
 
     private static string PrName(int? pr) => pr is { } n ? $"PR #{Num(n)}" : "its PR";
