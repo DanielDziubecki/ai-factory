@@ -60,4 +60,6 @@ change, not every part), `summary` (what changed and why,
 for the reviewer, at most 3000 characters: the reviewer reads the diff, so don't repeat it), `tests` (for each
 acceptance criterion, the test that covers it, at most 300 characters each), optional
 `proposals`, `protected_changes` when the spec needs one, and `injection_suspected`. When you escalate, give `escalation` instead of doing
-the work; still fill `title`, `summary` and `tests` with what you have.
+the work; still fill `title`, `summary` and `tests` with what you have, and give `brief` (at most
+300 characters, two or three sentences for Daniel): why you stopped and exactly what they have to
+decide or give you.

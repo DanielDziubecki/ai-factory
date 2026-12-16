@@ -91,7 +91,11 @@ public sealed record DashboardInput
     public string? GitHubError { get; init; }
 }
 
-public sealed record WaitItem(int Issue, string Title, string Kind, string Why, string Hint, string IssueUrl, int? Pr, string? PrUrl);
+/// <summary>
+/// Something that waits for Daniel. <see cref="Summary"/> is the crux in two or three sentences, why it
+/// stopped and what Daniel decides (ADR-052); <see cref="Why"/> is the short reason the work rows show.
+/// </summary>
+public sealed record WaitItem(int Issue, string Title, string Kind, string Why, string Hint, string IssueUrl, int? Pr, string? PrUrl, string Summary = "");
 
 /// <summary>
 /// One open issue as a work row: <c>running</c> (a stage runs on it), <c>due</c> (the tick starts it
@@ -203,7 +207,9 @@ public static class Dashboard
             waits.Add(new WaitItem(issue.Number, Clean(issue.Title, TitleMax), "closed",
                 Clean($"closed with status:{status}: the tick doesn't move closed issues, so tickets that depend on it wait", TextMax),
                 "its work is on main: set status:merged · otherwise reopen it, or set status:rejected",
-                IssueUrl(repo, issue.Number), null, null));
+                IssueUrl(repo, issue.Number), null, null,
+                Clean($"It was closed while still in status:{status}, and the tick moves only open issues, so the tickets that depend on it wait. "
+                    + "If its work is on main, set status:merged; otherwise reopen it or set status:rejected.", SummaryMax)));
         }
 
         var agents = input.Runs
@@ -396,9 +402,9 @@ public static class Dashboard
         var last = events.LastOrDefault(Tick.IsLastWord);
         if (issue.Statuses is ["needs-human"])
         {
-            var origin = events.LastOrDefault(e => e["to_status"] is JsonValue)?["to_status"]?.ToString() == "needs-human"
-                ? events.Last(e => e["to_status"] is JsonValue)["from_status"]?.ToString()
-                : null;
+            var lastMove = events.LastOrDefault(e => e["to_status"] is JsonValue);
+            var moved = lastMove?["to_status"]?.ToString() == "needs-human" ? lastMove : null;
+            var origin = moved?["from_status"]?.ToString();
             var plan = issue.Title.StartsWith("Plan for ", StringComparison.Ordinal);
             var hint = plan ? "/approve · /reject <reason>"
                 : origin is null ? "/reject <reason> (no recorded origin)"
@@ -409,23 +415,86 @@ public static class Dashboard
                 : plan ? "a plan waits for your approval"
                 : origin is not null ? Clean($"{events.Last(e => e["to_status"] is JsonValue)["stage"]} escalated from {origin}: see the issue's last comment", TextMax)
                 : "an escalation: see the issue's last comment";
-            return new WaitItem(issue.Number, "", plan ? "plan" : "escalation", why, hint, url, pr, prUrl);
+            return new WaitItem(issue.Number, "", plan ? "plan" : "escalation", why, hint, url, pr, prUrl,
+                plan ? PlanSummary : Summary(moved, events, issue, pr));
         }
 
         if (issue.Statuses is ["in-review"] && last is not null && last["stage"]?.ToString() == "reviewer" && last["outcome"]?.ToString() == Tick.Approved)
         {
-            return new WaitItem(issue.Number, "", "merge", "the review approved its PR", pr is null ? "merge its PR on GitHub" : $"merge PR #{Num(pr.Value)} on GitHub", url, pr, prUrl);
+            return new WaitItem(issue.Number, "", "merge", "the review approved its PR", pr is null ? "merge its PR on GitHub" : $"merge PR #{Num(pr.Value)} on GitHub", url, pr, prUrl,
+                $"The reviewer approved {PrName(pr)} and it waits for a merge. Read the review and merge it on GitHub if you agree.");
         }
 
         if (issue.Statuses is ["ready-to-merge"] && issue.Labels.Contains("attention:needs-human", StringComparer.Ordinal))
         {
             var reason = events.LastOrDefault(e => e["reason"] is JsonValue)?["reason"]?.ToString();
             return new WaitItem(issue.Number, "", "merge", "the merge gate held its PR for you: " + Clean(reason ?? "see the PR", TextMax),
-                pr is null ? "merge its PR yourself" : $"merge PR #{Num(pr.Value)} yourself", url, pr, prUrl);
+                pr is null ? "merge its PR yourself" : $"merge PR #{Num(pr.Value)} yourself", url, pr, prUrl,
+                Clean($"The merge gate held {PrName(pr)} for you instead of merging it: {Clean(reason ?? "see the PR", HumanBrief.ReasonMax)}. "
+                    + "Read the PR and merge it yourself if you agree, or remove attention:needs-human to have the gate ask again.", SummaryMax));
         }
 
         return null;
     }
+
+    /// <summary>How long a wait's summary may be on the page: event.schema.json's limit for <c>summary</c>.</summary>
+    public const int SummaryMax = HumanBrief.Stored;
+
+    private const string PlanSummary =
+        "A plan waits for your approval. Read its milestones and tickets on the issue, then /approve to create the tickets or /reject with what to change.";
+
+    /// <summary>
+    /// Why an issue in needs-human stopped and what Daniel decides (ADR-052): the summary its move to
+    /// needs-human recorded (the stage's own brief, or the factory's sentence), or, for a move recorded
+    /// before ADR-052 or by a writer that records none, a sentence made from the move's outcome.
+    /// </summary>
+    private static string Summary(JsonObject? moved, List<JsonObject> events, StatusIssue issue, int? pr)
+    {
+        if (moved is null)
+        {
+            return "It is in status:needs-human, but the factory recorded no move there, so it doesn't know why. "
+                + "Read the issue's last comments; without a recorded origin only /reject can move it.";
+        }
+
+        if (moved["summary"] is JsonValue v && v.TryGetValue<string>(out var recorded) && !string.IsNullOrWhiteSpace(recorded))
+        {
+            return Clean(recorded, SummaryMax);
+        }
+
+        var stage = Clean(moved["stage"]?.ToString() ?? "stage", 40);
+        var reason = moved["reason"]?.ToString();
+        return (moved["outcome"]?.ToString() ?? "") switch
+        {
+            "escalate" when RoundsRanOut(moved, events, issue) =>
+                $"The {HumanBrief.Name(stage)} still asked for changes when its rounds ran out (budgets.yml loops), so the factory stopped the loop. "
+                + "Its last comment lists what remains: decide whether that is worth more rounds (/answer) or end it (/reject).",
+            "escalate" => HumanBrief.Escalated(stage, null),
+            IssueStage.NoOutputOutcome => HumanBrief.NoOutput(stage),
+            Spend.TicketOutcome => HumanBrief.OverBudget(stage),
+            IssueStage.InjectionOutcome => HumanBrief.Injection(),
+            DevelopmentRun.ChecksFailed when stage == "developer" => HumanBrief.ChecksFailed(reason ?? "see the issue's last comment"),
+            DevelopmentRun.ChecksFailed or "not_mergeable" => HumanBrief.CantMerge(pr, reason),
+            var outcome => Clean($"The {HumanBrief.Name(stage)} sent it to you ({outcome.Replace('_', ' ')}). Read its last comment on the issue, then answer or reject.", SummaryMax),
+        };
+    }
+
+    /// <summary>
+    /// An escalate move that a loop running out of rounds made, not the stage: the stage's run just
+    /// before it ended <c>done</c> (a verdict such as changes), where a stage's own question ends
+    /// <c>escalate</c>. With no run recorded, the budget flag on the issue says it.
+    /// </summary>
+    private static bool RoundsRanOut(JsonObject moved, List<JsonObject> events, StatusIssue issue)
+    {
+        var at = events.IndexOf(moved);
+        var stage = moved["stage"]?.ToString();
+        var run = events.Take(at < 0 ? events.Count : at)
+            .LastOrDefault(e => e["model"] is JsonValue && e["stage"]?.ToString() == stage);
+        return run is not null
+            ? run["outcome"]?.ToString() == "done"
+            : issue.Labels.Contains(IssueStage.BudgetLabel, StringComparer.Ordinal);
+    }
+
+    private static string PrName(int? pr) => pr is { } n ? $"PR #{Num(n)}" : "its PR";
 
     /// <summary>Why an issue in a status no tick role leaves waits.</summary>
     private static string Idle(string status) => status switch

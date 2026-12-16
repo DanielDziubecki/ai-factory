@@ -389,7 +389,10 @@ public sealed class DevelopmentRun(TransitionRules rules, IssueStage stage, IGh 
         if (!check.Passed)
         {
             var stop = rules.Resolve(from, TransitionRules.SystemActor, ChecksFailed);
-            var decision = new IssueDecision(stop.To is null ? null : ChecksFailed, stop.To, check.Reason, [], null);
+            var decision = new IssueDecision(stop.To is null ? null : ChecksFailed, stop.To, check.Reason, [], null)
+            {
+                Summary = stop.To == TransitionRules.NeedsHuman ? HumanBrief.ChecksFailed(check.Reason) : null,
+            };
             var comment = DevelopmentMarkdown.Failed(check, work.Branch, result.TraceId);
             if (post)
             {

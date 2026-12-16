@@ -51,3 +51,10 @@ Verdict (`verdict`)
 Set `risk_raise` if the change is riskier than its proposed tier; never lower one.
 
 `summary`: two to five sentences: what the PR does and why the verdict.
+
+`brief`: at most 300 characters, two or three plain sentences for Daniel, who reads only this on
+the factory's page: why the work stops here and exactly what decision or input you need. Name the
+choice itself ("keep the salary filter or drop it"), not "see the findings". No tables, lists or
+IDs they would have to look up. Required with `changes` and `escalate`: with `changes`, what still
+blocks the merge and, since the round may be the loop's last, the decision Daniel would make if it
+went to them now; with `escalate`, the choice they have to make. 

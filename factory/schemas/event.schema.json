@@ -156,6 +156,11 @@
       "description": "Why the merge gate decided as it did (ADR-035), or why the tick let an issue wait (stage `tick`, outcome `waits`, ADR-041), in the factory's words.",
       "type": "string"
     },
+    "summary": {
+      "description": "On a move to needs-human (ADR-052): why the work stopped and what Daniel decides, in 2-3 sentences: the stage's own `brief`, or the factory's sentence when no model answered. Masked, one line, cut.",
+      "type": "string",
+      "maxLength": 500
+    },
     "jev": {
       "description": "Jev's answer to the merge gate (ADR-013): the label after the thresholds and the numbers behind it.",
       "type": "object",
