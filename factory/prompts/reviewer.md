@@ -41,20 +41,6 @@ weakened brake), `major` (must be fixed in this PR), `minor` (worth fixing, does
 Changes the developer listed under "Changes the factory may not make" are for a human: don't
 report them as missing.
 
-Proportion
-- Rank severity by what a real user, input or attacker of this product would hit, not by what is
-  conceivable. An exotic input the ticket doesn't name (an unpaired UTF-16 surrogate, a clock
-  running backwards, the product's own code working against itself) is `minor`, unless it is a
-  security hole or loses data.
-- From the second round on (an earlier `## Review:` comment exists), your main job is to check
-  that its findings were fixed. A new `major` in a later round must be something that would
-  realistically break the feature; otherwise it is `minor`, and minor findings alone are an
-  `approve`.
-- The loop is bounded (budgets.yml `loops.review_rounds`). When the last round still finds no
-  `blocker`, the factory stops asking for changes, holds the PR for Daniel's merge and files what
-  you found as a follow-up issue; a `blocker` there still goes to Daniel as a question. So reserve
-  `blocker` for what must not merge: wrong, unsafe, or a weakened brake.
-
 Verdict (`verdict`)
 - `approve`: every acceptance criterion `met`, and no `blocker` or `major` finding on either axis.
   The output is rejected otherwise.
