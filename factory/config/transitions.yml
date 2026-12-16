@@ -21,6 +21,7 @@ transitions:
   - {from: critique,  to: ready,       by: spec_critic, on: approve}
   - {from: critique,  to: refining,    by: spec_critic, on: changes, bound: spec_rounds}   # the last round escalates instead
   - {from: critique,  to: needs-human, by: spec_critic, on: escalate}
+  - {from: critique,  to: ready,       by: system,      on: rounds_out}   # the last round found no blocker: the spec goes on, its findings in a follow-up issue (ADR-053)
   - {from: critique,  to: needs-human, by: system,      on: injection_suspected}
 
   # implementation loop
@@ -34,6 +35,7 @@ transitions:
   - {from: in-review, to: needs-human, by: system,      on: checks_failed}   # the merge gate: a check failed after the approval; /answer sends it back
   - {from: in-review, to: needs-human, by: system,      on: not_mergeable}   # the merge gate: a conflict, or GitHub won't merge it
   - {from: in-review, to: needs-human, by: reviewer,    on: escalate}
+  - {from: in-review, to: ready-to-merge, by: system,   on: rounds_out}   # the last round found no blocker: held for Daniel's merge (attention:needs-human), findings in a follow-up (ADR-053)
 
   # merge and deploy (code decides these; Jev can only keep a merge for Daniel, ADR-035)
   - {from: ready-to-merge, to: merged,      by: system, on: auto_merge}      # every brake holds and Jev says no_attention (ADR-013, ADR-035, attention.yml)
