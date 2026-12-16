@@ -384,7 +384,7 @@ public static class StageCommand
         bool post, CancellationToken cancellationToken)
     {
         var repo = request.Product.MainRepo;
-        var decision = stage.NoOutput(from, request.Role);
+        var decision = stage.NoOutput(from, request.Role, error);
         if (decision.To is not { } to)
         {
             Console.Error.WriteLine($"no valid output, but transitions.yml has no move for it: {decision.Reason}");

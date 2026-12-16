@@ -1284,3 +1284,9 @@ wrong or vague, and the full comment stays one tap away. Model outputs grow by u
 characters on the verdicts that need it; an output missing a required brief fails the schema and
 is retried like any other invalid output. Waits from before this change show the factory's
 generic sentence until their next move.
+
+Amended (no valid output): the sentence names the cause from the executor's error, as "field:
+what was wrong" (`open_questions[0] lacked why_it_matters`, `title was over 72 characters`), and
+says it is the model's slip rather than a question, so `/answer run it again` usually settles it.
+The page rebuilds it from the stage's last recorded error, so a wait recorded with the generic
+sentence shows the cause too. Only the executor's own error is quoted, never the model's answer.

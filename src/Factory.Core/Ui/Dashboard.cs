@@ -456,12 +456,18 @@ public static class Dashboard
                 + "Read the issue's last comments; without a recorded origin only /reject can move it.";
         }
 
+        var stage = Clean(moved["stage"]?.ToString() ?? "stage", 40);
+        if (moved["outcome"]?.ToString() == IssueStage.NoOutputOutcome && RunError(moved, events) is { } error)
+        {
+            // Rebuilt from the run's own error, so a move recorded before the cause was named shows it too.
+            return HumanBrief.NoOutput(stage, error);
+        }
+
         if (moved["summary"] is JsonValue v && v.TryGetValue<string>(out var recorded) && !string.IsNullOrWhiteSpace(recorded))
         {
             return Clean(recorded, SummaryMax);
         }
 
-        var stage = Clean(moved["stage"]?.ToString() ?? "stage", 40);
         var reason = moved["reason"]?.ToString();
         return (moved["outcome"]?.ToString() ?? "") switch
         {
@@ -492,6 +498,15 @@ public static class Dashboard
         return run is not null
             ? run["outcome"]?.ToString() == "done"
             : issue.Labels.Contains(IssueStage.BudgetLabel, StringComparer.Ordinal);
+    }
+
+    /// <summary>The executor's error of the stage's last run before a move, where it recorded one.</summary>
+    private static string? RunError(JsonObject moved, List<JsonObject> events)
+    {
+        var at = events.IndexOf(moved);
+        var stage = moved["stage"]?.ToString();
+        return events.Take(at < 0 ? events.Count : at)
+            .LastOrDefault(e => e["stage"]?.ToString() == stage && e["error"] is JsonValue)?["error"]?.ToString();
     }
 
     private static string PrName(int? pr) => pr is { } n ? $"PR #{Num(n)}" : "its PR";
