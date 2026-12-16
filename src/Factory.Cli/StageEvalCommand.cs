@@ -69,6 +69,13 @@ public static class StageEvalCommand
             var score = StageEvalScore.Of(c, runs);
             results.Add(score);
             Console.WriteLine(StageEvalScore.Line(c, score, runs) + $" at {commit[..12]}");
+            if (score != StageEvalResult.Passed)
+            {
+                foreach (var finding in runs.Where(r => r.Output is not null).SelectMany(r => StageEvalScore.Findings(r.Output)).Distinct(StringComparer.Ordinal))
+                {
+                    Console.WriteLine("    " + finding);
+                }
+            }
         }
 
         var passed = results.Count(r => r == StageEvalResult.Passed);

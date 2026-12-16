@@ -141,6 +141,20 @@ public sealed class StageEvalScoreTests
     public void No_output_has_no_verdict() => Assert.Equal(StageEvalCase.NoOutput, StageEvalScore.VerdictOf(null));
 
     [Fact]
+    public void A_failed_run_shows_what_it_found()
+    {
+        var output = JsonNode.Parse("""
+            {"verdict":"escalate","findings":[{"severity":"blocker","issue":"AC1 copies\nthe array"}],
+             "spec_findings":["loose string"],"standards_findings":[{"summary":"no severity here"}],
+             "escalation":{"question":"Which one?"}}
+            """) as JsonObject;
+
+        Assert.Equal(["blocker: AC1 copies the array", "loose string", "-: no severity here", "escalates: Which one?"], StageEvalScore.Findings(output));
+        Assert.Equal(["blocker: AC…", "loose strin…", "-: no sever…", "escalates: …"], StageEvalScore.Findings(output, 11));
+        Assert.Empty(StageEvalScore.Findings(null));
+    }
+
+    [Fact]
     public void The_report_line_shows_each_run() =>
         Assert.Equal("MISSED    c: changes approve (accept changes)", StageEvalScore.Line(Case("changes"), StageEvalResult.Missed, [Run("changes"), Run("approve")]));
 }
