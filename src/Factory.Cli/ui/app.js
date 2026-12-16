@@ -384,6 +384,17 @@ async function post(path, body) {
   return data;
 }
 
+/**
+ * The agent's Markdown, a little of it: **bold** and `code` become <strong> and <code> elements, the rest
+ * stays text with its line breaks. Built from DOM nodes, never from HTML, so the text can't add markup.
+ */
+function rich(text) {
+  return (text || "").split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).filter((part) => part !== "").map((part) =>
+    part.length > 4 && part.startsWith("**") && part.endsWith("**") ? el("strong", {}, part.slice(2, -2))
+      : part.length > 2 && part.startsWith("`") && part.endsWith("`") ? el("code", {}, part.slice(1, -1))
+        : document.createTextNode(part));
+}
+
 function talkButton(issue, title, cls) {
   return el("button", { type: "button", class: `talk ${cls || ""}`, title: "talk this issue through with an agent and decide together", onclick: () => openChat(issue, title) }, "💬 Talk it through");
 }
@@ -463,7 +474,7 @@ function renderChat(chat) {
       continue;
     }
     nodes.push(el("div", { class: "msg agent" },
-      m.text || (m.error ? "" : "…"),
+      m.text ? rich(m.text) : (m.error ? "" : "…"),
       m.error ? el("span", { class: "err" }, m.error) : null,
       el("span", { class: "meta" }, `${hhmm(m.ts)}${m.cost_usd ? " · " + usd(m.cost_usd) : ""}`)));
     if (m.proposal) nodes.push(proposalCard(chat.issue, m));
@@ -489,7 +500,7 @@ function follow(issue) {
       $("chat-log").append(live);
     }
     const near = $("chat-log").scrollHeight - $("chat-log").scrollTop - $("chat-log").clientHeight < 80;
-    live.replaceChildren(s.text || "", el("span", { class: "meta" }, s.tool ? `${s.phase}: ${s.tool}` : `${s.phase}…`));
+    live.replaceChildren(...rich(s.text), el("span", { class: "meta" }, s.tool ? `${s.phase}: ${s.tool}` : `${s.phase}…`));
     if (near) $("chat-log").scrollTop = $("chat-log").scrollHeight;
     if (s.done) {
       source.close();
