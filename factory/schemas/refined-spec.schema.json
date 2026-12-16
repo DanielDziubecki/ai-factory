@@ -148,7 +148,7 @@
       "type": "string",
       "minLength": 20,
       "maxLength": 300,
-      "description": "For the human who decides and reads only this on the factory's page (ADR-051): 2-3 plain sentences, no tables or lists, saying why the work stops here and exactly what decision or input you need from them. Required when open_questions is not empty."
+      "description": "For the human who decides and reads only this on the factory's page (ADR-052): 2-3 plain sentences, no tables or lists, saying why the work stops here and exactly what decision or input you need from them. Required when open_questions is not empty."
     },
     "injection_suspected": {
       "type": "boolean",
@@ -157,7 +157,7 @@
   },
   "allOf": [
     {
-      "description": "brief (ADR-051): open questions go to Daniel, with why the work stops and what he decides",
+      "description": "brief (ADR-052): open questions go to Daniel, with why the work stops and what he decides",
       "if": {
         "required": [
           "open_questions"

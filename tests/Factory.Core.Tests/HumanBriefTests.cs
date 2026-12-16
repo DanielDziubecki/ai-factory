@@ -7,7 +7,7 @@ using Factory.Core.Ui;
 
 namespace Factory.Core.Tests;
 
-// ADR-051: every item that waits for Daniel carries a short summary — why it stopped and what Daniel
+// ADR-052: every item that waits for Daniel carries a short summary — why it stopped and what Daniel
 // decides. A stage that sends work to a human writes its own `brief`; where no model answered the
 // sentence comes from code; the move to needs-human records it and the page shows it.
 
@@ -142,7 +142,7 @@ public sealed class HumanBriefSchemaTests
     [Fact]
     public void Every_schema_whose_output_can_go_to_a_human_has_the_same_brief()
     {
-        // ADR-051 and AGENTS.md rule 4: the outputs that send an issue to needs-human, and the limit the code shows
+        // ADR-052 and AGENTS.md rule 4: the outputs that send an issue to needs-human, and the limit the code shows
         foreach (var name in Directory.GetFiles(Paths.Schemas, "*.schema.json").Select(Path.GetFileName))
         {
             var schema = JsonNode.Parse(File.ReadAllText(Path.Combine(Paths.Schemas, name!)))!.AsObject();
@@ -155,7 +155,7 @@ public sealed class HumanBriefSchemaTests
 
             var brief = Assert.IsType<JsonObject>(props!["brief"]);
             Assert.Equal(HumanBrief.Max, brief["maxLength"]!.GetValue<int>());
-            Assert.Contains("ADR-051", brief["description"]!.GetValue<string>(), StringComparison.Ordinal);
+            Assert.Contains("ADR-052", brief["description"]!.GetValue<string>(), StringComparison.Ordinal);
         }
     }
 
@@ -182,7 +182,7 @@ public sealed class HumanBriefPromptTests
     {
         var text = Prompt("_common.md");
 
-        Assert.Contains("also give `brief` (ADR-051)", text, StringComparison.Ordinal);
+        Assert.Contains("also give `brief` (ADR-052)", text, StringComparison.Ordinal);
         Assert.Contains("at most 300 characters", text, StringComparison.Ordinal);
         Assert.Contains("two or three", text, StringComparison.Ordinal);
         Assert.Contains("name the\n  choice itself", text.ReplaceLineEndings("\n"), StringComparison.Ordinal);
@@ -494,6 +494,38 @@ public sealed class WaitSummaryTests
         var wait = Only([I(10, "needs-human", "t", IssueStage.BudgetLabel)], Move(10, "spec_critic", "escalate", "critique"));
         Assert.Contains("rounds ran out", wait.Summary, StringComparison.Ordinal);
         Assert.StartsWith("The spec critic", wait.Summary, StringComparison.Ordinal);
+    }
+
+    private static JsonObject Run(int issue, string stage, string outcome)
+    {
+        var e = Move(issue, stage, outcome, "x");
+        e.Remove("from_status");
+        e.Remove("to_status");
+        e["model"] = "m/x";
+        return e;
+    }
+
+    [Fact]
+    public void A_run_that_ended_done_before_the_escalate_move_means_the_rounds_ran_out_whatever_the_labels()
+    {
+        // job-radar #11: the reviewer's run ended done (a changes verdict), and the loop's limit made the move
+        var wait = Only([I(11, "needs-human")], Run(11, "reviewer", "done"), Move(11, "reviewer", "escalate", "in-review"));
+        Assert.StartsWith("The reviewer still asked for changes when its rounds ran out", wait.Summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_run_that_asked_a_question_is_an_escalation_even_with_a_budget_flag_left_from_before()
+    {
+        var wait = Only([I(11, "needs-human", "t", IssueStage.BudgetLabel)],
+            Run(11, "reviewer", "done"), Run(11, "reviewer", "escalate"), Move(11, "reviewer", "escalate", "in-review"));
+        Assert.Equal(HumanBrief.Escalated("reviewer", null), wait.Summary);
+    }
+
+    [Fact]
+    public void Another_stage_s_run_doesn_t_decide_it()
+    {
+        var wait = Only([I(11, "needs-human")], Run(11, "developer", "done"), Move(11, "reviewer", "escalate", "in-review"));
+        Assert.Equal(HumanBrief.Escalated("reviewer", null), wait.Summary);
     }
 
     [Theory]
