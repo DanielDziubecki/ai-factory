@@ -172,6 +172,39 @@ public static class StageEvalScore
     public static string VerdictOf(JsonObject? output) =>
         output?["verdict"] is JsonValue v && v.TryGetValue<string>(out var s) && StageEvalCase.Verdicts.Contains(s) ? s : StageEvalCase.NoOutput;
 
+    /// <summary>
+    /// What a run that didn't pass found, one line per finding (severity and its start), so a key that
+    /// fails shows why: the critic's <c>findings</c>, the reviewer's <c>spec_findings</c> and
+    /// <c>standards_findings</c>, and an escalation's question.
+    /// </summary>
+    public static IReadOnlyList<string> Findings(JsonObject? output, int width = 160)
+    {
+        if (output is null)
+        {
+            return [];
+        }
+
+        static string Cut(string s, int w) => s.Length > w ? s[..w] + "…" : s;
+        var lines = new List<string>();
+        foreach (var key in new[] { "findings", "spec_findings", "standards_findings" })
+        {
+            foreach (var f in output[key] as JsonArray ?? [])
+            {
+                var text = f is JsonObject o
+                    ? $"{(o["severity"] is JsonValue s && s.TryGetValue<string>(out var sev) ? sev : "-")}: {(o["issue"] ?? o["finding"] ?? o["summary"])?.ToString() ?? o.ToJsonString()}"
+                    : f?.ToString() ?? "";
+                lines.Add(Cut(text.ReplaceLineEndings(" "), width));
+            }
+        }
+
+        if (output["escalation"] is JsonObject e && e["question"] is JsonValue q && q.TryGetValue<string>(out var question))
+        {
+            lines.Add(Cut("escalates: " + question.ReplaceLineEndings(" "), width));
+        }
+
+        return lines;
+    }
+
     /// <summary>One line for the report: the case, its result, and the verdict of each run.</summary>
     public static string Line(StageEvalCase c, StageEvalResult result, IReadOnlyList<StageEvalRun> runs)
     {
