@@ -154,6 +154,7 @@ function renderYou(v) {
       typed ? el("div", { class: "hint" }, "Comment on the issue with one of:") : null,
       el("div", { class: "do" }, commands(w.hint)),
       el("div", { class: "do" },
+        talkButton(w.issue, w.title, "big"),
         link(w.issue_url, `Open issue #${w.issue} ↗`, "linkbtn"),
         w.pr ? link(w.pr_url, `Open PR #${w.pr} ↗`, "linkbtn") : null));
   });
@@ -243,11 +244,10 @@ function ticket(v, r) {
       ? el("div", { class: "links" }, r.pr ? link(r.pr_url, `PR #${r.pr} ↗`) : null, link(r.langfuse_url, "trace ↗"),
         r.cost_usd > 0 ? el("span", { class: "meta" }, `spent ${usd(r.cost_usd)}`) : null)
       : null,
-    (r.can_stop || r.can_run)
-      ? el("div", { class: "actions" },
-        r.can_stop ? el("button", { type: "button", class: "danger", onclick: () => act(`/api/issues/${r.issue}/stop`, `Stop the ${r.role} run on #${r.issue}? It then waits until you run it again.`) }, "■ Stop") : null,
-        r.can_run ? el("button", { type: "button", title: "the tick runs it at its next round, past any pause or failed run", onclick: () => act(`/api/issues/${r.issue}/run`, `Run #${r.issue}'s stage at the tick's next round?`) }, "↻ Run now") : null)
-      : null);
+    el("div", { class: "actions" },
+      r.can_stop ? el("button", { type: "button", class: "danger", onclick: () => act(`/api/issues/${r.issue}/stop`, `Stop the ${r.role} run on #${r.issue}? It then waits until you run it again.`) }, "■ Stop") : null,
+      r.can_run ? el("button", { type: "button", title: "the tick runs it at its next round, past any pause or failed run", onclick: () => act(`/api/issues/${r.issue}/run`, `Run #${r.issue}'s stage at the tick's next round?`) }, "↻ Run now") : null,
+      talkButton(r.issue, r.title, "small")));
 }
 
 function renderBoard(v) {
@@ -333,6 +333,13 @@ function render(v) {
   renderBoard(v);
   renderLog(v);
   renderHealth(v);
+  if (chatIssue) {
+    // a chat opened from the address (#chat-N) before the first update gets its title and link now
+    if (!$("chat-name").textContent) $("chat-name").textContent = (v.pipeline.find((r) => r.issue === chatIssue) || {}).title || "";
+    if (!$("chat-issue").querySelector("a")) $("chat-issue").replaceChildren(link(issueUrl(v, chatIssue), `#${chatIssue}`));
+    const reads = $("chat-facts").textContent.split(" · the agent reads ")[1];
+    $("chat-facts").textContent = chatFacts() + (reads ? ` · the agent reads ${reads}` : "");
+  }
   document.querySelectorAll("[data-scroll]").forEach((n) => { const top = scrolled.get(n.dataset.scroll); if (top) n.scrollTop = top; });
 }
 
@@ -359,3 +366,184 @@ stream_.onerror = () => {
   $("conn").replaceChildren("● ", el("span", { class: "conn-text" }, "offline, retrying"));
   $("conn").title = "the page lost the server; it reconnects by itself";
 };
+
+// ---- the issue chat (ADR-054): talk an issue through with an agent, then apply the one command it proposes.
+// Everything in it is model or GitHub text too: textContent only, never HTML.
+
+let chatIssue = 0;
+let chatFollow = null;   // the EventSource of a running turn
+
+async function post(path, body) {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "X-Factory-Token": token, "Content-Type": "application/json" },
+    body: JSON.stringify(body || {}),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || data.detail || `refused (${res.status})`);
+  return data;
+}
+
+function talkButton(issue, title, cls) {
+  return el("button", { type: "button", class: `talk ${cls || ""}`, title: "talk this issue through with an agent and decide together", onclick: () => openChat(issue, title) }, "💬 Talk it through");
+}
+
+function chatFacts() {
+  const v = view;
+  if (!v || !chatIssue) return "";
+  const row = v.pipeline.find((r) => r.issue === chatIssue);
+  const wait = v.waits_for_you.find((w) => w.issue === chatIssue);
+  const parts = [];
+  if (row) parts.push(`status:${row.status}`);
+  if (wait && wait.hint.includes("/")) parts.push(`takes ${wait.hint.replace(/ \(.*?\)/g, "")}`);
+  else parts.push("no command applies now: it isn't waiting for you");
+  return parts.join(" · ");
+}
+
+function openChat(issue, title) {
+  chatIssue = issue;
+  $("chat-issue").replaceChildren(view ? link(issueUrl(view, issue), `#${issue}`) || `#${issue}` : `#${issue}`);
+  $("chat-name").textContent = title || "";
+  $("chat-facts").textContent = chatFacts();
+  $("chat").hidden = false;
+  if (location.hash !== `#chat-${issue}`) history.replaceState(null, "", `#chat-${issue}`);
+  loadChat();
+  setTimeout(() => $("chat-input").focus(), 50);
+}
+
+function closeChat() {
+  chatIssue = 0;
+  if (chatFollow) { chatFollow.close(); chatFollow = null; }
+  $("chat").hidden = true;
+  history.replaceState(null, "", location.pathname);
+}
+
+async function loadChat() {
+  const issue = chatIssue;
+  if (!issue) return;
+  try {
+    const res = await fetch(`/api/issues/${issue}/chat`);
+    const chat = await res.json();
+    if (issue !== chatIssue) return;
+    renderChat(chat);
+    if (chat.running) follow(issue);
+  } catch (e) {
+    $("chat-log").replaceChildren(el("div", { class: "empty" }, `could not load the chat: ${e}`));
+  }
+}
+
+function proposalCard(issue, m) {
+  const p = m.proposal;
+  const applied = m.applied;
+  return el("div", { class: applied ? "proposal done" : "proposal" },
+    el("div", { class: "k" }, applied ? "Applied" : p.open ? "Proposed decision" : "Earlier proposal"),
+    el("code", {}, p.command),
+    el("div", { class: "why" }, p.reason),
+    applied
+      ? el("div", { class: "meta" }, `${applied.status}${applied.to ? ` · status:${applied.from} → status:${applied.to}` : ""} · ${hhmm(applied.ts)}`)
+      : p.open
+        ? el("div", { class: "actions" },
+          el("button", { type: "button", class: "primary big", onclick: () => applyProposal(issue, p) }, "✓ Apply"),
+          el("button", { type: "button", onclick: () => { $("chat-input").value = "Not quite: "; $("chat-input").focus(); } }, "Change it"))
+        : null);
+}
+
+function renderChat(chat) {
+  const nodes = [];
+  if (chat.worktree) $("chat-facts").textContent = `${chatFacts()} · the agent reads ${chat.worktree}`;
+  if (!chat.messages.length) {
+    nodes.push(el("div", { class: "empty" },
+      "Ask what this issue needs from you, what the reviewer found, or what you would change. "
+      + "The agent has read the issue, its comments, its PR and the factory's events, and reads the code read-only. "
+      + "When you agree on a decision it proposes one command; nothing happens until you press Apply."));
+  }
+  for (const m of chat.messages) {
+    if (m.from === "daniel") {
+      nodes.push(el("div", { class: "msg daniel" }, m.text, el("span", { class: "meta" }, hhmm(m.ts))));
+      continue;
+    }
+    nodes.push(el("div", { class: "msg agent" },
+      m.text || (m.error ? "" : "…"),
+      m.error ? el("span", { class: "err" }, m.error) : null,
+      el("span", { class: "meta" }, `${hhmm(m.ts)}${m.cost_usd ? " · " + usd(m.cost_usd) : ""}`)));
+    if (m.proposal) nodes.push(proposalCard(chat.issue, m));
+  }
+  if (chat.running) nodes.push(el("div", { id: "chat-live", class: "msg agent live" }, el("span", { class: "meta" }, "the agent is reading…")));
+  $("chat-log").replaceChildren(...nodes);
+  $("chat-log").scrollTop = $("chat-log").scrollHeight;
+  $("chat-send").disabled = !!chat.running;
+}
+
+/** Follows a running turn: what the agent has said so far, and the file it reads now. */
+function follow(issue) {
+  if (chatFollow) chatFollow.close();
+  $("chat-send").disabled = true;
+  const source = new EventSource(`/api/issues/${issue}/chat/stream`);
+  chatFollow = source;
+  source.onmessage = (m) => {
+    if (issue !== chatIssue) { source.close(); return; }
+    const s = JSON.parse(m.data);
+    let live = $("chat-live");
+    if (!live) {
+      live = el("div", { id: "chat-live", class: "msg agent live" });
+      $("chat-log").append(live);
+    }
+    const near = $("chat-log").scrollHeight - $("chat-log").scrollTop - $("chat-log").clientHeight < 80;
+    live.replaceChildren(s.text || "", el("span", { class: "meta" }, s.tool ? `${s.phase}: ${s.tool}` : `${s.phase}…`));
+    if (near) $("chat-log").scrollTop = $("chat-log").scrollHeight;
+    if (s.done) {
+      source.close();
+      chatFollow = null;
+      loadChat();
+    }
+  };
+  source.onerror = () => {
+    source.close();
+    chatFollow = null;
+    setTimeout(loadChat, 2000);   // the turn goes on on the server; look again
+  };
+}
+
+async function sendChat(e) {
+  e.preventDefault();
+  const issue = chatIssue;
+  const text = $("chat-input").value.trim();
+  if (!issue || !text) return;
+  $("chat-send").disabled = true;
+  try {
+    await post(`/api/issues/${issue}/chat`, { message: text });
+    $("chat-input").value = "";
+    await loadChat();
+    follow(issue);
+  } catch (err) {
+    alert(`not sent: ${err.message}`);
+    $("chat-send").disabled = false;
+  }
+}
+
+async function applyProposal(issue, p) {
+  if (!confirm(`Apply this to #${issue}?\n\n${p.command}\n\nIt runs like a comment command: the label moves, the factory comments on the issue that you decided it here, and the tick wakes.`)) return;
+  try {
+    const r = await post(`/api/issues/${issue}/chat/apply`, { proposal: p.id });
+    toast(r.to ? `applied: status:${r.from} → status:${r.to}` : `applied ${r.done}`);
+  } catch (err) {
+    alert(err.message);
+  }
+  loadChat();
+}
+
+$("chat-form").addEventListener("submit", sendChat);
+$("chat-input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) sendChat(e);
+});
+$("chat-close").addEventListener("click", closeChat);
+$("chat-new").addEventListener("click", async () => {
+  if (!chatIssue || !confirm(`Start #${chatIssue}'s chat over? The old one is kept on the server.`)) return;
+  try { await post(`/api/issues/${chatIssue}/chat/new`); } catch (err) { alert(err.message); }
+  loadChat();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("chat").hidden) closeChat(); });
+{
+  const m = /^#chat-(\d+)$/.exec(location.hash);
+  if (m) openChat(Number(m[1]), "");
+}

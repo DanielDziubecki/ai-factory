@@ -79,8 +79,9 @@ public static class DeveloperThread
         return Lines(body).Any(l => l.StartsWith(footer, StringComparison.Ordinal) && l.Length > footer.Length && l[footer.Length] is '.' or ',');
     }
 
+    // a decision made in `factory ui` is the same answer, posted by the factory's account (ADR-054)
     private static bool IsAnswer(string body) =>
-        CommandParser.Parse(body).Command?.Kind is CommandKind.Answer or CommandKind.Pick or CommandKind.Approve;
+        (CommandParser.Parse(body).Command?.Kind ?? PanelDecision.KindOf(body)) is CommandKind.Answer or CommandKind.Pick or CommandKind.Approve;
 
     private static string[] Lines(string body) => body.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
 }

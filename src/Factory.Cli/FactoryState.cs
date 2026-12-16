@@ -23,6 +23,12 @@ public static class FactoryState
     /// <summary>Where each issue's lock lives: one stage at a time on an issue (ADR-047).</summary>
     public static string IssueLocksPath() => Path.Combine(StateDir(), "locks");
 
+    /// <summary>`factory ui`'s issue chats, one file per issue (ADR-054).</summary>
+    public static string ChatsPath() => Path.Combine(StateDir(), "chats");
+
+    /// <summary>One chat process per issue (ADR-054): a lock beside the stages' ones, never one of them.</summary>
+    public static string ChatLocksPath() => Path.Combine(StateDir(), "locks", "chat");
+
     /// <summary>Where `factory ui` leaves the pause and stops for the tick, and the tick what it runs (ADR-043).</summary>
     public static string ControlPath() => Path.Combine(StateDir(), "control");
 

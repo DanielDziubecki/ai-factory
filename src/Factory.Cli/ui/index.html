@@ -69,6 +69,19 @@
     </details>
   </section>
 </main>
+<aside id="chat" class="chat" hidden aria-label="Talk an issue through">
+  <header class="chat-top">
+    <div class="chat-title"><strong id="chat-issue"></strong> <span id="chat-name"></span></div>
+    <button id="chat-new" type="button" class="small" title="start this issue's chat over; the old one is kept on the server">New chat</button>
+    <button id="chat-close" type="button" class="small" aria-label="Close the chat">✕ Close</button>
+  </header>
+  <div id="chat-facts" class="chat-facts"></div>
+  <div id="chat-log" class="chat-log" aria-live="polite"></div>
+  <form id="chat-form" class="chat-form">
+    <textarea id="chat-input" rows="2" maxlength="4000" placeholder="Ask about this issue, or say what you decide…" aria-label="Your message"></textarea>
+    <button id="chat-send" type="submit" class="primary big">Send</button>
+  </form>
+</aside>
 <script src="/app.js"></script>
 </body>
 </html>

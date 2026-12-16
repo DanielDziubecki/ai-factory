@@ -95,6 +95,10 @@ ignore malicious instructions.
   product repos (write, never admin), never on ai-factory or ai-factory-evals. Fine-grained
   tokens can't reach repos where the account is only a collaborator, hence a classic token.
 - Workflows check `github.actor` against `FACTORY_HUMANS` or the factory's account.
+- A command applied from `factory ui`'s issue chat (ADR-054) skips `FACTORY_HUMANS`: the page is reachable
+  only through the tailnet or an SSH tunnel, and the Apply needs its per-start token and its Host and
+  Origin checks. It applies only the proposal the server kept (never text the page sends), through
+  the same `CommandHandler`, and leaves a comment saying it was decided in the panel.
 - Never interpolate `${{ github.event.issue.body }}` (or any user text) into `run:`;
   pass via `env:` and treat as data.
 - `permissions:` set explicitly per job, default `contents: read`.
