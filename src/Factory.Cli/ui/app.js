@@ -545,7 +545,11 @@ async function applyProposal(issue, p) {
 
 $("chat-form").addEventListener("submit", sendChat);
 $("chat-input").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) sendChat(e);
+  // Enter sends, Shift+Enter adds a line; not while an IME is composing a word, and not on a touch
+  // keyboard, which has no Shift+Enter: there the Send button sends
+  if (e.key !== "Enter" || e.shiftKey || e.isComposing || matchMedia("(pointer: coarse)").matches) return;
+  e.preventDefault();
+  if (!$("chat-send").disabled) sendChat(e);
 });
 $("chat-close").addEventListener("click", closeChat);
 $("chat-new").addEventListener("click", async () => {
