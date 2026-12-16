@@ -443,7 +443,7 @@ async function loadChat() {
   }
 }
 
-function proposalCard(issue, m) {
+function proposalCard(issue, m, running) {
   const p = m.proposal;
   const applied = m.applied;
   return el("div", { class: applied ? "proposal done" : "proposal" },
@@ -454,7 +454,8 @@ function proposalCard(issue, m) {
       ? el("div", { class: "meta" }, `${applied.status}${applied.to ? ` · status:${applied.from} → status:${applied.to}` : ""} · ${hhmm(applied.ts)}`)
       : p.open
         ? el("div", { class: "actions" },
-          el("button", { type: "button", class: "primary big", onclick: (e) => applyProposal(issue, p, e.currentTarget) }, "✓ Apply"),
+          el("button", { type: "button", class: "primary big", disabled: !!running, title: running ? "the agent is still answering: apply when it has" : "",
+            onclick: (e) => applyProposal(issue, p, e.currentTarget) }, "✓ Apply"),
           el("button", { type: "button", onclick: () => { $("chat-input").value = "Not quite: "; $("chat-input").focus(); } }, "Change it"))
         : null);
 }
@@ -477,7 +478,7 @@ function renderChat(chat) {
       m.text ? rich(m.text) : (m.error ? "" : "…"),
       m.error ? el("span", { class: "err" }, m.error) : null,
       el("span", { class: "meta" }, `${hhmm(m.ts)}${m.cost_usd ? " · " + usd(m.cost_usd) : ""}`)));
-    if (m.proposal) nodes.push(proposalCard(chat.issue, m));
+    if (m.proposal) nodes.push(proposalCard(chat.issue, m, chat.running));
   }
   if (chat.running) nodes.push(el("div", { id: "chat-live", class: "msg agent live" }, el("span", { class: "meta" }, "the agent is reading…")));
   $("chat-log").replaceChildren(...nodes);
