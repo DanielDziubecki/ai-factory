@@ -1352,7 +1352,10 @@ Decision:
 - Before a turn's model, the injection gate (ADR-024, ADR-027) reads the inputs, as for a stage. The
   chat keeps a hash of the inputs with the verdict, so Jev is asked again only when they changed (a
   new comment, a new event, a new PR head). A suspected or unreadable input runs no model and moves
-  nothing: the chat says so, and Daniel reads the issue himself.
+  nothing: the chat says so, and Daniel reads the issue himself. The page's sentence and the event
+  log are the factory's own records, trusted like its own comments (ADR-027), so the gate doesn't
+  read them: they name the commands Daniel can send, which Jev took for text aimed at the agents
+  (job-radar #14, p=0.42) and stopped every chat on a waiting issue.
 - The agent reads the code in its own worktree in the product's sandbox,
   `~/work/<repo>-<N>-chat`, rebuilt every turn at the factory PR's head when there is one
   (`ReviewWorkspace`), otherwise at main (`MainCheckoutWorkspace`): never the stages' `~/work/<repo>-<N>`,
