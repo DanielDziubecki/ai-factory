@@ -338,7 +338,7 @@ public sealed class CommandHandlerTests : IDisposable
         Assert.Single(gh.Calls, c => c[1] == "comment");
         var reply = gh.Reply!;
         Assert.StartsWith(PanelDecision.Heading, reply, StringComparison.Ordinal);
-        Assert.Contains("Command: /answer", reply, StringComparison.Ordinal);
+        Assert.Contains("Command: `/answer`\n", reply, StringComparison.Ordinal);   // a two-line text is quoted below
         Assert.Contains("Reason: The blocker is already fixed on main.", reply, StringComparison.Ordinal);
         Assert.Contains("> Use the existing limiter.\n> No new dependency.", reply, StringComparison.Ordinal);
         Assert.Contains("status:needs-human → status:refining", reply, StringComparison.Ordinal);
@@ -346,6 +346,30 @@ public sealed class CommandHandlerTests : IDisposable
         Assert.Null(CommandParser.Parse(reply).Command);
         Assert.Equal(CommandKind.Answer, PanelDecision.KindOf(reply));
         Assert.Equal("you decided /answer in the panel's chat (needs-human → refining)", Ui.Dashboard.Say(e));
+    }
+
+    [Fact]
+    public void A_short_argument_goes_with_its_command_and_a_long_one_below()
+    {
+        // job-radar #14: "Command: /pick" and then "> 1" read as two things
+        var pick = PanelDecision.Comment(CommandParser.Parse("/pick 1").Command!, "Lowest id wins.", "Applied.");
+        Assert.Contains("Command: `/pick 1`\n", pick, StringComparison.Ordinal);
+        Assert.DoesNotContain("> 1", pick, StringComparison.Ordinal);
+        Assert.Equal(CommandKind.Pick, PanelDecision.KindOf(pick));
+
+        var shortAnswer = PanelDecision.Comment(CommandParser.Parse("/answer Use `x` there").Command!, null, "Applied.");
+        Assert.Contains("Command: `/answer Use 'x' there`\n", shortAnswer, StringComparison.Ordinal);
+        Assert.Equal(CommandKind.Answer, PanelDecision.KindOf(shortAnswer));
+
+        var longAnswer = PanelDecision.Comment(CommandParser.Parse("/answer " + new string('a', PanelDecision.InlineMax + 1)).Command!, null, "Applied.");
+        Assert.Contains("Command: `/answer`\n", longAnswer, StringComparison.Ordinal);
+        Assert.Contains("> " + new string('a', PanelDecision.InlineMax + 1), longAnswer, StringComparison.Ordinal);
+
+        Assert.Equal(CommandKind.Approve, PanelDecision.KindOf(PanelDecision.Comment(CommandParser.Parse("/approve").Command!, null, "Applied.")));
+        Assert.Null(CommandParser.Parse(pick).Command);
+        // a comment posted before the backticks still reads
+        Assert.Equal(CommandKind.Answer, PanelDecision.KindOf(PanelDecision.Heading + "\n\nCommand: /answer\n\n> x\n"));
+        Assert.Null(PanelDecision.KindOf(PanelDecision.Heading + "\n\nCommand: `/answer\n"));
     }
 
     [Fact]
