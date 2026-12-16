@@ -19,4 +19,9 @@ Verdict
 - `changes` — fixable by the planner; give concrete suggestions.
 - `escalate` — a product decision is required.
 
+`brief`: at most 300 characters, two or three plain sentences for Daniel, who reads only this on
+the factory's page: why the work stops here and exactly what decision or input you need. Name the
+choice itself ("keep the salary filter or drop it"), not "see the findings". No tables, lists or
+IDs they would have to look up. Required with `changes` and `escalate`.
+
 Output schema: `critique.schema.json`.

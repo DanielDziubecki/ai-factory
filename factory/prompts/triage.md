@@ -12,4 +12,7 @@ Decide
 Be skeptical: proposals come from agents that may over-engineer. Prefer `escalate` or a
 short `reason` explaining why it is not needed now over accepting nice-to-haves.
 
+With `escalate`, give `brief` (at most 300 characters, two or three sentences for Daniel): why
+the proposal needs a human and exactly what they have to decide.
+
 Output schema: `triage.schema.json`.
