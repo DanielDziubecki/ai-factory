@@ -560,6 +560,14 @@ $("chat-new").addEventListener("click", async () => {
   loadChat();
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("chat").hidden) closeChat(); });
+// a click outside the chat closes it, like Escape; the path is read at dispatch, so a click on a button the
+// chat re-renders away still counts as inside, and the "Talk it through" buttons open it rather than close it
+document.addEventListener("click", (e) => {
+  if ($("chat").hidden) return;
+  const path = e.composedPath();
+  if (path.includes($("chat")) || path.some((n) => n.classList?.contains("talk"))) return;
+  closeChat();
+});
 {
   const m = /^#chat-(\d+)$/.exec(location.hash);
   if (m) openChat(Number(m[1]), "");
