@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Factory.Core.Notify;
 
 namespace Factory.Core.Stages;
@@ -56,10 +57,72 @@ public static class HumanBrief
             + (Of(output) ?? "Its last comment lists what remains: decide whether that is worth more rounds, or settle it yourself."),
             Stored);
 
-    /// <summary>A stage ran and gave no valid output (ADR-046).</summary>
-    public static string NoOutput(string role) =>
-        $"The {Name(role)} ran but gave no answer the factory could use, so the work stopped; the error is in the issue's last comment. "
-        + $"Decide whether to run it again with a hint (/answer) or end the ticket (/reject).";
+    /// <summary>
+    /// A stage ran and gave no valid output (ADR-046): what was wrong with its answer, in plain words,
+    /// and that this is the model's slip rather than a question for Daniel.
+    /// </summary>
+    public static string NoOutput(string role, string? error = null) =>
+        Clean(
+            (Cause(error) is { } cause
+                ? $"The {Name(role)}'s answer broke its format on every attempt ({cause}), so the work stopped. "
+                : $"The {Name(role)} ran but gave no answer the factory could use, so the work stopped. ")
+            + "It's the model's slip, not a question for you: /answer run it again usually fixes it; /reject ends the ticket.",
+            Stored);
+
+    /// <summary>
+    /// The executor's error as a person reads it: each schema violation as "field: what was wrong",
+    /// the validator's container lines ("Some properties did not match") left out. Null for no error.
+    /// </summary>
+    public static string? Cause(string? error)
+    {
+        if (string.IsNullOrWhiteSpace(error))
+        {
+            return null;
+        }
+
+        var text = Regex.Replace(error, @"^no valid output( after \d+ attempts?)?:\s*", "", RegexOptions.None, TimeSpan.FromSeconds(1));
+        var parts = new List<string>();
+        foreach (var clause in text.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var m = Regex.Match(clause, @"^(?<path>/[^:\s]*|)\s*:\s*(?<kw>\w+)\s*:\s*(?<msg>.*)$", RegexOptions.None, TimeSpan.FromSeconds(1));
+            if (!m.Success)
+            {
+                if (!clause.StartsWith("failing indexes", StringComparison.Ordinal))
+                {
+                    parts.Add(clause);
+                }
+
+                continue;
+            }
+
+            var field = Field(m.Groups["path"].Value);
+            var msg = m.Groups["msg"].Value;
+            var said = m.Groups["kw"].Value switch
+            {
+                "properties" or "items" or "anyOf" or "oneOf" or "allOf" => null,
+                "required" => $"{field} lacked {string.Join(", ", Regex.Matches(msg, "\"([^\"]+)\"", RegexOptions.None, TimeSpan.FromSeconds(1)).Select(x => x.Groups[1].Value))}",
+                "maxLength" when Regex.Match(msg, @"at most (\d+)", RegexOptions.None, TimeSpan.FromSeconds(1)) is { Success: true } n => $"{field} was over {n.Groups[1].Value} characters",
+                "maxItems" when Regex.Match(msg, @"at most (\d+)", RegexOptions.None, TimeSpan.FromSeconds(1)) is { Success: true } n => $"{field} had more than {n.Groups[1].Value} items",
+                "type" when Regex.Match(msg, @"is ""(\w+)"" but should be ""(\w+)""", RegexOptions.None, TimeSpan.FromSeconds(1)) is { Success: true } t => $"{field} was {An(t.Groups[1].Value)}, not {An(t.Groups[2].Value)}",
+                "enum" => $"{field} had a value outside its list",
+                "additionalProperties" => $"{field} had a field the format doesn't allow",
+                var kw => $"{field}: {kw} ({msg})",
+            };
+            if (said is not null && !parts.Contains(said, StringComparer.Ordinal))
+            {
+                parts.Add(said);
+            }
+        }
+
+        return parts.Count == 0 ? null : Clean(string.Join("; ", parts), ReasonMax);
+    }
+
+    private static string An(string word) => ("aeiou".Contains(char.ToLowerInvariant(word[0]), StringComparison.Ordinal) ? "an " : "a ") + word;
+
+    /// <summary>A JSON pointer as a field name: /open_questions/0/recommended → open_questions[0].recommended.</summary>
+    private static string Field(string pointer) =>
+        pointer.Length == 0 ? "the answer"
+            : Regex.Replace(pointer.TrimStart('/'), @"/(\d+)(?=/|$)", "[$1]", RegexOptions.None, TimeSpan.FromSeconds(1)).Replace('/', '.');
 
     /// <summary>The ticket reached budgets.yml per_ticket_usd before the stage's model ran (ADR-040).</summary>
     public static string OverBudget(string role, double spent, double limit) =>

@@ -293,6 +293,39 @@ public sealed class HumanBriefTests
         Assert.Contains("Its PR", HumanBrief.CantMerge(null, null), StringComparison.Ordinal);
     }
 
+
+    // job-radar #16, verbatim from the executor
+    internal const string Issue16Error =
+        "no valid output after 2 attempts: : properties: Some properties did not match the required schema: [\"open_questions\"]; "
+        + "/open_questions: items: Some items do not match the required schema; failing indexes: [0]; "
+        + "/open_questions/0: required: Required properties [\"why_it_matters\",\"non_critical\"] are not present; "
+        + "/open_questions/0: properties: Some properties did not match the required schema: [\"recommended\"]; "
+        + "/open_questions/0/recommended: type: Value is \"string\" but should be \"integer\"";
+
+    [Theory]
+    [InlineData(Issue16Error, "open_questions[0] lacked why_it_matters, non_critical; open_questions[0].recommended was a string, not an integer")]
+    [InlineData("no valid output after 2 attempts: : properties: Some properties did not match the required schema: [\"title\"]; /title: maxLength: Value should be at most 72 characters",
+        "title was over 72 characters")]
+    [InlineData("no valid output after 2 attempts: the answer contains no JSON object", "the answer contains no JSON object")]
+    [InlineData("no valid output: /assumptions: maxItems: Value should have at most 10 items", "assumptions had more than 10 items")]
+    [InlineData("no valid output: : required: Required properties [\"verdict\"] are not present", "the answer lacked verdict")]
+    public void A_no_output_error_reads_as_field_and_what_was_wrong(string error, string expected) =>
+        Assert.Equal(expected, HumanBrief.Cause(error));
+
+    [Fact]
+    public void A_no_output_brief_names_the_cause_and_says_it_is_no_question()
+    {
+        var text = HumanBrief.NoOutput("refiner", Issue16Error);
+        Assert.StartsWith("The refiner's answer broke its format on every attempt (open_questions[0] lacked why_it_matters", text, StringComparison.Ordinal);
+        Assert.Contains("not a question for you", text, StringComparison.Ordinal);
+        Assert.Contains("/answer run it again", text, StringComparison.Ordinal);
+        Assert.True(text.Length <= HumanBrief.Stored);
+        Assert.Null(HumanBrief.Cause(null));
+        Assert.Contains("gave no answer the factory could use", HumanBrief.NoOutput("refiner"), StringComparison.Ordinal);
+        Assert.True(HumanBrief.NoOutput("refiner", "no valid output: " + new string('x', 5000) + " ghp_abcdefghijklmnopqrstuvwxyz0123").Length <= HumanBrief.Stored);
+        Assert.DoesNotContain("ghp_abcdefghijklmnopqrstuvwxyz0123", HumanBrief.NoOutput("refiner", "no valid output: ghp_abcdefghijklmnopqrstuvwxyz0123"), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_long_check_reason_is_cut_inside_the_sentence()
     {
@@ -380,6 +413,7 @@ public sealed class HumanBriefDecisionTests : IDisposable
     public void Stops_with_no_model_answer_carry_the_factory_s_sentence()
     {
         Assert.Equal(HumanBrief.NoOutput("refiner"), Stage().NoOutput("refining", "refiner").Summary);
+        Assert.Equal(HumanBrief.NoOutput("refiner", HumanBriefTests.Issue16Error), Stage().NoOutput("refining", "refiner", HumanBriefTests.Issue16Error).Summary);
         Assert.Equal(HumanBrief.OverBudget("developer", 16, 15), Stage().OverBudget("in-dev", 16, 15, "developer").Summary);
         Assert.Equal(HumanBrief.Injection(), Stage().Stopped("refining", "the gate said so").Summary);
         Assert.Null(Stage().NoOutput("needs-human", "refiner").Summary);   // no move, nothing to say
@@ -540,6 +574,22 @@ public sealed class WaitSummaryTests
     {
         var wait = Only([I(4, "needs-human")], Move(4, stage, outcome, from, reason: "a conflict with main"));
         Assert.Contains(expected, wait.Summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_no_output_wait_names_the_run_s_error_even_when_an_older_summary_was_recorded()
+    {
+        var run = Run(16, "refiner", "needs_human");
+        run["error"] = HumanBriefTests.Issue16Error;
+        var wait = Only([I(16, "needs-human")], run,
+            Move(16, "refiner", IssueStage.NoOutputOutcome, "refining", summary: HumanBrief.NoOutput("refiner")));
+        Assert.Equal(HumanBrief.NoOutput("refiner", HumanBriefTests.Issue16Error), wait.Summary);
+
+        // another stage's error doesn't count
+        var other = Run(16, "developer", "needs_human");
+        other["error"] = HumanBriefTests.Issue16Error;
+        Assert.Equal(HumanBrief.NoOutput("refiner"), Only([I(16, "needs-human")], other,
+            Move(16, "refiner", IssueStage.NoOutputOutcome, "refining", summary: HumanBrief.NoOutput("refiner"))).Summary);
     }
 
     [Fact]

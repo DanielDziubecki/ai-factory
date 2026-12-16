@@ -235,11 +235,11 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
     /// The move when a stage ran but gave no valid output after its attempts, for a reason other than
     /// the provider's rate limit (which retries by itself, ADR-038): to needs-human, by <c>system</c> (ADR-046).
     /// </summary>
-    public IssueDecision NoOutput(string from, string role)
+    public IssueDecision NoOutput(string from, string role, string? error = null)
     {
         var move = rules.Resolve(from, TransitionRules.SystemActor, NoOutputOutcome);
         return move.To is { } to
-            ? new(NoOutputOutcome, to, $"the {role} gave no valid output", [], null) { Summary = HumanBrief.NoOutput(role) }
+            ? new(NoOutputOutcome, to, $"the {role} gave no valid output", [], null) { Summary = HumanBrief.NoOutput(role, error) }
             : new(null, null, move.Reason, [], null);
     }
 
