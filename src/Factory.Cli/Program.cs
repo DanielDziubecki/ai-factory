@@ -19,6 +19,8 @@ namespace Factory.Cli;
 /// factory board --product NAME [--create] [--apply] [--root DIR]                  (the GitHub Projects board, ADR-033)
 /// factory watch [--once]                                                          (the agents at work, live)
 /// factory jev-eval [--pr] [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]   (ADR-024, ADR-035)
+/// factory stage-eval --product NAME --role ROLE [--cases FILE] [--k N] [--root DIR]   (a stage's answer key, ADR-051)
+/// factory stage-eval --capture RUNFILE --commit SHA --accept V[,V] --why TEXT [--name NAME] [--must-mention W[,W]]
 /// factory merge-gate --product NAME [--issue N] [--apply] [--root DIR]              (ADR-013, ADR-035)
 /// factory ui --product NAME [--port 7700] [--tailnet-host NAME] [--root DIR]     (one page to see and steer it, ADR-043, ADR-049)
 /// factory revision [--role ROLE] [--labels L1,L2] [--root DIR]                       (ADR-041)
@@ -51,6 +53,7 @@ public static class Program
                 "board" => await BoardCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "watch" => await WatchCommand.RunAsync(ParseOptions(args.Skip(1))),
                 "jev-eval" => await JevEvalCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
+                "stage-eval" => await StageEvalCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "merge-gate" => await MergeGateCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "ui" => await UiCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "revision" => RevisionCommand.Run(ParseOptions(args.Skip(1))),
@@ -126,6 +129,8 @@ public static class Program
               factory board --product NAME [--create] [--apply] [--root DIR]
               factory watch [--once]
               factory jev-eval [--pr] [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]
+              factory stage-eval --product NAME --role ROLE [--cases FILE] [--k N] [--root DIR]
+              factory stage-eval --capture RUNFILE --commit SHA --accept V[,V] --why TEXT [--name NAME] [--must-mention W[,W]]
               factory merge-gate --product NAME [--issue N] [--apply] [--root DIR]
               factory ui --product NAME [--port 7700] [--tailnet-host NAME] [--root DIR]
               factory revision [--role ROLE] [--labels L1,L2] [--root DIR]
