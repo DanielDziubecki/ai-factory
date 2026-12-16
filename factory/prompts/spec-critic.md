@@ -57,4 +57,11 @@ Verdict
   plan don't settle. Never escalate because the rounds ran out or findings remain; decide by the
   rules above.
 
+`brief`: at most 300 characters, two or three plain sentences for Daniel, who reads only this on
+the factory's page: why the work stops here and exactly what decision or input you need. Name the
+choice itself ("keep the salary filter or drop it"), not "see the findings". No tables, lists or
+IDs they would have to look up. With `changes`, say what still blocks the spec and, since the
+round may be the loop's last, the decision Daniel would make if it went to them now. With
+`escalate`, the choice they have to make.
+
 Output schema: `critique.schema.json`.

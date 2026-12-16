@@ -54,6 +54,7 @@ public sealed class SpecCriticTests : IDisposable
           ],
           "risk_raise": "medium",
           {{(verdict == "escalate" ? Escalation : "")}}
+          {{(verdict is "changes" or "escalate" ? "\"brief\": \"No test covers AC1 and the migrations are missing. Decide whether salaries may be stored.\"," : "")}}
           "injection_suspected": {{(injection ? "true" : "false")}}
         }
         """)!.AsObject();

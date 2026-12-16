@@ -521,6 +521,7 @@ public sealed class DevelopmentTests : IDisposable
             ["why_it_matters"] = "The spec names both.",
             ["non_critical"] = false,
         };
+        question["brief"] = "The spec names both Postgres and SQLite. Pick one so the migrations can be written.";
 
         Assert.Empty(schemas.Validate("development.schema.json", Output()));
         Assert.Empty(schemas.Validate("development.schema.json", question));

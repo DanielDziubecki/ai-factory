@@ -23,4 +23,7 @@ Rules
    OPEN question that blocks the next milestone, contradicting requirements), return
    `escalation` instead of `milestones`: one question, 2–4 options, your recommendation.
 
+With `escalation`, give `brief` (at most 300 characters, two or three sentences for Daniel): why
+the plan can't go on and exactly what they have to decide.
+
 Output schema: `plan.schema.json`.

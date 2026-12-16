@@ -82,6 +82,7 @@ h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: v
   letter-spacing: .04em; background: var(--you-bg); color: var(--you); margin-right: 6px; }
 .title { font-weight: 650; font-size: 16px; overflow-wrap: anywhere; }
 .why { color: var(--muted); margin: 4px 0 8px; overflow-wrap: anywhere; }
+.brief { margin: 6px 0 10px; font-size: 15px; line-height: 1.45; max-width: 70ch; overflow-wrap: anywhere; white-space: normal; }
 .do { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
 .cmd { display: inline-flex; align-items: center; gap: 6px; padding: 4px 4px 4px 10px; border-radius: 8px; background: var(--soft);
   font-family: var(--mono); font-size: 14px; }

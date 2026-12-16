@@ -149,7 +149,8 @@ function renderYou(v) {
     const typed = w.hint.includes("/");
     return el("div", { class: "card wait" },
       el("div", { class: "title" }, el("span", { class: "kind" }, w.kind), link(w.issue_url, `#${w.issue}`), " ", w.title),
-      el("div", { class: "why" }, w.why),
+      // the crux in two or three sentences, why it stopped and what you decide (ADR-052); text, never HTML
+      w.summary ? el("p", { class: "brief" }, w.summary) : el("div", { class: "why" }, w.why),
       typed ? el("div", { class: "hint" }, "Comment on the issue with one of:") : null,
       el("div", { class: "do" }, commands(w.hint)),
       el("div", { class: "do" },
