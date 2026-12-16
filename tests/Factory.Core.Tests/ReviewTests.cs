@@ -159,6 +159,17 @@ public sealed class ReviewSchemaTests
 
         Assert.Contains("## Review: changes requested", File.ReadAllText(Path.Combine(Paths.Prompts, "developer.md")), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void The_prompt_ranks_by_real_impact_and_knows_how_the_loop_ends()
+    {
+        var prompt = File.ReadAllText(Path.Combine(Paths.Prompts, "reviewer.md"));
+
+        // ADR-053: proportion, later rounds check fixes, and a last round without a blocker goes on
+        Assert.Contains("Rank severity by what a real user", prompt, StringComparison.Ordinal);
+        Assert.Contains("From the second round on", prompt, StringComparison.Ordinal);
+        Assert.Contains("files what\n  you found as a follow-up issue", prompt.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+    }
 }
 
 public sealed class PullRequestTests
@@ -385,7 +396,7 @@ public sealed class ReviewRunTests : IDisposable
     private EventLog Events => new(Path.Combine(_tmp, "events.jsonl"));
 
     /// <summary>gh for issue 7 in <paramref name="status"/> with PR 12 at <paramref name="head"/>; records every call.</summary>
-    private sealed class Gh(string status = "in-review", string? head = null) : IGh
+    private sealed class Gh(string status = "in-review", string? head = null, string title = "t") : IGh
     {
         public List<(IReadOnlyList<string> Args, string? Stdin)> Calls { get; } = [];
 
@@ -394,7 +405,8 @@ public sealed class ReviewRunTests : IDisposable
             Calls.Add((args, stdin));
             var stdout = (args[0], args[1]) switch
             {
-                ("issue", "view") => $$"""{"title":"t","body":"b","state":"OPEN","labels":[{"name":"status:{{status}}"}],"comments":[]}""",
+                ("issue", "view") => $$"""{"title":"{{title}}","body":"b","state":"OPEN","labels":[{"name":"status:{{status}}"}],"comments":[]}""",
+                ("issue", "create") => "https://github.com/o/shop/issues/40",
                 ("pr", "view") => PullRequestTests.Pr(head: head ?? Head),
                 _ => "",
             };
@@ -416,6 +428,8 @@ public sealed class ReviewRunTests : IDisposable
     private static StageResult Changes => Result(ReviewSchemaTests.Review("changes", standards: [ReviewSchemaTests.Finding("major")]));
 
     private static StageResult Approve => Result(ReviewSchemaTests.Review("approve"));
+
+    private static StageResult Blocking => Result(ReviewSchemaTests.Review("changes", standards: [ReviewSchemaTests.Finding("blocker")]));
 
     private void Moved(string from, string to) => Events.Append(new StageEvent
     {
@@ -456,14 +470,14 @@ public sealed class ReviewRunTests : IDisposable
     }
 
     [Fact]
-    public void The_round_that_reaches_review_rounds_escalates_with_the_budget_flag()
+    public void The_round_that_reaches_review_rounds_with_a_blocker_escalates_with_the_budget_flag()
     {
         Moved("in-review", "in-dev");
         Moved("in-dev", "in-review");
         Moved("in-review", "in-dev");
         Moved("in-dev", "in-review");
 
-        var third = Run(new Gh()).Decide("o/shop", 7, "in-review", "reviewer", Changes);
+        var third = Run(new Gh()).Decide("o/shop", 7, "in-review", "reviewer", Blocking);
 
         Assert.Equal(("escalate", "needs-human"), (third.On, third.To));
         Assert.Equal([IssueStage.BudgetLabel], third.Flags);
@@ -539,18 +553,69 @@ public sealed class ReviewRunTests : IDisposable
     }
 
     [Fact]
-    public async Task The_last_round_posts_the_review_and_stops_at_a_human()
+    public async Task A_last_round_with_a_blocker_posts_the_review_and_stops_at_a_human()
     {
         Moved("in-review", "in-dev");
         Moved("in-review", "in-dev");
         var gh = new Gh();
 
-        await Run(gh).FinishAsync(Request, Changes, "in-review", Pr, post: true, CancellationToken.None);
+        await Run(gh).FinishAsync(Request, Blocking, "in-review", Pr, post: true, CancellationToken.None);
 
         var edit = gh.Writes.Single(a => a[1] == "edit");
         Assert.Contains("status:needs-human", edit);
         Assert.Contains(IssueStage.BudgetLabel, edit);
         Assert.Contains("The factory stopped this loop", gh.Calls.Single(c => c.Args[0] == "issue" && c.Args[1] == "comment").Stdin, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_last_round_without_a_blocker_goes_on_held_for_daniel_s_merge()
+    {
+        Moved("in-review", "in-dev");
+        Moved("in-review", "in-dev");
+
+        var third = Run(new Gh()).Decide("o/shop", 7, "in-review", "reviewer", Changes);
+
+        Assert.Equal((IssueStage.RoundsOutOutcome, "ready-to-merge"), (third.On, third.To));
+        Assert.Equal([IssueStage.AttentionLabel], third.Flags);   // the merge gate never merges it by itself (ADR-035)
+        Assert.Equal(TransitionRules.SystemActor, third.Actor);
+        Assert.Contains("waits for your merge", third.Note, StringComparison.Ordinal);
+        Assert.Contains("**major**", third.FollowUp, StringComparison.Ordinal);
+        Assert.DoesNotContain(IssueStage.BudgetLabel, third.Flags);
+    }
+
+    [Fact]
+    public async Task A_last_round_without_a_blocker_opens_a_follow_up_and_moves_as_system()
+    {
+        Moved("in-review", "in-dev");
+        Moved("in-review", "in-dev");
+        var gh = new Gh(title: "Health endpoint");
+
+        await Run(gh).FinishAsync(Request, Changes, "in-review", Pr, post: true, CancellationToken.None);
+
+        var create = gh.Calls.Single(c => c.Args[0] == "issue" && c.Args[1] == "create");
+        Assert.Contains("Follow-up to #7: Health endpoint", create.Args);
+        Assert.Contains("status:planned", create.Args);
+        Assert.Contains("**major**", create.Stdin, StringComparison.Ordinal);
+        var edit = gh.Writes.Single(a => a[1] == "edit");
+        Assert.Contains("status:ready-to-merge", edit);
+        Assert.Contains(IssueStage.AttentionLabel, edit);
+        Assert.Contains("https://github.com/o/shop/issues/40", gh.Calls.Single(c => c.Args[0] == "issue" && c.Args[1] == "comment").Stdin, StringComparison.Ordinal);
+        var moved = JsonNode.Parse(File.ReadAllLines(Events.Path).Last())!.AsObject();
+        Assert.Equal((IssueStage.RoundsOutOutcome, TransitionRules.SystemActor), (moved["outcome"]!.ToString(), moved["actor"]!.ToString()));
+    }
+
+    [Fact]
+    public async Task A_follow_up_never_opens_another()
+    {
+        Moved("in-review", "in-dev");
+        Moved("in-review", "in-dev");
+        var gh = new Gh(title: "Follow-up to #7: Health endpoint");
+
+        await Run(gh).FinishAsync(Request, Changes, "in-review", Pr, post: true, CancellationToken.None);
+
+        Assert.DoesNotContain(gh.Calls, c => c.Args[0] == "issue" && c.Args[1] == "create");
+        Assert.Contains("already a follow-up", gh.Calls.Single(c => c.Args[0] == "issue" && c.Args[1] == "comment").Stdin, StringComparison.Ordinal);
+        Assert.Contains("status:ready-to-merge", gh.Writes.Single(a => a[1] == "edit"));
     }
 
     [Fact]

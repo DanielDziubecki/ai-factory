@@ -271,6 +271,13 @@ public static class StageCommand
             // doesn't sit in its status; a 429 doesn't, it retries by itself after the pause (ADR-038)
             if (issueStage is not null && status is not null && !Tick.IsThrottledError(result.Error))
             {
+                // ADR-053: the first no-output since a human answered retries once by itself, without a push
+                if (o.ContainsKey("post") && issueStage.RetryOnce(request.Product.MainRepo, request.Issue, role, result.Error))
+                {
+                    Console.Error.WriteLine($"{request.Product.MainRepo}#{request.Issue}: no valid output; the next tick runs the {role} once more before it asks a human (ADR-053)");
+                    return 1;
+                }
+
                 await StopForNoOutputAsync(issueStage, request, status, result.Error, o.ContainsKey("post"), cancellationToken);
             }
 

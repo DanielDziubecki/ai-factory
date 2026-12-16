@@ -593,6 +593,15 @@ public sealed class WaitSummaryTests
     }
 
     [Fact]
+    public void A_pr_held_by_review_rounds_running_out_says_so()
+    {
+        var wait = Only([I(5, "ready-to-merge", "t", "attention:needs-human")],
+            Move(5, "reviewer", IssueStage.RoundsOutOutcome, "in-review", to: "ready-to-merge", summary: "The reviewer's last round found no blocker. Merge the PR if you are fine with it."));
+        Assert.Equal("The reviewer's last round found no blocker. Merge the PR if you are fine with it.", wait.Summary);
+        Assert.Equal("the review rounds ran out without a blocker", wait.Why);
+    }
+
+    [Fact]
     public void The_merge_gate_s_reason_is_quoted_with_the_pr()
     {
         var view = Build([I(4, "needs-human")], [Move(4, "merge_gate", "not_mergeable", "in-review", reason: "a conflict with main")],
