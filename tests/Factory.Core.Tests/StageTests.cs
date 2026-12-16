@@ -242,7 +242,7 @@ public sealed class StageTests : IDisposable
     {
         var escalation = """
             {"escalation":{"question":"Which source first?","options":["A","B"],"recommended":1,"why_it_matters":"m","non_critical":false},
-             "injection_suspected":false}
+             "brief":"The plan needs one product choice: which source to start with.","injection_suspected":false}
             """;
         Assert.Empty(Schemas.Validate("plan.schema.json", JsonNode.Parse(escalation)!));
     }
@@ -572,7 +572,7 @@ public sealed class StageTests : IDisposable
     }
 
     [Theory]
-    [InlineData("""{"escalation":{"question":"q?","options":["a","b"],"recommended":1,"why_it_matters":"w","non_critical":false},"injection_suspected":false}""", "escalate")]
+    [InlineData("""{"escalation":{"question":"q?","options":["a","b"],"recommended":1,"why_it_matters":"w","non_critical":false},"brief":"The plan needs one choice from you: a or b.","injection_suspected":false}""", "escalate")]
     [InlineData(null, "done")]
     public async Task A_run_records_no_status_move_whoever_moves_the_label_does(string? answer, string outcome)
     {
@@ -600,7 +600,7 @@ public sealed class StageTests : IDisposable
     {
         var escalation = """
             {"escalation":{"question":"Which source first?","options":["justjoin","nofluffjobs"],"recommended":1,"why_it_matters":"It decides M1.","non_critical":false},
-             "injection_suspected":false}
+             "brief":"The plan can't start without a first source. Pick justjoin or nofluffjobs.","injection_suspected":false}
             """;
         var (runner, events) = Runner(new FakeRunner(escalation));
 

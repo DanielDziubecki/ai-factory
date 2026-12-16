@@ -149,7 +149,8 @@ function renderYou(v) {
     const typed = w.hint.includes("/");
     return el("div", { class: "card wait" },
       el("div", { class: "title" }, el("span", { class: "kind" }, w.kind), link(w.issue_url, `#${w.issue}`), " ", w.title),
-      el("div", { class: "why" }, w.why),
+      // the crux in two or three sentences, why it stopped and what you decide (ADR-052); text, never HTML
+      w.summary ? el("p", { class: "brief" }, w.summary) : el("div", { class: "why" }, w.why),
       typed ? el("div", { class: "hint" }, "Comment on the issue with one of:") : null,
       el("div", { class: "do" }, commands(w.hint)),
       el("div", { class: "do" },
@@ -161,12 +162,30 @@ function renderYou(v) {
 
 // ---- what each agent does now
 
+/**
+ * A run's lines, newest first. What the model said over several lines (an answer, a JSON object)
+ * stays one block in its own order, with the "… N more line(s)" note that follows it: reversed
+ * line by line it would read upside down.
+ */
 function stream(tail, key) {
-  return el("div", { class: "stream", "data-scroll": key }, [...tail].reverse().map((raw) => {
+  const blocks = [];
+  for (const raw of tail) {
     const line = raw.trim();
-    const cls = line.startsWith("→") ? "call" : line.startsWith("“") ? "said" : line.startsWith("■") ? "end" : "dim";
-    return el("div", { class: cls }, line.startsWith("“") ? line.slice(1).trim() : line);
-  }));
+    const last = blocks[blocks.length - 1];
+    if (line.startsWith("“")) {
+      const text = line.slice(1).replace(/^ /, "");
+      if (last && last.cls === "said" && !last.closed) last.lines.push(text);
+      else blocks.push({ cls: "said", lines: [text] });
+    } else if (line.startsWith("…") && last && last.cls === "said" && !last.closed) {
+      last.lines.push(line);
+      last.closed = true;
+    } else {
+      const cls = line.startsWith("→") ? "call" : line.startsWith("■") ? "end" : "dim";
+      blocks.push({ cls, lines: [line] });
+    }
+  }
+  return el("div", { class: "stream", "data-scroll": key },
+    blocks.reverse().map((b) => el("div", { class: b.cls }, b.lines.join("\n"))));
 }
 
 function agentCard(v, a, live) {
@@ -189,9 +208,21 @@ function renderAgents(v) {
   const idle = [el("div", { class: "empty" }, "No agent is running.",
     due.length ? ` Next round: ${due.map((r) => `#${r.issue} ${r.why.split(" ")[0]}`).join(", ")}.` : "")];
   $("agents").replaceChildren(...(live.length ? live.map((a) => agentCard(v, a, true)) : idle));
-  $("recent").replaceChildren(done.length
-    ? fold("recent", false, "sub", `Recent runs (${done.length})`, el("div", { class: "recent-list" }, done.map((a) => agentCard(v, a, false))))
-    : "");
+  $("recent-sum").textContent = done.length ? `${done.length}, newest first` : "none yet";
+  $("recent").replaceChildren(...(done.length ? done.map((a) => runRow(v, a)) : [el("div", { class: "empty" }, "No finished run yet.")]));
+}
+
+/** A finished run on one line; opening it shows its last tool call and what it did. */
+function runRow(v, a) {
+  const key = `${a.issue}|${a.role}|${a.started}`;
+  return fold(`run:${key}`, false, "run",
+    [el("span", { class: "ts" }, hhmm(a.started)),
+      el("strong", {}, a.issue ? `#${a.issue} ` : "", a.role),
+      el("span", { class: a.ended ? "meta" : "meta warn" }, `${a.ended ? "done" : "cut off"} · ${a.minutes} min · ${usd(a.cost_usd)}`)],
+    el("div", { class: "meta" }, a.issue ? link(issueUrl(v, a.issue), `issue #${a.issue} ↗`) : null,
+      ` · ${shortModel(a.model)} · attempt ${a.attempt} · ${(a.tokens_in + a.tokens_out).toLocaleString()} tokens`),
+    a.last_tool ? el("div", { class: "tool" }, "last: ", a.last_tool) : null,
+    stream(a.tail, `run:${key}`));
 }
 
 // ---- tickets grouped by stage, like the board

@@ -409,7 +409,7 @@ public static class StageCommand
         bool post, INotifier? notifier, CancellationToken cancellationToken)
     {
         var repo = request.Product.MainRepo;
-        var decision = stage.OverBudget(from, spent, limit);
+        var decision = stage.OverBudget(from, spent, limit, request.Role);
         if (decision.To is not { } to)
         {
             throw new InvalidOperationException($"the ticket's budget is used up, but transitions.yml has no move for it: {decision.Reason}");

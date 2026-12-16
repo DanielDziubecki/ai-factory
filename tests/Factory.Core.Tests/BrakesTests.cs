@@ -470,7 +470,7 @@ public sealed class TicketBudgetTests : IDisposable
     [InlineData("in-review")]
     public void A_ticket_over_budget_goes_to_a_human_flagged_from_every_status_a_stage_works_on(string from)
     {
-        var decision = Stage(new PostedCommentTests.Gh()).OverBudget(from, 15.5, 15);
+        var decision = Stage(new PostedCommentTests.Gh()).OverBudget(from, 15.5, 15, "refiner");
 
         Assert.Equal((Spend.TicketOutcome, "needs-human"), (decision.On, decision.To));
         Assert.Equal([IssueStage.BudgetLabel], decision.Flags);
@@ -480,7 +480,7 @@ public sealed class TicketBudgetTests : IDisposable
     [Fact]
     public void Only_the_system_moves_on_the_ticket_budget_and_never_from_a_human_s_status()
     {
-        Assert.Null(Stage(new PostedCommentTests.Gh()).OverBudget("needs-human", 20, 15).To);
+        Assert.Null(Stage(new PostedCommentTests.Gh()).OverBudget("needs-human", 20, 15, "refiner").To);
         Assert.Null(Rules.Resolve("refining", "refiner", Spend.TicketOutcome).To);
     }
 
@@ -493,7 +493,7 @@ public sealed class TicketBudgetTests : IDisposable
         events.Append(new StageEvent { Ts = DateTimeOffset.UtcNow, Repo = "o/shop", Issue = 7, Stage = "developer", Actor = "developer", Model = "m", Outcome = "done", CostUsd = 16 });
 
         var spent = Spend.Ticket(new EventReader(events.Path).All(), "o/shop", 7);
-        await stage.ApplyAsync("o/shop", 7, "developer", "in-dev", stage.OverBudget("in-dev", spent, 15), IssueStage.OverBudgetComment("developer", spent, 15),
+        await stage.ApplyAsync("o/shop", 7, "developer", "in-dev", stage.OverBudget("in-dev", spent, 15, "developer"), IssueStage.OverBudgetComment("developer", spent, 15),
             CancellationToken.None, actor: TransitionRules.SystemActor);
 
         Assert.Contains("$16.00", gh.Stdins[1], StringComparison.Ordinal);
