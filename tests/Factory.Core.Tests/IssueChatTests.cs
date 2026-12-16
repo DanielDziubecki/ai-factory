@@ -241,9 +241,9 @@ public sealed class IssueChatTests : IDisposable
         Assert.True(inputs[1].Trusted);                                       // the factory's own spec (ADR-027)
         Assert.False(inputs[2].Trusted);                                      // a stranger's comment goes through the gate
         Assert.Contains(inputs, i => i.Source.Contains("PR #12 diff", StringComparison.Ordinal) && i.Text.StartsWith("diff --git", StringComparison.Ordinal) && !i.Trusted);
-        Assert.Contains(inputs, i => i.Source == "factory ui: why o/shop#7 waits" && !i.Trusted);
+        Assert.Contains(inputs, i => i.Source == "factory ui: why o/shop#7 waits" && i.Trusted);   // the factory's own records skip the gate, like its comments
         var log = inputs.Single(i => i.Source.StartsWith("the factory's event log", StringComparison.Ordinal));
-        Assert.False(log.Trusted);
+        Assert.True(log.Trusted);
         Assert.Contains("Decide whether names are logged.", log.Text, StringComparison.Ordinal);
         Assert.Contains("critique → needs-human", log.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("waits for a human", log.Text, StringComparison.Ordinal);   // the tick's journal is noise

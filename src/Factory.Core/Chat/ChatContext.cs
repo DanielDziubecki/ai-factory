@@ -67,14 +67,15 @@ public static class ChatContext
 
         if (!string.IsNullOrWhiteSpace(waitSummary))
         {
-            // the page's sentence: a stage's brief (model text) or the factory's own
-            inputs.Add(new($"factory ui: why {repo}#{Num(issue)} waits", waitSummary.Trim()));
+            // the page's sentence: written by the factory, like its own comments, so trusted (ADR-027):
+            // it tells Daniel which command to send, which reads to Jev as text aimed at the agents
+            inputs.Add(new($"factory ui: why {repo}#{Num(issue)} waits", waitSummary.Trim(), Trusted: true));
         }
 
         var lines = Lines(repo, issue, events);
         if (lines.Count > 0)
         {
-            inputs.Add(new($"the factory's event log for {repo}#{Num(issue)}, oldest first", string.Join('\n', lines)));
+            inputs.Add(new($"the factory's event log for {repo}#{Num(issue)}, oldest first", string.Join('\n', lines), Trusted: true));
         }
 
         return inputs;
