@@ -84,6 +84,19 @@ public sealed class EventReader(string path)
         return moves.Skip(human + 1).Count(e => e["from_status"]?.ToString() == from && e["to_status"]?.ToString() == to);
     }
 
+    /// <summary>
+    /// How many events of <paramref name="stage"/> with <paramref name="outcome"/> the issue has
+    /// since a human last took it out of needs-human (ADR-053: the one automatic retry).
+    /// </summary>
+    public int OutcomesSinceHuman(string repo, int issue, string stage, string outcome)
+    {
+        var mine = All().Where(e =>
+            e["repo"]?.ToString() == repo
+            && e["issue"] is JsonValue n && n.TryGetValue<int>(out var number) && number == issue).ToList();
+        var human = mine.FindLastIndex(e => e["from_status"]?.ToString() == "needs-human");
+        return mine.Skip(human + 1).Count(e => e["stage"]?.ToString() == stage && e["outcome"]?.ToString() == outcome);
+    }
+
     public IReadOnlyList<JsonObject> Since(DateTimeOffset from) =>
         All().Where(e => DateTimeOffset.TryParse(e["ts"]?.ToString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var ts) && ts >= from).ToList();
 

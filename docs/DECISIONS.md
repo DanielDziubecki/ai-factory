@@ -1290,3 +1290,36 @@ what was wrong" (`open_questions[0] lacked why_it_matters`, `title was over 72 c
 says it is the model's slip rather than a question, so `/answer run it again` usually settles it.
 The page rebuilds it from the stage's last recorded error, so a wait recorded with the generic
 sentence shows the cause too. Only the executor's own error is quoted, never the model's answer.
+
+## ADR-053 A loop that runs out without a blocker goes on; a first no-output retries by itself — amends ADR-030, ADR-046, ADR-048
+Context: of 16 moves to needs-human in job-radar, about ten were a critic or reviewer still asking
+for changes when its rounds ran out (budgets.yml `loops`), and three were a stage with no valid
+output (ADR-046). In both, Daniel's answer was almost always the same: go on, or run it again.
+Each round fixed the last finding and the next round found a new, rarer one (job-radar #13: an
+unpaired UTF-16 surrogate), so the loops stopped at a human without a decision for them to make.
+Decision:
+- The round that reaches a loop's limit, with a verdict that has no `blocker` finding on any list,
+  goes on instead of escalating, by `system` on `rounds_out` (transitions.yml, new rows): a spec
+  `critique → ready`; a PR `in-review → ready-to-merge` with `attention:needs-human`, so the merge
+  gate never merges it by itself (ADR-035) and it waits for Daniel's merge. An output the factory
+  can't read, or a finding without a severity, counts as a blocker (fails closed). A review's
+  acceptance criterion that isn't met doesn't block on its own, because the PR waits for Daniel.
+- What the last round still found (up to 12 findings and the unmet criteria, masked and cut) goes
+  into a follow-up issue in `status:planned`, `source:agent`, `type:chore`, titled `Follow-up to #N:
+  <title>`, which the scheduler takes through the spec loop like any ticket. A follow-up never
+  opens another: its own leftovers stay in its comment.
+- A blocker on the last round escalates as before (`flag:budget-exceeded`); so does a stage's own
+  `escalate`.
+- The first no-output of a stage on an issue since a human last answered records
+  `no_output_retry` (with the cause, ADR-052) and moves nothing: the next tick runs the stage
+  again, with no comment and no push. The second goes to needs-human (ADR-046). A 429 still
+  retries after its pause (ADR-038).
+- The reviewer's prompt ranks severity by what a real user, input or attacker would hit, and from
+  the second round checks that earlier findings were fixed; a new major must realistically break
+  the feature. The schema doesn't change: `approve` still allows no blocker or major.
+Consequences: Daniel is asked only for blockers, real questions and merges. A spec can reach
+development, and a PR his merge queue, with open major findings; they are not lost but filed, and
+`make check`, the reviewer of the follow-up and his merge still stand before `main`. The loop
+limits still bound cost: a loop that runs out stops asking either way. A follow-up costs a spec
+loop and a development loop of its own. The reviewer's answer key (ADR-051) must still pass with
+the new prompt.

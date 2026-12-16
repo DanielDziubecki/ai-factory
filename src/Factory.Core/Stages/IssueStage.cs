@@ -21,6 +21,12 @@ public sealed record IssueDecision(string? On, string? To, string Reason, IReadO
 {
     /// <summary>On a move to needs-human: the stage's own brief, or the factory's sentence (<see cref="HumanBrief"/>).</summary>
     public string? Summary { get; init; }
+
+    /// <summary>Who makes the move when it isn't the stage itself: <c>system</c> for a loop that ran out (ADR-053).</summary>
+    public string? Actor { get; init; }
+
+    /// <summary>The body of a follow-up issue to open before the move: what a loop that ran out left open (ADR-053).</summary>
+    public string? FollowUp { get; init; }
 }
 
 /// <summary>An issue as GitHub showed it when the stage started: all of it untrusted.</summary>
@@ -76,6 +82,87 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
 {
     public const string InjectionLabel = "flag:injection-suspected";
     public const string BudgetLabel = "flag:budget-exceeded";
+
+    /// <summary>The outcome a loop that ran out without a blocker moves on (transitions.yml, by system, ADR-053).</summary>
+    public const string RoundsOutOutcome = "rounds_out";
+
+    /// <summary>Holds a PR for Daniel's merge: the merge gate never merges an issue that carries it (ADR-035).</summary>
+    public const string AttentionLabel = "attention:needs-human";
+
+    /// <summary>The title of a follow-up issue starts with this; a follow-up never opens another (ADR-053).</summary>
+    public const string FollowUpPrefix = "Follow-up to #";
+
+    /// <summary>How many findings a follow-up issue lists, and how much of each.</summary>
+    private const int FollowUpItems = 12;
+    private const int FollowUpText = 600;
+
+    /// <summary>
+    /// True when the verdict found something that must not go on: a <c>blocker</c> on any list, or
+    /// an output the factory can't read (fails closed). A review's acceptance criterion that isn't met
+    /// doesn't block on its own: the PR then waits for Daniel's merge, and the follow-up lists it.
+    /// </summary>
+    public static bool HasBlocker(JsonObject? output)
+    {
+        if (output is null)
+        {
+            return true;
+        }
+
+        foreach (var key in new[] { "findings", "spec_findings", "standards_findings" })
+        {
+            if (output[key] is not JsonArray list)
+            {
+                continue;
+            }
+
+            foreach (var f in list)
+            {
+                if (f is not JsonObject o || o["severity"] is not JsonValue s || !s.TryGetValue<string>(out var severity) || severity == "blocker")
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The follow-up issue's body: what the last round still found, as data for the next spec loop.
+    /// Model text, so masked and cut; the refiner reads it like any issue body.
+    /// </summary>
+    public static string FollowUpBody(string role, int round, JsonObject? output)
+    {
+        var sb = new StringBuilder();
+        sb.Append(CultureInfo.InvariantCulture, $"The {role.Replace('_', ' ')}'s round {Number(round)} still found the items below when its loop ran out. None was a blocker, so the work went on without them (ADR-053). Fix what is worth fixing; drop the rest.\n\n");
+        var n = 0;
+        foreach (var key in new[] { "findings", "spec_findings", "standards_findings" })
+        {
+            foreach (var f in output?[key] as JsonArray ?? [])
+            {
+                if (f is not JsonObject o || n == FollowUpItems)
+                {
+                    continue;
+                }
+
+                n++;
+                var text = $"{o["issue"]} {(o["suggestion"] is JsonValue sv && sv.TryGetValue<string>(out var s) && s.Length > 0 ? "Suggestion: " + s : "")}".Trim();
+                var where = o["file"] is JsonValue fv && fv.TryGetValue<string>(out var file) && file.Length > 0 ? $" (`{file.Replace('`', '\'')}`)" : "";
+                sb.Append(CultureInfo.InvariantCulture, $"- **{o["severity"]}**{where}: {HumanBrief.Clean(text, FollowUpText)}\n");
+            }
+        }
+
+        foreach (var a in output?["acceptance_check"] as JsonArray ?? [])
+        {
+            if (a is JsonObject o && o["status"]?.ToString() is { } status && status != "met" && n < FollowUpItems)
+            {
+                n++;
+                sb.Append(CultureInfo.InvariantCulture, $"- **{status}** {o["id"]}: {HumanBrief.Clean(o["evidence"]?.ToString() ?? "", FollowUpText)}\n");
+            }
+        }
+
+        return n == 0 ? sb.Append("- (no finding was listed)\n").ToString() : sb.ToString();
+    }
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<IssueSnapshot> ReadAsync(string repo, int issue, CancellationToken cancellationToken)
@@ -175,6 +262,25 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
             return new(on, to, $"{move.Reason} (round {Number(round)} of {Number(limit)}, budgets.yml loops.{bound})", flags, null);
         }
 
+        // ADR-053: a last round with no blocker goes on, its open findings filed as a follow-up issue
+        var onward = rules.Resolve(from, TransitionRules.SystemActor, RoundsOutOutcome);
+        if (onward.To is { } next && !HasBlocker(result.Output))
+        {
+            var left = $"round {Number(round)} of {Number(limit)} (budgets.yml loops.{bound}) still asked for {on}, but nothing it found is a blocker";
+            var pr = next == "ready-to-merge";
+            return new(RoundsOutOutcome, next, $"{left}, so it goes on", pr ? [AttentionLabel] : [],
+                $"The factory ended this loop: {left}. "
+                + (pr ? "The PR waits for your merge; the merge gate never merges it by itself. " : "The spec goes on to development. ")
+                + "What it still found is in a follow-up issue.")
+            {
+                Actor = TransitionRules.SystemActor,
+                FollowUp = FollowUpBody(role, round, result.Output),
+                Summary = pr
+                    ? $"The reviewer's last round (budgets.yml loops.{bound}) found no blocker, so the factory stopped asking for changes. Merge the PR if you are fine with it; what it still found is in a follow-up issue."
+                    : null,
+            };
+        }
+
         var stop = rules.Resolve(from, role, "escalate");
         var why = $"round {Number(round)} of {Number(limit)} (budgets.yml loops.{bound}) still asks for {on}, so a human decides";
         return stop.To is { } human
@@ -230,6 +336,34 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
 
     /// <summary>The outcome a stage with no valid output moves an issue on (transitions.yml, by system, ADR-046).</summary>
     public const string NoOutputOutcome = "no_output";
+
+    /// <summary>The event a first no-output records instead of a move: the next tick runs the stage once more (ADR-053).</summary>
+    public const string NoOutputRetryOutcome = "no_output_retry";
+
+    /// <summary>
+    /// True, and recorded, for the first no-output of this stage on the issue since a human last
+    /// answered: the issue keeps its status and the next tick runs the stage again, with no comment
+    /// and no push (ADR-053). False once that retry was used: the issue goes to needs-human (ADR-046).
+    /// </summary>
+    public bool RetryOnce(string repo, int issue, string role, string? error)
+    {
+        if (new EventReader(events.Path).OutcomesSinceHuman(repo, issue, role, NoOutputRetryOutcome) > 0)
+        {
+            return false;
+        }
+
+        events.Append(new StageEvent
+        {
+            Ts = _clock.GetUtcNow(),
+            Repo = repo,
+            Issue = issue,
+            Stage = role,
+            Actor = TransitionRules.SystemActor,
+            Outcome = NoOutputRetryOutcome,
+            Summary = HumanBrief.NoOutput(role, error),
+        });
+        return true;
+    }
 
     /// <summary>
     /// The move when a stage ran but gave no valid output after its attempts, for a reason other than
@@ -304,7 +438,16 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
             throw new InvalidOperationException($"the issue changed while the {role} ran (it is no longer open with only status:{from}), so nothing was posted");
         }
 
-        var body = decision.Note is null ? comment : $"{comment.TrimEnd()}\n\n> ⏹️ {decision.Note}\n";
+        var note = decision.Note;
+        if (decision.FollowUp is { } followUp && note is not null)
+        {
+            // a follow-up never opens another: its own leftovers are only listed in the comment
+            note = now.Title.StartsWith(FollowUpPrefix, StringComparison.Ordinal)
+                ? note.Replace("What it still found is in a follow-up issue.", "This is already a follow-up, so what it still found stays in this comment.", StringComparison.Ordinal)
+                : note.Replace("a follow-up issue.", await FollowUpAsync(repo, issue, now.Title, followUp, cancellationToken) + ".", StringComparison.Ordinal);
+        }
+
+        var body = note is null ? comment : $"{comment.TrimEnd()}\n\n> ⏹️ {note}\n";
         var marker = PostedComment.Marker(role, issue, PostedComment.Turn(new EventReader(events.Path).All(), repo, issue));
         await PostedComment.PostAsync(gh, repo, "issue", issue, body, marker, now.Comments, factoryLogin, cancellationToken);
         var edit = new List<string> { "issue", "edit", Number(issue), "--repo", repo, "--remove-label", "status:" + from, "--add-label", "status:" + to };
@@ -320,12 +463,32 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
             Repo = repo,
             Issue = issue,
             Stage = role,
-            Actor = actor ?? role,
+            Actor = actor ?? decision.Actor ?? role,
             Outcome = on,
             FromStatus = from,
             ToStatus = to,
             Summary = decision.Summary is { } summary ? HumanBrief.Clean(summary) : null,
         });
+    }
+
+    /// <summary>
+    /// Opens the follow-up issue in <c>status:planned</c>, so the scheduler takes it through the spec
+    /// loop like any ticket (ADR-053). Title and labels are the executor's; the body is the last
+    /// round's findings. Returns how the comment names it.
+    /// </summary>
+    private async Task<string> FollowUpAsync(string repo, int issue, string title, string body, CancellationToken cancellationToken)
+    {
+        var name = $"{FollowUpPrefix}{Number(issue)}: {title}";
+        var created = await gh.RunAsync(repo,
+            ["issue", "create", "--repo", repo, "--title", name.Length > 120 ? name[..119] + "…" : name, "--body-file", "-",
+             "--label", "status:planned", "--label", "source:agent", "--label", "type:chore"],
+            $"{body.TrimEnd()}\n\nFrom #{Number(issue)}.\n", cancellationToken);
+        if (created.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"gh issue create failed: {SecretMasker.Mask(created.Stderr.Trim())}");
+        }
+
+        return created.Stdout.Trim() is { Length: > 0 } url ? url : "a follow-up issue";
     }
 
     private async Task RequireAsync(string repo, IReadOnlyList<string> args, string? stdin, string what, CancellationToken cancellationToken)
