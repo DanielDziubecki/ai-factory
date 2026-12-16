@@ -159,6 +159,76 @@ public sealed class SpecCriticTests : IDisposable
     }
 
     [Fact]
+    public void A_last_round_without_a_blocker_sends_the_spec_on_with_a_follow_up()
+    {
+        Round();
+        Round();
+        var noBlocker = Critique("changes");
+        noBlocker["findings"]!.AsArray().RemoveAt(1);   // the blocker
+
+        var d = Stage().Decide("o/shop", 7, "critique", "spec_critic", new(StageOutcome.Done, noBlocker, 1, null, null, "t"));
+
+        Assert.Equal((IssueStage.RoundsOutOutcome, "ready"), (d.On, d.To));
+        Assert.Empty(d.Flags);
+        Assert.Equal(TransitionRules.SystemActor, d.Actor);
+        Assert.Contains("goes on to development", d.Note, StringComparison.Ordinal);
+        Assert.Contains("Migrations are missing", d.FollowUp, StringComparison.Ordinal);
+        Assert.DoesNotContain("No test covers", d.FollowUp, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_blocker_or_an_unreadable_finding_still_stops_at_a_human()
+    {
+        Assert.True(IssueStage.HasBlocker(Critique("changes")));
+        Assert.True(IssueStage.HasBlocker(null));
+        Assert.True(IssueStage.HasBlocker(JsonNode.Parse("""{"findings":[{"issue":"no severity"}]}""")!.AsObject()));
+        Assert.True(IssueStage.HasBlocker(JsonNode.Parse("""{"standards_findings":["loose"]}""")!.AsObject()));
+        Assert.False(IssueStage.HasBlocker(JsonNode.Parse("""{"findings":[{"severity":"major"},{"severity":"minor"}],"spec_findings":[]}""")!.AsObject()));
+    }
+
+    [Fact]
+    public void The_follow_up_lists_findings_and_unmet_criteria_masked_and_capped()
+    {
+        var findings = new JsonArray();
+        for (var i = 0; i < 20; i++)
+        {
+            findings.Add(new JsonObject { ["severity"] = "major", ["file"] = "src/A.cs", ["issue"] = $"thing {i} ghp_abcdefghijklmnopqrstuvwxyz0123", ["suggestion"] = "fix it" });
+        }
+
+        var body = IssueStage.FollowUpBody("reviewer", 3, new JsonObject
+        {
+            ["standards_findings"] = findings,
+            ["acceptance_check"] = new JsonArray(new JsonObject { ["id"] = "AC4", ["status"] = "not_met", ["evidence"] = "no surrogate test" }),
+        });
+
+        Assert.Contains("- **major** (`src/A.cs`): thing 0", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("ghp_abcdefghijklmnopqrstuvwxyz0123", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("thing 12", body, StringComparison.Ordinal);   // twelve at most
+        Assert.Contains("round 3", body, StringComparison.Ordinal);
+        Assert.Contains("(no finding was listed)", IssueStage.FollowUpBody("spec_critic", 3, new JsonObject()), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_no_output_retries_once_until_a_human_answers()
+    {
+        var stage = Stage();
+
+        Assert.True(stage.RetryOnce("o/shop", 7, "refiner", "no valid output: /title: maxLength: Value should be at most 72 characters"));
+        Assert.False(stage.RetryOnce("o/shop", 7, "refiner", "again"));
+        Assert.True(stage.RetryOnce("o/shop", 7, "developer", "x"));   // another stage has its own retry
+        Assert.True(stage.RetryOnce("o/shop", 8, "refiner", "x"));     // and another issue
+
+        Moved("refining", "needs-human");
+        Moved("needs-human", "refining");   // /answer
+        Assert.True(stage.RetryOnce("o/shop", 7, "refiner", "x"));
+
+        var retry = JsonNode.Parse(File.ReadAllLines(Events.Path).First())!.AsObject();
+        Assert.Equal((IssueStage.NoOutputRetryOutcome, "system", "refiner"), (retry["outcome"]!.ToString(), retry["actor"]!.ToString(), retry["stage"]!.ToString()));
+        Assert.Contains("title was over 72 characters", retry["summary"]!.ToString(), StringComparison.Ordinal);
+        Assert.Null(retry["to_status"]);   // no move
+    }
+
+    [Fact]
     public void The_limit_comes_from_budgets_yml()
     {
         Assert.Equal("needs-human", Stage(specRounds: 1).Decide("o/shop", 7, "critique", "spec_critic", Result("changes")).To);

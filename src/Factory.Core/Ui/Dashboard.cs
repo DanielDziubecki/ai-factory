@@ -427,6 +427,15 @@ public static class Dashboard
 
         if (issue.Statuses is ["ready-to-merge"] && issue.Labels.Contains("attention:needs-human", StringComparer.Ordinal))
         {
+            // a review loop that ran out without a blocker held it (ADR-053): its own sentence
+            if (events.LastOrDefault(e => e["to_status"]?.ToString() == "ready-to-merge") is { } held
+                && held["outcome"]?.ToString() == IssueStage.RoundsOutOutcome
+                && held["summary"] is JsonValue s && s.TryGetValue<string>(out var said) && !string.IsNullOrWhiteSpace(said))
+            {
+                return new WaitItem(issue.Number, "", "merge", "the review rounds ran out without a blocker",
+                    pr is null ? "merge its PR yourself" : $"merge PR #{Num(pr.Value)} yourself", url, pr, prUrl, Clean(said, SummaryMax));
+            }
+
             var reason = events.LastOrDefault(e => e["reason"] is JsonValue)?["reason"]?.ToString();
             return new WaitItem(issue.Number, "", "merge", "the merge gate held its PR for you: " + Clean(reason ?? "see the PR", TextMax),
                 pr is null ? "merge its PR yourself" : $"merge PR #{Num(pr.Value)} yourself", url, pr, prUrl,
