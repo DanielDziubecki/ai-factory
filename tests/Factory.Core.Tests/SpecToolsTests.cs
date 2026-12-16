@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Factory.Core.Stages;
 
 namespace Factory.Core.Tests;
@@ -95,6 +96,22 @@ public sealed class SpecToolsConfigTests
         Assert.Contains("The product's own code is trusted", text, StringComparison.Ordinal);
         Assert.Contains("From the second round on", text, StringComparison.Ordinal);
         Assert.Contains("Never escalate because the rounds ran out", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_common_rules_spell_out_a_question_s_shape_from_its_schema()
+    {
+        // job-radar #14 and #16: the refiner wrote `recommended` as 0 and as a string, and left fields out
+        var common = File.ReadAllText(Path.Combine(Paths.Prompts, "_common.md"));
+        var schema = JsonNode.Parse(File.ReadAllText(Path.Combine(Paths.Schemas, "escalation.schema.json")))!;
+        foreach (var field in schema["required"]!.AsArray().Select(f => f!.GetValue<string>()))
+        {
+            Assert.Contains($"`{field}`", common, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(1, schema["properties"]!["recommended"]!["minimum"]!.GetValue<int>());
+        Assert.Contains("counting\n  from 1", common.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.Contains("`recommended` counts from 1", File.ReadAllText(Path.Combine(Paths.Prompts, "refiner.md")), StringComparison.Ordinal);
     }
 }
 
