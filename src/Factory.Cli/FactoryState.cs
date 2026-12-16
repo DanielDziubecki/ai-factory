@@ -15,6 +15,9 @@ public static class FactoryState
     /// <summary>Pi's events per model run, for `factory watch`.</summary>
     public static string RunsPath() => Path.Combine(StateDir(), "runs");
 
+    /// <summary>The stage answer keys' own event log (ADR-051): their runs count against no factory limit.</summary>
+    public static string EvalEventsPath() => Path.Combine(StateDir(), "evals", "events.jsonl");
+
     public static string TickLockPath() => Path.Combine(StateDir(), "tick.lock");
 
     /// <summary>Where each issue's lock lives: one stage at a time on an issue (ADR-047).</summary>
