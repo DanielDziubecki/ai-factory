@@ -217,3 +217,4 @@ select { font: inherit; min-height: 40px; padding: 4px 8px; border-radius: 8px; 
 @media (min-width: 900px) {
   .chat { left: auto; width: min(560px, 46vw); border-left: 1px solid var(--line); box-shadow: -8px 0 24px rgba(0, 0, 0, .12); }
 }
+.msg code { font: 13px/1.4 var(--mono); padding: 1px 4px; border-radius: 4px; background: var(--panel); }
