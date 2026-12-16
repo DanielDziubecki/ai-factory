@@ -1314,12 +1314,13 @@ Decision:
   `no_output_retry` (with the cause, ADR-052) and moves nothing: the next tick runs the stage
   again, with no comment and no push. The second goes to needs-human (ADR-046). A 429 still
   retries after its pause (ADR-038).
-- The reviewer's prompt ranks severity by what a real user, input or attacker would hit, and from
-  the second round checks that earlier findings were fixed; a new major must realistically break
-  the feature. The schema doesn't change: `approve` still allows no blocker or major.
+- The reviewer's prompt doesn't change. A "proportion" section like the critic's (ADR-048) was
+  tried and failed the reviewer's answer key: it approved job-radar PR #27 three times out of three,
+  whose findings were real (MISSED). The deterministic rule above already keeps a last round
+  without a blocker away from Daniel.
 Consequences: Daniel is asked only for blockers, real questions and merges. A spec can reach
 development, and a PR his merge queue, with open major findings; they are not lost but filed, and
 `make check`, the reviewer of the follow-up and his merge still stand before `main`. The loop
 limits still bound cost: a loop that runs out stops asking either way. A follow-up costs a spec
 loop and a development loop of its own. The reviewer's answer key (ADR-051) must still pass with
-the new prompt.
+its prompt, as it does today.

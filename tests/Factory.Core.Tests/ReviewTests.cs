@@ -159,17 +159,6 @@ public sealed class ReviewSchemaTests
 
         Assert.Contains("## Review: changes requested", File.ReadAllText(Path.Combine(Paths.Prompts, "developer.md")), StringComparison.Ordinal);
     }
-
-    [Fact]
-    public void The_prompt_ranks_by_real_impact_and_knows_how_the_loop_ends()
-    {
-        var prompt = File.ReadAllText(Path.Combine(Paths.Prompts, "reviewer.md"));
-
-        // ADR-053: proportion, later rounds check fixes, and a last round without a blocker goes on
-        Assert.Contains("Rank severity by what a real user", prompt, StringComparison.Ordinal);
-        Assert.Contains("From the second round on", prompt, StringComparison.Ordinal);
-        Assert.Contains("files what\n  you found as a follow-up issue", prompt.ReplaceLineEndings("\n"), StringComparison.Ordinal);
-    }
 }
 
 public sealed class PullRequestTests
