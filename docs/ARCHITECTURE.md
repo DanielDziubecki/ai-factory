@@ -234,6 +234,10 @@ stopped and what to decide, which the move to needs-human records as the event's
 Human answers by commenting on the issue (from the GitHub mobile app):
 * `/approve`, `/reject <reason>`, `/answer <text>`, `/pick <n>`.
 Only comments from users listed in the repo variable `FACTORY_HUMANS` are accepted.
+Or in `factory ui` (ADR-054): "Talk it through" opens a chat with the `issue_chat` agent (read-only tools in
+its own worktree, the issue, its PR and its events assembled by the executor and gated by Jev), which ends
+a decision with one proposed command; Apply runs it through the same `CommandHandler` as `human` from the
+panel, and the factory comments `## Decided in the factory panel` with the command and its reason.
 A command on the factory's own PR (branch `factory/N-…` in the repo, not a fork) applies to issue N,
 and the factory replies on the PR with the outcome (ADR-039).
 A command that moved a label wakes the tick at once in the background, so the next stage starts
@@ -267,7 +271,8 @@ command posted while one runs and another waits cancels the waiting one.
 
 | Question | Where |
 | --- | --- |
-| All of it in one place, and pause, run now, stop | `factory ui` on the VPS through an SSH tunnel (ADR-043) |
+| All of it in one place, and pause, run now, stop | `factory ui` on the VPS through an SSH tunnel or the tailnet (ADR-043, ADR-049) |
+| What does this issue need from me, and what do I decide? | `factory ui`: Talk it through, then Apply (ADR-054) |
 | What is happening right now? | GitHub Projects board grouped by `status:*` |
 | What is the agent doing this minute? | `factory watch` on the VPS (Pi's events per run, live) |
 | Is the factory healthy and what does it cost? | Grafana dashboard "Factory" |

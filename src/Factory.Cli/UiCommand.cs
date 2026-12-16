@@ -130,6 +130,11 @@ public static class UiCommand
                 ? source.Act(issue, "stop_requested", c => c.RequestStop(issue))
                 : Results.Conflict(new { error = "no stage runs on this issue now" }));
 
+        // ADR-054: talk an issue through with an agent, and apply the command it proposes
+        using var http = new HttpClient();
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("ai-factory-ui");
+        new UiChat(paths, product, tokens, http, source.WaitText, source.Refresh, app.Lifetime.ApplicationStopping).Map(app);
+
         Console.WriteLine($"factory ui for {product.MainRepo} on http://localhost:{port.ToString(CultureInfo.InvariantCulture)} (127.0.0.1 only; Ctrl+C stops it)");
         await app.StartAsync(cancellationToken);
         await app.WaitForShutdownAsync(cancellationToken);
@@ -163,6 +168,15 @@ public static class UiCommand
         private string? _error;
         private DateTimeOffset _lockAt = DateTimeOffset.MinValue;
         private bool _tickRunning;
+        private DashboardView? _last;
+
+        /// <summary>What the page says on why the issue waits: the wait's summary, else its row's reason (ADR-052), for the issue chat (ADR-054).</summary>
+        public string? WaitText(int issue) =>
+            _last?.WaitsForYou.FirstOrDefault(w => w.Issue == issue) is { } w ? (w.Summary.Length > 0 ? w.Summary : w.Why)
+            : _last?.Pipeline.FirstOrDefault(r => r.Issue == issue)?.Why;
+
+        /// <summary>Reads GitHub again at the next view: after an Apply moved a label.</summary>
+        public void Refresh() => _read = null;
 
         public void Dispose() => _gate.Dispose();
 
@@ -194,7 +208,7 @@ public static class UiCommand
                 var state = new TickState(running.ToDictionary(r => r.Issue, r => r.Role), new Dictionary<int, string>(), _limits.TickParallel) { Now = now };
                 var plan = Tick.Plan(repo, [.. _issues.Select(i => new OpenIssue(i.Number, i.Labels))], _rules, _models, new EventReader(_events.Path), state);
                 var log = FactoryState.TickLogPath();
-                return Dashboard.Build(new DashboardInput
+                return _last = Dashboard.Build(new DashboardInput
                 {
                     Repo = repo,
                     Now = now,

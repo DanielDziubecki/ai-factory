@@ -23,8 +23,24 @@ public enum CommandStatus
     Applied,
 }
 
-/// <summary>A comment on an issue: who wrote it and what it says (untrusted).</summary>
-public sealed record CommandRequest(string Repo, int Issue, string Author, string Body);
+/// <summary>Where a command came from: a comment on GitHub, or the Apply button of `factory ui`'s issue chat (ADR-054).</summary>
+public enum CommandVia
+{
+    /// <summary>A comment on the issue or its PR, by a login checked against FACTORY_HUMANS.</summary>
+    Comment,
+
+    /// <summary>
+    /// `factory ui`: the panel's own guards (tailnet or SSH tunnel, Host and Origin checks, the page's token)
+    /// stand where FACTORY_HUMANS stands for a comment. The author is <see cref="TransitionRules.HumanActor"/>.
+    /// </summary>
+    Panel,
+}
+
+/// <summary>
+/// A comment on an issue: who wrote it and what it says (untrusted). From the panel (ADR-054), the
+/// author is `human` and <c>Reason</c> is the short reason the decision comment on the issue carries.
+/// </summary>
+public sealed record CommandRequest(string Repo, int Issue, string Author, string Body, CommandVia Via = CommandVia.Comment, string? Reason = null);
 
 public sealed record CommandDecision(CommandStatus Status, string? Command, string? From, string? To, string Reason);
 
@@ -49,7 +65,15 @@ public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> h
             return new(CommandStatus.Ignored, null, null, null, "not a command");
         }
 
-        if (!humans.Contains(request.Author))
+        if (request.Via == CommandVia.Panel)
+        {
+            // ADR-054: the panel decides as `human`; the page's guards checked who pressed Apply
+            if (request.Author != TransitionRules.HumanActor)
+            {
+                throw new ArgumentException($"a command from the panel is by '{TransitionRules.HumanActor}'", nameof(request));
+            }
+        }
+        else if (!humans.Contains(request.Author))
         {
             return new(CommandStatus.Ignored, null, null, null, "the author is not in FACTORY_HUMANS");
         }
@@ -117,7 +141,7 @@ public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> h
             ToStatus = to,
         });
 
-        var replied = await ReplyAsync(request, $"Applied {command.Name} from {request.Author}: status:{from} → status:{to}.", cancellationToken);
+        var replied = await ReplyAsync(request, $"Applied {command.Name} from {Who(request)}: status:{from} → status:{to}.", cancellationToken);
         return new(CommandStatus.Applied, command.Name, from, to, target.Reason + (replied ? "" : " (the reply wasn't posted)"));
     }
 
@@ -172,7 +196,7 @@ public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> h
         var milestones = string.Join(", ", plan.Milestones.Select(m => $"{m.Key} (milestone {record.Milestones[m.Key].ToString(CultureInfo.InvariantCulture)})"));
         var tickets = string.Join(", ", plan.Milestones.SelectMany(m => m.Tickets).Select(t => $"#{record.Tickets[t.Key].ToString(CultureInfo.InvariantCulture)} {t.Key}"));
         var replied = await ReplyAsync(request,
-            $"Applied {command.Name} from {request.Author}: created {milestones} with {Count(plan.TicketCount, "ticket")} in status:planned: {tickets}. This plan is closed.",
+            $"Applied {command.Name} from {Who(request)}: created {milestones} with {Count(plan.TicketCount, "ticket")} in status:planned: {tickets}. This plan is closed.",
             cancellationToken);
         return new(CommandStatus.Applied, command.Name, from, null, $"created {what}" + (replied ? "" : " (the reply wasn't posted)"));
     }
@@ -190,7 +214,8 @@ public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> h
 
     private async Task<CommandDecision> RejectAsync(CommandRequest request, HumanCommand? command, string? from, string reason, bool apply, CancellationToken cancellationToken)
     {
-        if (apply)
+        // a refusal from the panel is shown on the page; only a decision leaves a comment (ADR-054)
+        if (apply && request.Via == CommandVia.Comment)
         {
             await ReplyAsync(request, $"Not applied{(command is null ? "" : " " + command.Name)}: {reason}. Nothing changed.", cancellationToken);
         }
@@ -228,9 +253,17 @@ public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> h
     /// </summary>
     private async Task<bool> ReplyAsync(CommandRequest request, string text, CancellationToken cancellationToken)
     {
+        // a decision made in the panel: one comment that says so, with the command and its reason (ADR-054)
+        if (request.Via == CommandVia.Panel && CommandParser.Parse(request.Body).Command is { } command)
+        {
+            text = PanelDecision.Comment(command, request.Reason, text);
+        }
+
         var result = await gh.RunAsync(request.Repo, ["issue", "comment", Number(request), "--repo", request.Repo, "--body-file", "-"], text, cancellationToken);
         return result.ExitCode == 0;
     }
+
+    private static string Who(CommandRequest request) => request.Via == CommandVia.Panel ? "the factory panel" : request.Author;
 
     private static string Number(CommandRequest request) => request.Issue.ToString(System.Globalization.CultureInfo.InvariantCulture);
 }

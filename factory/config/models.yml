@@ -55,6 +55,7 @@ roles:
                  skills: [{name: tdd}, {name: prove-it-works}, {name: test-behavior-not-implementation}, {name: diagnosing-bugs, when: {label: "type:bug"}}]}   # Pi in a worktree (ADR-026)
   reviewer:      {provider: codex,  prompt: reviewer.md,    schema: review.schema.json,       budget: review, input: pr, tools: read_only, tick: true}    # must differ from developer (ADR-030)
   prod_triage:   {provider: claude, prompt: prod-triage.md, schema: triage.schema.json,       budget: triage, input: issue}
+  issue_chat:    {provider: claude, prompt: issue-chat.md,  schema: chat-proposal.schema.json, budget: chat, input: issue, tools: read_only}   # `factory ui`'s issue chat: talks an issue through with Daniel, proposes one command (ADR-054)
 
 # Tool sets per stage, in Pi's tool names. A role names one with `tools:`; without it Pi runs with
 # --no-tools. With the claude-code provider Pi runs the tools itself, inside the sandbox.

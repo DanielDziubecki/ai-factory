@@ -189,7 +189,7 @@ public sealed class TickBrakes(BudgetsConfig budgets, BrakeLedger ledger, INotif
             // the factory's own record of this issue; status repairs (ADR-037) and the tick's own lines say nothing about where it waits
             var mine = events.Where(e => e["repo"]?.ToString() == repo
                 && e["issue"] is JsonValue v && v.TryGetValue<int>(out var number) && number == issue.Number
-                && e["stage"]?.ToString() is { } stage && stage != StatusRepair.Stage && stage != Spend.TickStage).ToList();
+                && e["stage"]?.ToString() is { } stage && stage != StatusRepair.Stage && stage != Spend.TickStage && stage != Chat.IssueChat.Role).ToList();
             var last = mine.LastOrDefault();
             var approved = stageStatuses.Contains(status) && last?["outcome"]?.ToString() == Tick.Approved;
             var human = HumanStatuses.Contains(status) || approved;
