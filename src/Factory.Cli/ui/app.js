@@ -443,7 +443,7 @@ async function loadChat() {
   }
 }
 
-function proposalCard(issue, m) {
+function proposalCard(issue, m, running) {
   const p = m.proposal;
   const applied = m.applied;
   return el("div", { class: applied ? "proposal done" : "proposal" },
@@ -454,7 +454,8 @@ function proposalCard(issue, m) {
       ? el("div", { class: "meta" }, `${applied.status}${applied.to ? ` · status:${applied.from} → status:${applied.to}` : ""} · ${hhmm(applied.ts)}`)
       : p.open
         ? el("div", { class: "actions" },
-          el("button", { type: "button", class: "primary big", onclick: () => applyProposal(issue, p) }, "✓ Apply"),
+          el("button", { type: "button", class: "primary big", disabled: !!running, title: running ? "the agent is still answering: apply when it has" : "",
+            onclick: (e) => applyProposal(issue, p, e.currentTarget) }, "✓ Apply"),
           el("button", { type: "button", onclick: () => { $("chat-input").value = "Not quite: "; $("chat-input").focus(); } }, "Change it"))
         : null);
 }
@@ -477,7 +478,7 @@ function renderChat(chat) {
       m.text ? rich(m.text) : (m.error ? "" : "…"),
       m.error ? el("span", { class: "err" }, m.error) : null,
       el("span", { class: "meta" }, `${hhmm(m.ts)}${m.cost_usd ? " · " + usd(m.cost_usd) : ""}`)));
-    if (m.proposal) nodes.push(proposalCard(chat.issue, m));
+    if (m.proposal) nodes.push(proposalCard(chat.issue, m, chat.running));
   }
   if (chat.running) nodes.push(el("div", { id: "chat-live", class: "msg agent live" }, el("span", { class: "meta" }, "the agent is reading…")));
   $("chat-log").replaceChildren(...nodes);
@@ -532,8 +533,9 @@ async function sendChat(e) {
   }
 }
 
-async function applyProposal(issue, p) {
-  if (!confirm(`Apply this to #${issue}?\n\n${p.command}\n\nIt runs like a comment command: the label moves, the factory comments on the issue that you decided it here, and the tick wakes.`)) return;
+async function applyProposal(issue, p, button) {
+  // the button is the decision: no dialog (the proposal and its command are on screen); one press only
+  if (button) button.disabled = true;
   try {
     const r = await post(`/api/issues/${issue}/chat/apply`, { proposal: p.id });
     toast(r.to ? `applied: status:${r.from} → status:${r.to}` : `applied ${r.done}`);
@@ -558,6 +560,14 @@ $("chat-new").addEventListener("click", async () => {
   loadChat();
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("chat").hidden) closeChat(); });
+// a click outside the chat closes it, like Escape; the path is read at dispatch, so a click on a button the
+// chat re-renders away still counts as inside, and the "Talk it through" buttons open it rather than close it
+document.addEventListener("click", (e) => {
+  if ($("chat").hidden) return;
+  const path = e.composedPath();
+  if (path.includes($("chat")) || path.some((n) => n.classList?.contains("talk"))) return;
+  closeChat();
+});
 {
   const m = /^#chat-(\d+)$/.exec(location.hash);
   if (m) openChat(Number(m[1]), "");
