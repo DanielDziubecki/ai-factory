@@ -454,7 +454,7 @@ function proposalCard(issue, m) {
       ? el("div", { class: "meta" }, `${applied.status}${applied.to ? ` · status:${applied.from} → status:${applied.to}` : ""} · ${hhmm(applied.ts)}`)
       : p.open
         ? el("div", { class: "actions" },
-          el("button", { type: "button", class: "primary big", onclick: () => applyProposal(issue, p) }, "✓ Apply"),
+          el("button", { type: "button", class: "primary big", onclick: (e) => applyProposal(issue, p, e.currentTarget) }, "✓ Apply"),
           el("button", { type: "button", onclick: () => { $("chat-input").value = "Not quite: "; $("chat-input").focus(); } }, "Change it"))
         : null);
 }
@@ -532,8 +532,9 @@ async function sendChat(e) {
   }
 }
 
-async function applyProposal(issue, p) {
-  if (!confirm(`Apply this to #${issue}?\n\n${p.command}\n\nIt runs like a comment command: the label moves, the factory comments on the issue that you decided it here, and the tick wakes.`)) return;
+async function applyProposal(issue, p, button) {
+  // the button is the decision: no dialog (the proposal and its command are on screen); one press only
+  if (button) button.disabled = true;
   try {
     const r = await post(`/api/issues/${issue}/chat/apply`, { proposal: p.id });
     toast(r.to ? `applied: status:${r.from} → status:${r.to}` : `applied ${r.done}`);
