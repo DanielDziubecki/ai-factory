@@ -82,6 +82,9 @@ public sealed class EventLog(string path)
     /// <summary>Started by a human's comment command (factory-commands.yml, `factory command`).</summary>
     public const string ByCommand = "command";
 
+    /// <summary>Started from `factory ui`: a decision applied from its issue chat, or a chat turn (ADR-054).</summary>
+    public const string ByUi = "ui";
+
     public static readonly JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,

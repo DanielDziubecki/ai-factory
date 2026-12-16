@@ -1324,3 +1324,78 @@ development, and a PR his merge queue, with open major findings; they are not lo
 limits still bound cost: a loop that runs out stops asking either way. A follow-up costs a spec
 loop and a development loop of its own. The reviewer's answer key (ADR-051) must still pass with
 its prompt, as it does today.
+
+## ADR-054 Talk an issue through in the panel, and apply the decision there — amends ADR-043, ADR-050
+Context: on 2026-12-16 Daniel said he disliked unblocking issues by reading long GitHub threads and
+typing `/answer`, `/reject` or `/approve` in a comment. ADR-052 put a two-sentence summary on each
+wait, but deciding still meant opening the issue, reading critique and review tables, checking the code
+the findings name, and writing an answer the next stage can use. He wanted to talk it through with an
+agent that has read all of it, the way he works with Claude Code, and decide there. ADR-043 kept
+commands on GitHub because the page acts as the factory's account and FACTORY_HUMANS checks a login;
+since ADR-049 the page is reachable only from his tailnet (or an SSH tunnel), and every action already
+needs its per-start token and its Host and Origin checks.
+Decision:
+- Every item in "Waits for you", and every ticket on the board, has "Talk it through": a chat pane for
+  that issue (full screen on a phone, a column on a wide screen). Its file is
+  `~/.local/state/factory/chats/<owner>_<repo>-<N>.json` (mode 600), so a reload or another device
+  continues it; "New chat" keeps the old file beside it.
+- A turn is one `pi -p` run of the new role `issue_chat` in models.yml (provider claude, `tools:
+  read_only`, `input: issue`, no `tick`; prompt `issue-chat.md`, schema `chat-proposal.schema.json`).
+  The executor (`factory ui`, never the model) assembles everything it reads for every turn
+  (`src/Factory.Core/Chat`): the issue and each comment, the factory's PR with its title, body, diff
+  (cut at 80,000 characters, `PullRequests`) and comments when there is one, the page's sentence on why
+  it waits (ADR-052), and the issue's events from events.jsonl (the tick's journal and the chat's own
+  turns left out), each in its own `<untrusted_data>` block (`PromptBuilder`). Outside the blocks go
+  only the factory's facts: the status, the escalation's origin and the commands the issue takes now.
+  Then the conversation in a block of its own and Daniel's new message. Each turn sends the whole chat
+  again; the oldest messages are left out past 40,000 characters.
+- Before a turn's model, the injection gate (ADR-024, ADR-027) reads the inputs, as for a stage. The
+  chat keeps a hash of the inputs with the verdict, so Jev is asked again only when they changed (a
+  new comment, a new event, a new PR head). A suspected or unreadable input runs no model and moves
+  nothing: the chat says so, and Daniel reads the issue himself.
+- The agent reads the code in its own worktree in the product's sandbox,
+  `~/work/<repo>-<N>-chat`, rebuilt every turn at the factory PR's head when there is one
+  (`ReviewWorkspace`), otherwise at main (`MainCheckoutWorkspace`): never the stages' `~/work/<repo>-<N>`,
+  so a chat can't rebuild a worktree a running stage reads (ADR-047). Read-only tools, no GitHub login
+  and the sandbox's network allowlist, as for the reviewer (ADR-030, ADR-042).
+- One chat process per issue: a turn, an Apply and a fresh start each hold the issue's chat lock
+  (`locks/chat/<owner>_<repo>-<N>.lock`, an exclusive open the OS drops with the process). A second
+  message, page or `factory ui` while one runs is refused. It isn't the stage's lock: a chat neither
+  waits for nor holds up a stage. A turn runs in the background and outlives the request; the page
+  follows it over server-sent events (what the agent has said so far, the file it reads now).
+- Budgets: a turn is a model run. Before it, `ChatBudget` refuses it at `monthly_usd`, at
+  `stage_runs_per_day` (turns count in it), at the ticket's `per_ticket_usd` (turns count in its
+  spend), and at the chat's own `rate_limits.chat_turns_per_day` (60; 0 means no chat). Its timeout is
+  `timeouts_minutes.chat`, its estimate `per_run_usd.chat`. Each turn is an event (`stage: issue_chat`,
+  its model, tokens and cost, `started_by: ui`); so are the gate's verdicts (`gate_clean`, …) and a
+  refusal (`budget_exceeded`, no model). The chat's events are never an issue's last word for the tick
+  (`Tick.IsLastWord`), a stall's, or a run for the failure-rate breaker: it runs no stage.
+- A decision ends with exactly one proposal: a fenced ```` ```proposal ```` block holding one JSON
+  object (`command`: answer, pick, approve or reject; `argument`; `reason`). The page never shows the
+  block as text. The executor keeps it only when it matches the schema, is a command the issue takes
+  now (`ChatCommands`: none outside needs-human; a plan's /approve or /reject; otherwise what
+  transitions.yml allows from needs-human by a human given the origin) and parses as the same command
+  with `CommandParser`; otherwise the reply says the proposal was left out. The agent applies nothing.
+- Apply (the page's token, Host and Origin checks, as every action) runs the chat's open proposal (the
+  latest answer's, not applied, chosen by its id; the text is the server's, never the page's) through
+  `CommandHandler`, the code a comment command runs: the status read from GitHub, the origin, the
+  transitions, the plan record, the label move and the event (`stage: command`, `actor: human`,
+  `started_by: ui`). `CommandVia.Panel` replaces the FACTORY_HUMANS check, and only for `human`: a
+  comment by a login named `human` is still checked against it. Instead of the usual reply the
+  factory posts one comment, `## Decided in the factory panel`, with the command, the reason, the
+  command's text quoted, and the move; the developer reads it as the answer it is (ADR-031), from an
+  account with write access only. A refused Apply changes nothing and posts nothing. An applied one
+  wakes the tick (ADR-041) and has the page read GitHub again.
+- Comment commands stay as they are, and stay the way from the GitHub app.
+Consequences: Daniel decides on the page, from his phone too, after asking what he needs; the issue
+keeps the decision and its reason, so the trail on GitHub stays whole. The price: anyone who reaches
+the page (his tailnet, or a shell on the VPS that can read the page's token) can now move a ticket out
+of needs-human as well as pause or retry, so the page is a decision point, not only a view; the
+tailnet and SSH stay the only ways in. The factory's account posts the decision, so GitHub shows the
+factory, not Daniel, as its author; the comment says a human decided it in the panel. Each turn costs
+a model run of Claude quota and a gate call; the chat's daily limit and the factory's budgets bound
+it. The code the agent reads through its tools doesn't pass the gate, as for the reviewer (ADR-042).
+The chat's worktree setup serialises with the stages' only inside one process (`SandboxGit`); `factory
+ui` and the tick are two, so a chat's `git fetch` can collide with a stage's in the sandbox clone and
+fail that turn or that stage's setup (a crash the tick retries, ADR-038). Chat turns have no Langfuse
+trace yet; their events carry the cost.

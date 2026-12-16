@@ -387,8 +387,11 @@ cut, and secrets masked. It only reads, and the pipeline never depends on it.
 **One page for all of it (ADR-043).** `factory ui` serves a page with what waits for you, a row
 per open issue with why it waits, the agents at work, the events and `tick.log` by issue, and the
 factory's health and spend. It also has four buttons: pause and resume the factory, run an issue's
-stage now (past a retry pause or a failed run), and stop a running stage. Answers, approvals and
-merges stay on GitHub, from your own login.
+stage now (past a retry pause or a failed run), and stop a running stage. "Talk it through" on a
+waiting item or a ticket opens a chat with an agent that has read the issue, its PR and its events and
+reads the code read-only; when you agree, it proposes one command and Apply runs it like your comment
+would (ADR-054; it needs the injection gate's key in `~/.config/factory/openrouter.env`, as the stages
+do). Merges, and commands from the GitHub app, stay on GitHub.
 
 It listens on `127.0.0.1` only. Build it into a folder of its own, so cron's `dotnet run` never
 rebuilds the files it runs from, and start it in a tmux or Herdr pane on the VPS as `dev`:

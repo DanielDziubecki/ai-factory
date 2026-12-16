@@ -23,7 +23,7 @@ public sealed class IncusAgentRunner : IAgentRunner
     {
         var seconds = ((int)request.Timeout.TotalSeconds).ToString(CultureInfo.InvariantCulture);
         var (command, prompt) = PiCommand(seconds, request.PiArguments);
-        return await ExecAsAgentAsync(request.Sandbox, command, request.Timeout + TimeSpan.FromMinutes(1), cancellationToken, prompt, request.WorkingDirectory, request.StreamTo);
+        return await ExecAsAgentAsync(request.Sandbox, command, request.Timeout + TimeSpan.FromMinutes(1), cancellationToken, prompt, request.WorkingDirectory, request.StreamTo, request.OnLine);
     }
 
     /// <summary>
@@ -69,7 +69,7 @@ public sealed class IncusAgentRunner : IAgentRunner
 
     /// <summary>Runs a command as the agent with its login environment, in its home unless another directory is given; stdin is optional text.</summary>
     public static async Task<AgentResult> ExecAsAgentAsync(string sandbox, IReadOnlyList<string> command, TimeSpan timeout, CancellationToken cancellationToken, string? stdin = null, string? workingDirectory = null,
-        string? streamTo = null)
+        string? streamTo = null, Action<string>? onLine = null)
     {
         var id = await Run("incus", ["exec", sandbox, "--", "id", "-u", AgentUser], TimeSpan.FromSeconds(30), cancellationToken);
         if (id.ExitCode != 0)
@@ -77,7 +77,7 @@ public sealed class IncusAgentRunner : IAgentRunner
             throw new InvalidOperationException($"no user {AgentUser} in sandbox {sandbox}: run `sandbox.sh provision`");
         }
 
-        return await Run("incus", AgentArguments(sandbox, command, workingDirectory), timeout, cancellationToken, stdin, streamTo: streamTo);
+        return await Run("incus", AgentArguments(sandbox, command, workingDirectory), timeout, cancellationToken, stdin, streamTo: streamTo, onLine: onLine);
     }
 
     /// <summary>
@@ -98,7 +98,7 @@ public sealed class IncusAgentRunner : IAgentRunner
     }
 
     public static async Task<AgentResult> Run(string file, IEnumerable<string> args, TimeSpan timeout, CancellationToken cancellationToken, string? stdin = null,
-        IReadOnlyDictionary<string, string>? environment = null, string? streamTo = null)
+        IReadOnlyDictionary<string, string>? environment = null, string? streamTo = null, Action<string>? onLine = null)
     {
         var psi = new ProcessStartInfo(file)
         {
@@ -125,7 +125,7 @@ public sealed class IncusAgentRunner : IAgentRunner
         }
 
         process.StandardInput.Close();
-        var stdout = streamTo is null ? process.StandardOutput.ReadToEndAsync(cancellationToken) : Tee(process.StandardOutput, streamTo, cancellationToken);
+        var stdout = streamTo is null && onLine is null ? process.StandardOutput.ReadToEndAsync(cancellationToken) : Tee(process.StandardOutput, streamTo, cancellationToken, onLine);
         var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         limit.CancelAfter(timeout);
@@ -154,15 +154,17 @@ public sealed class IncusAgentRunner : IAgentRunner
 
     /// <summary>
     /// Reads stdout line by line, keeping all of it, and appends each line to the run file at once,
-    /// so `factory watch` sees the run as it happens. A file that can't be written never fails the run.
+    /// so `factory watch` sees the run as it happens, and hands it to <paramref name="onLine"/> when given
+    /// (ADR-054). A file that can't be written, or a listener that throws, never fails the run.
     /// </summary>
-    public static async Task<string> Tee(TextReader output, string path, CancellationToken cancellationToken)
+    public static async Task<string> Tee(TextReader output, string? path, CancellationToken cancellationToken, Action<string>? onLine = null)
     {
+        ArgumentNullException.ThrowIfNull(output);
         var all = new StringBuilder();
         StreamWriter? file = null;
         try
         {
-            file = new StreamWriter(new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read));
+            file = path is null ? null : new StreamWriter(new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -174,6 +176,20 @@ public sealed class IncusAgentRunner : IAgentRunner
             while (await output.ReadLineAsync(cancellationToken) is { } line)
             {
                 all.Append(line).Append('\n');
+                if (onLine is not null)
+                {
+                    try
+                    {
+                        onLine(line);
+                    }
+#pragma warning disable CA1031 // a listener is a window onto the run, never part of it
+                    catch (Exception)
+#pragma warning restore CA1031
+                    {
+                        onLine = null;
+                    }
+                }
+
                 if (file is not null)
                 {
                     try

@@ -54,6 +54,12 @@ public sealed class RateLimitsConfig
 
     /// <summary>Minutes before the tick retries a stage the provider throttled or that crashed (ADR-038); 0 or less means 30.</summary>
     public int RetryAfterMinutes { get; init; }
+
+    /// <summary>
+    /// Turns of `factory ui`'s issue chat in one UTC day, all issues together (ADR-054); each is a model run and
+    /// counts against <see cref="StageRunsPerDay"/> too. 0 or less: no chat turn runs (fails closed).
+    /// </summary>
+    public int ChatTurnsPerDay { get; init; }
 }
 
 /// <summary>budgets.yml `circuit_breakers`: what stops the whole tick rather than one issue.</summary>
