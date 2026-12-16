@@ -19,23 +19,30 @@ public static partial class PanelDecision
     /// <summary>The most of the reason a comment carries.</summary>
     public const int ReasonMax = 300;
 
+    /// <summary>The longest one-line argument shown with its command (`/pick 1`); a longer one is quoted below.</summary>
+    public const int InlineMax = 120;
+
     public static string Comment(HumanCommand command, string? reason, string outcome)
     {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(outcome);
         var sb = new StringBuilder();
         sb.Append(Heading).Append("\n\n");
-        sb.Append("Command: ").Append(command.Name).Append('\n');
+        var argument = string.IsNullOrWhiteSpace(command.Argument) ? null : SecretMasker.Mask(command.Argument).Trim();
+        // a short one-line argument goes with its command (`/pick 1`); the line starts with "Command:",
+        // so it is never read as a command itself
+        var inline = argument is not null && argument.Length <= InlineMax && !argument.Contains('\n', StringComparison.Ordinal) && !argument.Contains('\r', StringComparison.Ordinal);
+        sb.Append("Command: `").Append(command.Name).Append(inline ? " " + argument!.Replace('`', '\'') : "").Append("`\n");
         if (!string.IsNullOrWhiteSpace(reason))
         {
             sb.Append("Reason: ").Append(OneLine(reason, ReasonMax)).Append('\n');
         }
 
-        if (!string.IsNullOrWhiteSpace(command.Argument))
+        if (argument is not null && !inline)
         {
             // a quote, so no line of the text can start a command or a heading of its own
             sb.Append('\n');
-            foreach (var line in SecretMasker.Mask(command.Argument).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+            foreach (var line in argument!.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
             {
                 sb.Append("> ").Append(line).Append('\n');
             }
@@ -59,7 +66,7 @@ public static partial class PanelDecision
             return null;
         }
 
-        var line = Lines(body).FirstOrDefault(l => l.StartsWith("Command: /", StringComparison.Ordinal));
+        var line = Lines(body).FirstOrDefault(l => l.StartsWith("Command: ", StringComparison.Ordinal));
         var match = line is null ? null : CommandLine().Match(line);
         return match is { Success: true } && Enum.TryParse<CommandKind>(match.Groups["name"].Value, ignoreCase: true, out var kind) ? kind : null;
     }
@@ -72,6 +79,7 @@ public static partial class PanelDecision
 
     private static string[] Lines(string body) => (body ?? "").Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
 
-    [GeneratedRegex(@"^Command: /(?<name>approve|reject|answer|pick)$", RegexOptions.CultureInvariant)]
+    // "Command: `/pick 1`", "Command: `/answer`", or before the backticks "Command: /answer"
+    [GeneratedRegex(@"^Command: (?<q>`?)/(?<name>approve|reject|answer|pick)(?: [^`\n]*)?\k<q>$", RegexOptions.CultureInvariant)]
     private static partial Regex CommandLine();
 }
