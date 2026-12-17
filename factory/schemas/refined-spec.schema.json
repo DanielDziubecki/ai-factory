@@ -109,6 +109,10 @@
         "high"
       ]
     },
+    "touches_ui": {
+      "type": "boolean",
+      "description": "true when the ticket adds or changes something a user sees (a page, an email, a screen); the executor labels the issue area:ui, and a UX designer drafts its screens for Daniel before development (ADR-057)"
+    },
     "open_questions": {
       "type": "array",
       "items": {

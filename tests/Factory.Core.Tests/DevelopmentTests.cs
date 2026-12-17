@@ -469,7 +469,7 @@ public sealed class DevelopmentTests : IDisposable
         Assert.Contains("--tools", args);
         Assert.Equal("read,grep,find,ls,edit,write,bash", args[args.ToList().IndexOf("--tools") + 1]);
         Assert.DoesNotContain("--no-tools", args);
-        Assert.All(Models.Roles.Where(r => r.Key is not "developer" and not "reviewer" and not "refiner" and not "spec_critic" and not "issue_chat"), r => Assert.Null(r.Value.Tools));
+        Assert.All(Models.Roles.Where(r => r.Key is not "developer" and not "reviewer" and not "refiner" and not "spec_critic" and not "issue_chat" and not "ux_designer"), r => Assert.Null(r.Value.Tools));
         Assert.Equal("read_only", Models.Roles["reviewer"].Tools);   // reads the PR's worktree (ADR-030)
         Assert.Equal(StageWorkspace.Development, Models.WorkspaceOf(role));
         Assert.Single(Models.Roles, r => Models.WorkspaceOf(r.Value) == StageWorkspace.Development);

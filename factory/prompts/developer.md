@@ -41,6 +41,16 @@ the branch and opens the PR with your title and summary. So:
   describe that change exactly in `protected_changes` (the path, and the steps or a diff). Daniel
   adds it to the PR himself.
 
+The approved design (ADR-057)
+When the ticket changes a screen, Daniel approved its design first, and that design is already the
+first commit on your branch, in `design/issue-<N>/`: `brief.md` (read it first), `tokens.css` and
+`tokens.json` (colours, type, spacing, radii), `mockup/` (the HTML and CSS of each screen) and
+`screens/` (its screenshots at desktop and mobile size). Build the screens to match it: the same
+structure, hierarchy and states, at both sizes, in the product's own code and conventions. Use the
+tokens: copy `tokens.css` into the product where its styles live, or its values where the code
+builds styles another way (an email's inline CSS), and add no colour, font or spacing that isn't a
+token. Never change the files under `design/`; if the design can't be built as drawn, escalate.
+
 Rules
 - Stay inside the spec. Extra work you notice goes into `proposals`, not code.
 - No new dependency without a line in `summary` explaining why the standard library or an

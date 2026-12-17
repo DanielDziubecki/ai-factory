@@ -104,10 +104,36 @@ public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceCo
     }
 
     /// <summary>
+    /// The design Daniel approved (ADR-057) as the first commit on the developer's branch: its commit,
+    /// recorded by the executor when it asked for the approval, fetched from the design branch and
+    /// cherry-picked onto main. Returns the worktree's new head, from which the developer's own
+    /// commits count; the PR carries the design's files, so the reviewer reads them too.
+    /// </summary>
+    public Task<string> ApplyDesignAsync(ProductRegistration product, Workspace w, int issue, string designSha, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(w);
+        if (!PullRequests.IsSha(designSha))
+        {
+            throw new ArgumentException("the approved design needs a full commit");
+        }
+
+        return SandboxGit.SerialAsync(async () =>
+        {
+            var box = product.Sandbox;
+            await RequireAsync(box, ["git", "-C", w.RepoDir, "fetch", "-q", "origin", $"+refs/heads/{DesignFiles.Branch(issue)}:refs/remotes/origin/{DesignFiles.Branch(issue)}"], "git fetch of the design branch", cancellationToken);
+            await RequireAsync(box, ["git", "-C", w.RepoDir, "cat-file", "-e", designSha + "^{commit}"], $"finding the approved design's commit {designSha[..12]} (was the design branch rewritten?)", cancellationToken);
+            await RequireAsync(box, ["git", "-C", w.Worktree, "cherry-pick", "--allow-empty", designSha], "cherry-picking the approved design", cancellationToken);
+            var head = await RequireAsync(box, ["git", "-C", w.Worktree, "rev-parse", "HEAD"], "git rev-parse", cancellationToken);
+            return Sha(head.Stdout) ?? throw new InvalidOperationException("git rev-parse gave no commit after the design");
+        }, cancellationToken);
+    }
+
+    /// <summary>
     /// Every check before anything leaves the sandbox, then the bundle into the executor's bare
     /// repository and the checks there. Passed means the branch is ready to push.
     /// </summary>
-    public async Task<WorkCheck> CheckAsync(ProductRegistration product, Workspace w, string baseSha, TimeSpan checkTimeout, string publicUrl, CancellationToken cancellationToken)
+    public async Task<WorkCheck> CheckAsync(ProductRegistration product, Workspace w, string baseSha, TimeSpan checkTimeout, string publicUrl, CancellationToken cancellationToken,
+        string? onlyUnder = null, string? startSha = null)
     {
         var box = product.Sandbox;
         var status = await sandbox.ExecAsync(box, ["git", "status", "--porcelain"], w.Worktree, GitTimeout, cancellationToken);
@@ -127,12 +153,15 @@ public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceCo
             return Fail("git rev-parse gave no commit in the worktree");
         }
 
-        if (head == baseSha)
+        if (head == (startSha ?? baseSha))
         {
-            return Fail("the developer made no commit");
+            return Fail(onlyUnder is null ? "the developer made no commit" : "the designer's work has no commit");
         }
 
-        var check = await sandbox.ExecAsync(box, config.Check, w.Worktree, checkTimeout, cancellationToken);
+        // a design is HTML, CSS and pictures in its own folder: no product code to check (ADR-057)
+        var check = onlyUnder is null
+            ? await sandbox.ExecAsync(box, config.Check, w.Worktree, checkTimeout, cancellationToken)
+            : new AgentResult(0, "", "", false, TimeSpan.Zero);
         if (check.TimedOut)
         {
             return Fail($"`{string.Join(' ', config.Check)}` didn't finish within {checkTimeout.TotalMinutes} min (budgets.yml timeouts_minutes.check)", check.Stdout + check.Stderr);
@@ -202,9 +231,17 @@ public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceCo
         }
 
         var touched = files.Where(f => config.ProtectedPaths.Any(g => Glob.IsMatch(f, g))).ToList();
-        return touched.Count > 0
-            ? new WorkCheck(false, $"the change touches protected paths (models.yml workspace.protected_paths): {string.Join(", ", touched.Take(5))}", head, files)
-            : new WorkCheck(true, $"{Count(files.Count, "file")} changed, `{string.Join(' ', config.Check)}` passed", head, files);
+        if (touched.Count > 0)
+        {
+            return new WorkCheck(false, $"the change touches protected paths (models.yml workspace.protected_paths): {string.Join(", ", touched.Take(5))}", head, files);
+        }
+
+        var outside = onlyUnder is null ? [] : files.Where(f => !f.StartsWith(onlyUnder + "/", StringComparison.Ordinal)).ToList();
+        return outside.Count > 0
+            ? new WorkCheck(false, $"the design may change only {onlyUnder}/, not {string.Join(", ", outside.Take(5))}", head, files)
+            : new WorkCheck(true, onlyUnder is null
+                ? $"{Count(files.Count, "file")} changed, `{string.Join(' ', config.Check)}` passed"
+                : $"{Count(files.Count, "file")} in {onlyUnder}/, the secret scan passed", head, files);
     }
 
     /// <summary>Pushes the checked branch from the bare repository as the factory; overwrites only its own factory/ branch.</summary>
@@ -374,7 +411,7 @@ public sealed record DevelopmentOutcome(WorkCheck Check, IssueDecision Decision,
 /// branch) and moves the issue on <c>pr_opened</c>. Without <c>post</c> it checks and moves nothing.
 /// </summary>
 public sealed class DevelopmentRun(TransitionRules rules, IssueStage stage, IGh gh, IGitHubTokenSource tokens,
-    DevelopmentWorkspace workspace, Workspace work, string baseSha, TimeSpan checkTimeout)
+    DevelopmentWorkspace workspace, Workspace work, string baseSha, TimeSpan checkTimeout, string? startSha = null)
 {
     public const string ChecksFailed = "checks_failed";
     public const string PrOpened = "pr_opened";
@@ -385,7 +422,7 @@ public sealed class DevelopmentRun(TransitionRules rules, IssueStage stage, IGh 
     {
         var output = result.Output ?? throw new InvalidOperationException("a developer run without output has nothing to check");
         var repo = request.Product.MainRepo;
-        var check = await workspace.CheckAsync(request.Product, work, baseSha, checkTimeout, PublicUrl(repo), cancellationToken);
+        var check = await workspace.CheckAsync(request.Product, work, baseSha, checkTimeout, PublicUrl(repo), cancellationToken, startSha: startSha);
         if (!check.Passed)
         {
             var stop = rules.Resolve(from, TransitionRules.SystemActor, ChecksFailed);

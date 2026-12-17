@@ -1,0 +1,9 @@
+{
+  "name": "factory-design-tools",
+  "private": true,
+  "description": "The UX designer stage's tools (ADR-057): the Awwwards MCP server and Playwright for screenshots. Pinned exactly with package-lock.json; change a version only by PR, after reading the new code.",
+  "dependencies": {
+    "awwwards-mcp": "1.23.0",
+    "playwright-core": "1.66.0"
+  }
+}

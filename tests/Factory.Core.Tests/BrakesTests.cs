@@ -438,7 +438,7 @@ public sealed class TickBrakesTests : IDisposable
     [Fact]
     public void The_stage_statuses_are_where_the_tick_s_roles_work()
     {
-        Assert.Equal(["critique", "in-dev", "in-review", "refining"], StageStatuses.Order(StringComparer.Ordinal));
+        Assert.Equal(["critique", "design", "in-dev", "in-review", "refining"], StageStatuses.Order(StringComparer.Ordinal));   // design: the UX designer (ADR-057)
     }
 
     [Fact]

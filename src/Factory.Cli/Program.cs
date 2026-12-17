@@ -8,7 +8,7 @@ namespace Factory.Cli;
 /// factory risk --numstat FILE|- [--deleted FILE] [--added-deps FILE] [--deps-diff FILE] [--llm-tier low|medium|high] [--rules FILE]
 /// factory deps-added --diff FILE|-
 ///
-/// factory stage &lt;role&gt; --product NAME [--issue N] [--post] [--dry-run] [--started-by WHO] [--root DIR]   (ADR-017, ADR-041)
+/// factory stage &lt;role&gt; --product NAME [--issue N] [--post] [--dry-run] [--started-by WHO] [--as-status S] [--root DIR]   (ADR-017, ADR-041, ADR-057)
 /// factory diagnose --trace ID | --last                                                (ADR-020)
 /// factory summary [--hours 24] [--notify]                                             (ADR-021)
 /// factory transition --from S --to S --by ACTOR --on OUTCOME [--origin S] [--root DIR]  (transitions.yml)
