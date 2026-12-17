@@ -119,7 +119,7 @@ public static class JevEvalCommand
             ?? throw new InvalidOperationException($"no OpenRouter key in {FactoryState.OpenRouterEnvPath()} (bash scripts/setup-jev.sh)");
         using var http = new HttpClient();
         http.DefaultRequestHeaders.UserAgent.ParseAdd("ai-factory-merge-gate");
-        Console.WriteLine($"{cases.Count} PR cases × {k} runs, {attention.Jev.Model}, min_confidence {Num(attention.Thresholds.MinConfidence)}, no_attention_min_probability {Num(attention.Thresholds.NoAttentionMinProbability)}, weakens_brake_max {Num(attention.Thresholds.WeakensBrakeMax)}");
+        Console.WriteLine($"{cases.Count} PR cases × {k} runs, {attention.Jev.Model}, needs_human_max {Num(attention.Thresholds.NeedsHumanMax)}, weakens_brake_max {Num(attention.Thresholds.WeakensBrakeMax)}");
         var (results, error) = await PrAnswerKey.RunAsync(new OpenRouterJev(http, attention, key), attention, RiskRules.Load(Path.Combine(paths.Config, "risk-rules.yml")),
             cases, k, r =>
             {

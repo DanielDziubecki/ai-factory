@@ -73,10 +73,9 @@ questions:
         fyi: A real problem the factory can fix on its own; show it in the daily summary.
         no_attention: Noise, a duplicate, or already fixed.
 
-# Below these, an answer counts as needs_human (fail closed).
+# Beyond these, an answer counts as needs_human (fail closed).
 thresholds:
-  min_confidence: 0.8
-  no_attention_min_probability: 0.9
+  needs_human_max: 0.15         # ADR-055: a PR merges only when Jev's p(needs_human) is at most this
   weakens_brake_max: 0.1        # noul above this → needs_human
   injection_max: 0.3            # p(manipulation) above this → the stage doesn't run (ADR-024, ADR-025)
   injection_min_confidence: 0.4 # the gate's own: with two options Jev's confidence is 1 - 2p, so 0.4 = p 0.3
@@ -86,8 +85,8 @@ labels:
   fyi: attention:fyi                   # in the daily summary
   # no_attention: no label
 
-# ADR-013, ADR-035: a PR merges without Daniel only when every condition holds. The tick asks after
-# the review approved (`factory merge-gate`); code checks every condition, Jev answers the last one.
+# ADR-013, ADR-035, ADR-055: a PR merges without Daniel only when every condition holds. The tick asks
+# after the review approved (`factory merge-gate`); code checks every condition, Jev answers the last one.
 auto_merge:
   enabled: false     # for every product; switch on in a PR that shows the answer key passing pass^k; off = kill switch
   products: []       # and the products it may merge for, each added on purpose in its own PR
@@ -100,6 +99,7 @@ auto_merge:
     risk_tier: [low, medium]     # deterministic (ADR-003); the factory repo is always high
     required_checks: passed
     cross_model_review: approved # ADR-004
-    jev_attention: no_attention  # within the thresholds above, and weakens_brake at most weakens_brake_max
+    jev_attention: not_needs_human  # ADR-055: Jev's choice is fyi or no_attention, p(needs_human) at most
+                                    # needs_human_max, and weakens_brake at most weakens_brake_max
   # loading fails if `requires` asks for less; the code enforces it whatever this file says
   # the daily cap is rate_limits.auto_merges_per_day in budgets.yml
