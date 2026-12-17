@@ -391,6 +391,19 @@ function renderHealth(v) {
 
 let lastLogKey = "";
 
+// ---- the factory's own friction (ADR-057): issues the judge filed and factory-ops' draft PRs, last 7 days
+
+function renderFriction(v) {
+  const rows = v.friction || [];
+  const prs = rows.filter((r) => r.kind === "ops_pr").length;
+  $("friction-sum").textContent = rows.length ? `${rows.length - prs} issue(s), ${prs} PR(s) to review` : "nothing found";
+  $("friction").replaceChildren(...(rows.length
+    ? rows.map((r) => el("div", { class: "run" },
+      el("span", { class: "kind" }, r.kind === "ops_pr" ? "PR" : "friction"), " ",
+      link(r.url, r.kind === "ops_pr" ? `PR #${r.pr}` : `#${r.issue}`), " ", r.what))
+    : [el("div", { class: "empty" }, "The judge found nothing this week.")]));
+}
+
 function render(v) {
   view = v;
   // the page is rebuilt every two seconds: a box Daniel scrolled keeps its place
@@ -403,6 +416,7 @@ function render(v) {
   // the log is most of the page: rebuild it only when its events or tick lines, or the products shown, changed
   const logKey = JSON.stringify([n.events, v.tick_log, productFilter]);
   if (logKey !== lastLogKey) { lastLogKey = logKey; renderLog(n); }
+  renderFriction(v);   // the factory's own, not a product's: never narrowed (ADR-057)
   renderHealth(v);
   if (chatIssue) {
     // a chat opened from the address (#chat-N) before the first update gets its title and link now

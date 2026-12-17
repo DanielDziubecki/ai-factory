@@ -135,6 +135,9 @@ public sealed record DashboardView(
     IReadOnlyList<WaitItem> WaitsForYou, IReadOnlyList<PipelineRow> Pipeline, IReadOnlyList<LiveRunView> Agents,
     IReadOnlyList<EventRow> Events, IReadOnlyList<string> TickLog, Health Health, Overall Overall)
 {
+    /// <summary>The factory's own friction issues and factory-ops PRs of the last week (ADR-057), from the event log; set by `factory ui`.</summary>
+    public IReadOnlyList<global::Factory.Core.Friction.FrictionRow> Friction { get; init; } = [];
+
     /// <summary>The product's last deploy (ADR-062), or null when it has none.</summary>
     public DeployView? Deploy { get; init; }
 

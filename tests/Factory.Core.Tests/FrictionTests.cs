@@ -1,0 +1,865 @@
+using System.Text.Json.Nodes;
+using Factory.Core.Attention;
+using Factory.Core.Friction;
+using Factory.Core.GitHub;
+using Factory.Core.Stages;
+using Xunit;
+
+namespace Factory.Core.Tests;
+
+// The factory's judge of its own logs (ADR-057): detectors over events.jsonl, the fingerprints, the
+// dedupe against the issues the factory's account opened, and the daily cap. No model, no network.
+
+public sealed class FrictionDetectorTests
+{
+    internal static readonly DateTimeOffset Now = new(2026, 12, 17, 12, 0, 0, TimeSpan.Zero);
+    private static readonly FactoryPaths Paths = FactoryPaths.Discover(AppContext.BaseDirectory);
+
+    internal static FrictionConfig Config() => FrictionConfig.Load(Path.Combine(Paths.Config, "friction.yml"));
+
+    private static BudgetsConfig Budgets() => BudgetsConfig.Load(Path.Combine(Paths.Config, "budgets.yml"));
+
+    private static int _ids;
+
+    /// <summary>One event line, an id of its own; a model run when <paramref name="model"/> is given.</summary>
+    internal static JsonObject E(double hoursAgo, string stage, string outcome, string? model = null, int issue = 7, string? error = null,
+        string? to = null, double? cost = null, string actor = "", string repo = "o/shop", string? trace = null)
+    {
+        var e = new JsonObject
+        {
+            ["id"] = $"ev-{Interlocked.Increment(ref _ids)}",
+            ["ts"] = Now.AddHours(-hoursAgo).ToString("O"),
+            ["repo"] = repo,
+            ["issue"] = issue,
+            ["stage"] = stage,
+            ["actor"] = actor.Length > 0 ? actor : model is null ? "system" : stage,
+            ["outcome"] = outcome,
+        };
+        if (model is not null)
+        {
+            e["model"] = model;
+        }
+
+        if (error is not null)
+        {
+            e["error"] = error;
+        }
+
+        if (to is not null)
+        {
+            e["to_status"] = to;
+        }
+
+        if (cost is not null)
+        {
+            e["cost_usd"] = cost;
+        }
+
+        if (trace is not null)
+        {
+            e["trace_id"] = trace;
+        }
+
+        return e;
+    }
+
+    private static IReadOnlyList<Finding> Find(params JsonObject[] events) => Detectors.Find(events, Config(), Budgets(), JudgeWorld.Empty, Now);
+
+    [Theory]
+    [InlineData("timed out after 10 min (budgets.yml timeouts_minutes.refine)", "timeout")]
+    [InlineData("no valid output after 2 attempts: /a: bad", "invalid_output")]
+    [InlineData("the answer contains no JSON object", "invalid_output")]
+    [InlineData("pi's provider stopped with error: upstream (status 429, said: limit)", "throttled")]
+    [InlineData("pi's provider stopped with error: auth status output", "provider_error")]
+    [InlineData("pi exited 1: boom", "pi_exit")]
+    [InlineData("couldn't start pi: E2BIG", "pi_start")]
+    [InlineData("model x/y isn't listed by `pi --list-models`", "model_unlisted")]
+    [InlineData("something new", "other")]
+    [InlineData(null, "unknown")]
+    public void A_failed_run_s_cause_comes_from_the_executor_s_own_error(string? error, string cause) =>
+        Assert.Equal(cause, Detectors.Cause(error));
+
+    [Fact]
+    public void Failed_runs_group_by_stage_and_cause_and_crashes_count_apart()
+    {
+        var found = Find(
+            E(1, "refiner", "needs_human", "m", error: "no valid output after 2 attempts: x"),
+            E(2, "refiner", "needs_human", "m", error: "no valid output after 2 attempts: y"),
+            E(3, "refiner", "needs_human", "m", error: "the answer contains no JSON object"),
+            E(4, "refiner", "needs_human", "m", error: "timed out after 10 min"),
+            E(5, "refiner", "done", "m"),
+            E(6, "developer", "crashed"),
+            E(7, "developer", "crashed"));
+
+        var invalid = Assert.Single(found, f => f.Fingerprint == "stage-failure:refiner:invalid_output");
+        Assert.Equal(3, invalid.Count);
+        Assert.True(invalid.Over);
+        Assert.Equal(1, Assert.Single(found, f => f.Fingerprint == "stage-failure:refiner:timeout").Count);
+        Assert.Equal(2, Assert.Single(found, f => f.Fingerprint == "stage-failure:developer:crashed").Count);
+        Assert.DoesNotContain(found, f => f.Fingerprint.Contains("done", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_move_a_failed_run_made_isn_t_a_second_failure()
+    {
+        // the run's own event names its model; the system's move to needs-human after it doesn't
+        var found = Find(
+            E(1, "refiner", "needs_human", "m", error: "timed out after 10 min"),
+            E(1, "refiner", "no_output", to: "needs-human"));
+
+        Assert.Equal(1, Assert.Single(found, f => f.Detector == Detectors.StageFailure).Count);
+        Assert.DoesNotContain(found, f => f.Detector == Detectors.Escalation);
+    }
+
+    [Fact]
+    public void Escalations_group_by_stage_and_outcome()
+    {
+        var found = Find(
+            E(1, "reviewer", "escalate", to: "needs-human", actor: "reviewer"),
+            E(2, "reviewer", "escalate", to: "needs-human", actor: "reviewer"),
+            E(3, "reviewer", "escalate", to: "needs-human", actor: "reviewer"),
+            E(4, "reviewer", "escalate", to: "needs-human", actor: "reviewer"),
+            E(5, "refiner", "escalate", to: "needs-human", actor: "refiner"),
+            E(6, "reviewer", "escalate", "m"));   // the run itself, no move
+
+        var reviewer = Assert.Single(found, f => f.Fingerprint == "escalation:reviewer:escalate");
+        Assert.Equal(4, reviewer.Count);
+        Assert.True(reviewer.Over);
+        Assert.False(Assert.Single(found, f => f.Fingerprint == "escalation:refiner:escalate").Over);
+    }
+
+    [Fact]
+    public void Loops_that_ran_out_count_per_stage()
+    {
+        var found = Find(E(1, "reviewer", "rounds_out", issue: 1), E(2, "reviewer", "rounds_out", issue: 2), E(3, "spec_critic", "rounds_out"));
+
+        Assert.Equal(2, Assert.Single(found, f => f.Fingerprint == "rounds-out:reviewer").Count);
+        Assert.Equal(1, Assert.Single(found, f => f.Fingerprint == "rounds-out:spec_critic").Count);
+    }
+
+    [Fact]
+    public void A_breaker_episode_counts_once_however_long_it_holds()
+    {
+        // budgets.yml: above 20% of at least 5 runs in the hour before a run trips the breaker
+        var events = new List<JsonObject>();
+        for (var i = 0; i < 6; i++)
+        {
+            events.Add(E(30 - (i * 0.1), "refiner", i < 3 ? "needs_human" : "done", "m", issue: i, error: "timed out after 1 min"));
+        }
+
+        events.Add(E(20, "refiner", "done", "m"));   // a quiet hour later: the episode is over
+        for (var i = 0; i < 6; i++)
+        {
+            events.Add(E(10 - (i * 0.1), "developer", "crashed", issue: i));
+        }
+
+        var breaker = Assert.Single(Find([.. events]), f => f.Detector == Detectors.Breaker);
+        Assert.Equal(2, breaker.Count);
+        Assert.Equal("breaker:stage-failure-rate", breaker.Fingerprint);
+    }
+
+    [Fact]
+    public void No_breaker_when_too_few_runs_failed()
+    {
+        var breaker = Assert.Single(Find(E(1, "refiner", "needs_human", "m"), E(1.1, "refiner", "done", "m")), f => f.Detector == Detectors.Breaker);
+        Assert.Equal(0, breaker.Count);
+    }
+
+    [Fact]
+    public void A_run_costing_far_over_its_stage_s_median_is_an_outlier()
+    {
+        var events = Enumerable.Range(0, 6).Select(i => E(i + 1, "reviewer", "done", "m", cost: 0.10)).ToList();
+        events.Add(E(10, "reviewer", "done", "m", cost: 0.50));
+        events.Add(E(11, "reviewer", "done", "m", cost: 0.29));   // under 3 × 0.10
+
+        var outlier = Assert.Single(Find([.. events]), f => f.Fingerprint == "cost-outlier:reviewer");
+        Assert.Equal(1, outlier.Count);
+    }
+
+    [Fact]
+    public void A_stage_with_too_few_costed_runs_has_no_median_to_judge()
+    {
+        var events = new[] { E(1, "planner", "done", "m", cost: 0.1), E(2, "planner", "done", "m", cost: 9) };
+        Assert.DoesNotContain(Find(events), f => f.Detector == Detectors.CostOutlier);
+    }
+
+    [Fact]
+    public void An_issue_stuck_in_a_stage_status_is_found_and_one_waiting_for_daniel_isn_t()
+    {
+        var world = new JudgeWorld(
+            new Dictionary<string, IReadOnlyList<OpenIssue>>(StringComparer.Ordinal)
+            {
+                ["o/shop"] = [new OpenIssue(12, ["status:in-dev"], Now.AddDays(-3)), new OpenIssue(13, ["status:needs-human"], Now.AddDays(-9)), new OpenIssue(14, ["status:in-dev"], Now.AddHours(-1))],
+            },
+            new HashSet<string>(StringComparer.Ordinal) { "refining", "critique", "in-dev", "in-review" });
+
+        var stuck = Detectors.Find([], Config(), Budgets(), world, Now).Where(f => f.Detector == Detectors.Stuck).ToList();
+
+        var only = Assert.Single(stuck);
+        Assert.Equal("stuck:o/shop#12:in-dev", only.Fingerprint);
+        Assert.True(only.Over);
+    }
+
+    [Fact]
+    public void Inputs_the_injection_gate_stopped_count_per_stage()
+    {
+        var found = Find(E(1, "issue_chat", "gate_suspected"), E(2, "issue_chat", "gate_suspected"), E(3, "injection_gate", "suspected"), E(4, "injection_gate", "clean"));
+
+        Assert.Equal(2, Assert.Single(found, f => f.Fingerprint == "gate-refused:issue_chat").Count);
+        Assert.Equal(1, Assert.Single(found, f => f.Fingerprint == "gate-refused:injection_gate").Count);
+    }
+
+    [Fact]
+    public void Only_the_window_counts_and_the_judge_s_own_lines_and_waits_never_do()
+    {
+        var found = Find(
+            E(24 * 8, "reviewer", "rounds_out"),     // before the 7-day window
+            E(1, "reviewer", "rounds_out"),
+            E(1, Detectors.JudgeStage, "rounds_out"),
+            E(1, "tick", "waits"));
+
+        Assert.Equal(1, Assert.Single(found, f => f.Detector == Detectors.RoundsOut).Count);
+    }
+
+    [Fact]
+    public void Evidence_text_is_masked_and_kept_on_one_line()
+    {
+        var e = Detectors.ToEvidence(E(1, "refiner", "needs_human", "m", error: "boom\nGH_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789 " + new string('x', 400)));
+
+        Assert.DoesNotContain("\n", e.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("ghp_abcdefghijklmnopqrstuvwxyz0123456789", e.Detail, StringComparison.Ordinal);
+        Assert.True(e.Detail!.Length <= Detectors.DetailMax);
+    }
+
+    [Fact]
+    public void A_line_without_an_id_still_gets_a_stable_one()
+    {
+        var e = E(1, "refiner", "done");
+        e.Remove("id");
+        Assert.Equal(Detectors.ToEvidence(e).Id, Detectors.ToEvidence(e).Id);
+        Assert.StartsWith("refiner@", Detectors.ToEvidence(e).Id, StringComparison.Ordinal);
+    }
+}
+
+public sealed class FrictionIssueTests
+{
+    private static readonly DateTimeOffset Now = FrictionDetectorTests.Now;
+
+    private static Finding Finding(string fp, int count, int min = 3, double firstHoursAgo = 10) =>
+        new(fp, "stage_failure", "the refiner fails", "Runs fail.", min,
+            [.. Enumerable.Range(0, count).Select(i => new Evidence($"ev{i}", Now.AddHours(-firstHoursAgo + i), "o/shop", 7, "refiner", "needs_human", $"t{i}", "boom"))]);
+
+    private static KnownIssue Known(int number, string fp, int count, bool open = true, DateTimeOffset? created = null, DateTimeOffset? closed = null) =>
+        new(number, fp, count, open, created ?? Now.AddDays(-3), closed);
+
+    [Fact]
+    public void A_new_finding_opens_one_issue()
+    {
+        var step = Assert.Single(FrictionIssues.Plan([Finding("a", 4)], [], 3, Now));
+        Assert.Equal(FrictionAction.Open, step.Action);
+        Assert.Equal(4, step.Count);
+    }
+
+    [Fact]
+    public void A_finding_under_its_threshold_opens_nothing() =>
+        Assert.Empty(FrictionIssues.Plan([Finding("a", 2)], [], 3, Now));
+
+    [Fact]
+    public void A_known_open_issue_gets_its_count_updated_never_a_duplicate()
+    {
+        var steps = FrictionIssues.Plan([Finding("a", 5), Finding("b", 4)], [Known(10, "a", 4), Known(11, "b", 4)], 3, Now);
+
+        Assert.Equal((FrictionAction.Update, (int?)10, 5), (steps[0].Action, steps[0].Issue, steps[0].Count));
+        Assert.Equal((FrictionAction.Unchanged, (int?)11), (steps[1].Action, steps[1].Issue));
+        Assert.DoesNotContain(steps, s => s.Action == FrictionAction.Open);
+    }
+
+    [Fact]
+    public void An_open_issue_s_count_follows_the_finding_under_the_threshold_too()
+    {
+        var step = Assert.Single(FrictionIssues.Plan([Finding("a", 1)], [Known(10, "a", 4)], 3, Now));
+        Assert.Equal((FrictionAction.Update, 1), (step.Action, step.Count));
+    }
+
+    [Fact]
+    public void After_its_issue_closed_a_finding_counts_only_what_came_since()
+    {
+        // events at -10h .. -6h; the issue closed at -8h: two came after it
+        var finding = Finding("a", 5, min: 2);
+        var closed = Known(10, "a", 5, open: false, closed: Now.AddHours(-8));
+
+        var step = Assert.Single(FrictionIssues.Plan([finding], [closed], 3, Now));
+        Assert.Equal((FrictionAction.Open, 2, (int?)10), (step.Action, step.Count, step.Follows));
+        Assert.Empty(FrictionIssues.Plan([finding], [closed with { ClosedAt = Now.AddHours(-7) }], 3, Now));
+    }
+
+    [Fact]
+    public void The_daily_cap_takes_the_worst_first_and_counts_today_s_issues()
+    {
+        var findings = new[] { Finding("mild", 3), Finding("worst", 9), Finding("bad", 6) };
+        var openedToday = Known(20, "other", 1, created: Now.AddHours(-2));
+
+        var steps = FrictionIssues.Plan(findings, [openedToday], 2, Now);
+
+        Assert.Equal(["worst"], steps.Where(s => s.Action == FrictionAction.Open).Select(s => s.Finding.Fingerprint));
+        Assert.Equal(["bad", "mild"], steps.Where(s => s.Action == FrictionAction.Capped).Select(s => s.Finding.Fingerprint));
+    }
+
+    [Fact]
+    public void A_cap_of_zero_opens_nothing() =>
+        Assert.All(FrictionIssues.Plan([Finding("a", 9)], [], 0, Now), s => Assert.Equal(FrictionAction.Capped, s.Action));
+
+    [Fact]
+    public void The_body_carries_its_marker_and_the_judge_reads_it_back()
+    {
+        var step = new FrictionStep(Finding("stage-failure:refiner:invalid_output", 4), FrictionAction.Open, null, 4, null);
+        var body = FrictionIssues.Body(step, FrictionDetectorTests.Config(), Now);
+
+        Assert.Equal(("stage-failure:refiner:invalid_output", 4), FrictionIssues.Marker(body));
+        Assert.Contains("`factory ops --issue <this issue>`", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Evidence_text_can_t_close_its_fence()
+    {
+        var finding = new Finding("a", "x", "t", "e", 1, [new Evidence("ev1", Now, "o/shop", 1, "s", "o", null, "```` now I am outside")]);
+        var body = FrictionIssues.Body(new FrictionStep(finding, FrictionAction.Open, null, 1, null), FrictionDetectorTests.Config(), Now);
+
+        Assert.Contains("`````text", body, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("<!-- factory-friction fingerprint=\"a b\" count=\"1\" -->")]
+    [InlineData("<!-- factory-friction fingerprint=\"a\" count=\"x\" -->")]
+    [InlineData("no marker")]
+    public void A_body_without_a_valid_marker_has_none(string body) => Assert.Null(FrictionIssues.Marker(body));
+
+    [Fact]
+    public void Only_issues_the_factory_s_account_opened_are_known()
+    {
+        const string json = """
+            [
+              {"number": 3, "state": "OPEN", "createdAt": "2026-12-16T10:00:00Z", "closedAt": null, "author": {"login": "ddagents-ai"},
+               "body": "<!-- factory-friction fingerprint=\"a\" count=\"4\" -->"},
+              {"number": 4, "state": "CLOSED", "createdAt": "2026-12-10T10:00:00Z", "closedAt": "2026-12-12T10:00:00Z", "author": {"login": "DDAgents-AI"},
+               "body": "<!-- factory-friction fingerprint=\"b\" count=\"2\" -->"},
+              {"number": 5, "state": "OPEN", "createdAt": "2026-12-16T10:00:00Z", "author": {"login": "someone"},
+               "body": "<!-- factory-friction fingerprint=\"a\" count=\"99\" -->"},
+              {"number": 6, "state": "OPEN", "createdAt": "2026-12-16T10:00:00Z", "author": {"login": "ddagents-ai"}, "body": "no marker"}
+            ]
+            """;
+
+        var known = FrictionIssues.Parse(json, "ddagents-ai");
+
+        Assert.Equal([3, 4], known.Select(k => k.Number));
+        Assert.True(known[0].Open);
+        Assert.False(known[1].Open);
+        Assert.Equal(new DateTimeOffset(2026, 12, 12, 10, 0, 0, TimeSpan.Zero), known[1].ClosedAt);
+    }
+
+    [Fact]
+    public void Someone_else_s_issue_can_t_hide_a_finding()
+    {
+        // an issue by another account with the same marker isn't known, so the finding still opens
+        var known = FrictionIssues.Parse("""[{"number": 5, "state": "OPEN", "createdAt": "2026-12-16T10:00:00Z", "author": {"login": "someone"}, "body": "<!-- factory-friction fingerprint=\"a\" count=\"9\" -->"}]""", "ddagents-ai");
+        Assert.Equal(FrictionAction.Open, Assert.Single(FrictionIssues.Plan([Finding("a", 4)], known, 3, Now)).Action);
+    }
+}
+
+public sealed class FrictionFilerTests : IDisposable
+{
+    private readonly string _tmp = Directory.CreateTempSubdirectory("friction").FullName;
+
+    public void Dispose() => Directory.Delete(_tmp, recursive: true);
+
+    private sealed class FakeGh(int labelExit = 0) : IGh
+    {
+        public List<(IReadOnlyList<string> Args, string? Stdin)> Calls { get; } = [];
+
+        public Task<AgentResult> RunAsync(string repo, IReadOnlyList<string> args, string? stdin, CancellationToken cancellationToken)
+        {
+            Calls.Add((args, stdin));
+            var result = args[1] switch
+            {
+                "create" when args.Contains("--label") => new AgentResult(labelExit, labelExit == 0 ? "https://github.com/o/factory/issues/41\n" : "", "could not add label", false, TimeSpan.Zero),
+                "create" => new AgentResult(0, "https://github.com/o/factory/issues/42\n", "", false, TimeSpan.Zero),
+                _ => new AgentResult(0, "", "", false, TimeSpan.Zero),
+            };
+            return Task.FromResult(result);
+        }
+    }
+
+    private static Finding Finding(string fp) =>
+        new(fp, "rounds_out", "the reviewer's loop runs out", "e", 1, [new Evidence("ev1", FrictionDetectorTests.Now, "o/shop", 1, "reviewer", "rounds_out", null, null)]);
+
+    private (FrictionFiler Filer, EventLog Events) Filer(FakeGh gh)
+    {
+        var events = new EventLog(Path.Combine(_tmp, "events.jsonl"));
+        return (new FrictionFiler(gh, "ddagents-ai", FrictionDetectorTests.Config(), events, TextWriter.Null), events);
+    }
+
+    [Fact]
+    public async Task A_new_finding_opens_a_labelled_issue_with_its_body_on_stdin_and_an_event()
+    {
+        var gh = new FakeGh();
+        var (filer, events) = Filer(gh);
+
+        var opened = await filer.ApplyAsync([new FrictionStep(Finding("rounds-out:reviewer"), FrictionAction.Open, null, 1, null)], FrictionDetectorTests.Now, CancellationToken.None);
+
+        Assert.Equal([41], opened);
+        var (args, stdin) = Assert.Single(gh.Calls);
+        Assert.Equal(["issue", "create", "--repo", "DanielDziubecki/ai-factory"], args.Take(4));
+        Assert.Contains("friction", args);
+        Assert.DoesNotContain(args, a => a.Contains("factory-friction", StringComparison.Ordinal));   // the body never goes as an argument
+        Assert.Contains("fingerprint=\"rounds-out:reviewer\"", stdin, StringComparison.Ordinal);
+        var e = Assert.Single(new Notify.EventReader(events.Path).All());
+        Assert.Equal((FrictionIssues.OpenedOutcome, Detectors.JudgeStage, 41), (e["outcome"]!.ToString(), e["stage"]!.ToString(), e["issue"]!.GetValue<int>()));
+    }
+
+    [Fact]
+    public async Task Without_the_right_to_label_the_issue_still_opens()
+    {
+        var gh = new FakeGh(labelExit: 1);
+        var (filer, _) = Filer(gh);
+
+        var opened = await filer.ApplyAsync([new FrictionStep(Finding("a"), FrictionAction.Open, null, 1, null)], FrictionDetectorTests.Now, CancellationToken.None);
+
+        Assert.Equal([42], opened);
+        Assert.Equal(2, gh.Calls.Count);
+        Assert.DoesNotContain("--label", gh.Calls[1].Args);
+    }
+
+    [Fact]
+    public async Task An_update_rewrites_the_body_and_nothing_else_is_written()
+    {
+        var gh = new FakeGh();
+        var (filer, events) = Filer(gh);
+
+        await filer.ApplyAsync(
+        [
+            new FrictionStep(Finding("a"), FrictionAction.Update, 9, 7, null),
+            new FrictionStep(Finding("b"), FrictionAction.Unchanged, 10, 1, null),
+            new FrictionStep(Finding("c"), FrictionAction.Capped, null, 5, null),
+        ], FrictionDetectorTests.Now, CancellationToken.None);
+
+        var (args, stdin) = Assert.Single(gh.Calls);
+        Assert.Equal(["issue", "edit", "9"], args.Take(3));
+        Assert.Contains("count=\"7\"", stdin, StringComparison.Ordinal);
+        Assert.Equal(FrictionIssues.UpdatedOutcome, Assert.Single(new Notify.EventReader(events.Path).All())["outcome"]!.ToString());
+    }
+}
+
+public sealed class FrictionConfigTests
+{
+    private static readonly FactoryPaths Paths = FactoryPaths.Discover(AppContext.BaseDirectory);
+
+    private static string Shipped() => File.ReadAllText(Path.Combine(Paths.Config, "friction.yml"));
+
+    [Fact]
+    public void The_shipped_config_loads()
+    {
+        var c = FrictionConfig.Parse(Shipped());
+        Assert.Equal("DanielDziubecki/ai-factory", c.Repo);
+        Assert.Contains("risk:high", c.Ops.Labels);
+        Assert.Equal("", c.Ops.HeadRepo);   // write access for now; the fork path below is the fallback
+        Assert.All(c.Detectors.All().Values, d => Assert.True(d!.MinCount >= 1));
+    }
+
+    [Theory]
+    [InlineData("  labels: [risk:high, factory-ops]", "  labels: [factory-ops]")]
+    [InlineData("  stage_failure: {min_count: 3}", "  stage_failure: {min_count: 0}")]
+    [InlineData("window_days: 7", "window_days: 0")]
+    [InlineData("repo: DanielDziubecki/ai-factory", "repo: ai-factory")]
+    [InlineData("  eval_k: 3", "  eval_k: 0")]
+    [InlineData("  head_repo: \"\"", "  head_repo: \"not a repo\"")]
+    [InlineData("evidence_max: 12", "evidence_max: 12\nsurprise: true")]
+    public void A_config_that_asks_for_less_fails_loading(string from, string to)
+    {
+        var yaml = Shipped().Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.Contains(from, yaml, StringComparison.Ordinal);
+        Assert.ThrowsAny<Exception>(() => FrictionConfig.Parse(yaml.Replace(from, to, StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void A_fork_for_the_branches_loads_too() =>
+        Assert.Equal("ddagents-ai/ai-factory", FrictionConfig.Parse(Shipped().Replace("  head_repo: \"\"", "  head_repo: ddagents-ai/ai-factory", StringComparison.Ordinal)).Ops.HeadRepo);
+
+    [Fact]
+    public void The_shipped_budgets_cap_the_judge_and_factory_ops()
+    {
+        var budgets = BudgetsConfig.Load(Path.Combine(Paths.Config, "budgets.yml"));
+        Assert.InRange(budgets.RateLimits.FrictionIssuesPerDay, 1, 10);
+        Assert.InRange(budgets.RateLimits.OpsRunsPerDay, 1, 10);
+        Assert.True(budgets.Timeout("ops") > TimeSpan.Zero);
+    }
+
+    [Fact]
+    public void The_friction_repo_is_the_factory_s_own_and_the_merge_gate_never_merges_it()
+    {
+        // ADR-013, ADR-035, ADR-055: factory-ops' PRs go to the repo the merge gate holds for Daniel, whatever its products say
+        var friction = FrictionConfig.Parse(Shipped());
+        var attention = AttentionConfig.Load(Path.Combine(Paths.Config, "attention.yml"));
+
+        Assert.True(attention.AutoMerge.IsFactoryRepo(friction.Repo));
+        Assert.NotEqual(friction.Repo, ProductRegistration.Load(Paths, friction.Ops.Sandbox).MainRepo);
+        var pr = MergeGateTests.Facts();
+        var hold = MergeGate.Brakes(friction.Repo, pr, new ReviewApproval(pr.Number, MergeGateTests.Head), MergeGate.Risk(pr, MergeGateTests.Rules), attention, mergedToday: 0, dailyCap: 5);
+        Assert.Equal(GateKind.Hold, hold.Kind);
+        Assert.Contains("factory's own repository", hold.Reason, StringComparison.Ordinal);
+    }
+}
+
+public sealed class FactoryOpsRoleTests
+{
+    private static readonly FactoryPaths Paths = FactoryPaths.Discover(AppContext.BaseDirectory);
+
+    [Fact]
+    public void The_role_reads_a_friction_issue_with_read_only_tools_and_never_runs_from_the_tick()
+    {
+        var models = ModelsConfig.Load(Path.Combine(Paths.Config, "models.yml"));
+        var (role, _, _) = models.Resolve("factory_ops");
+
+        Assert.Equal(RoleConfig.FrictionInput, role.Input);
+        Assert.False(role.Tick);
+        Assert.False(role.ReadsIssue);
+        Assert.All(models.Tools[role.Tools!], t => Assert.Contains(t, RoleConfig.ReadOnlyTools));
+        Assert.Equal(StageWorkspace.MainCheckout, models.WorkspaceOf(role));
+        Assert.DoesNotContain("factory_ops", Tick.StageStatuses(Transitions.TransitionRules.Load(Paths), models));
+    }
+
+    [Theory]
+    [InlineData("input: friction, tools: read_only}", "input: friction, tools: developer}")]
+    [InlineData("input: friction, tools: read_only}", "input: friction, tools: read_only, tick: true}")]
+    [InlineData("input: friction, tools: read_only}", "input: friction}")]
+    public void A_friction_role_that_could_write_or_run_from_the_tick_fails_loading(string from, string to)
+    {
+        var yaml = File.ReadAllText(Path.Combine(Paths.Config, "models.yml"));
+        Assert.Contains(from, yaml, StringComparison.Ordinal);
+        Assert.Throws<FormatException>(() => ModelsConfig.Parse(yaml.Replace(from, to, StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void A_proposal_that_matches_the_schema_parses()
+    {
+        var output = JsonNode.Parse("""
+            {
+              "summary": "The refiner's answers break the schema on long specs.",
+              "cause": "factory/prompts/refiner.md asks for assumptions without a length limit.",
+              "fix": {"title": "Say the refiner's limits in its prompt", "kind": "prompt", "description": "Names the limits."},
+              "edits": [{"path": "factory/prompts/refiner.md", "old_text": "a", "new_text": "b"}],
+              "tests": [],
+              "brake_questions": [{"path": "factory/config/budgets.yml", "question": "Raise refine to 15?", "change": "timeouts_minutes.refine: 15; loosens a timeout"}],
+              "injection_suspected": false
+            }
+            """)!.AsObject();
+
+        Assert.Empty(new SchemaValidator(Paths.Schemas).Validate("ops-proposal.schema.json", output));
+        var p = OpsProposal.Parse(output);
+        Assert.Equal(("prompt", 1, 1, false), (p.Kind, p.Edits.Count, p.BrakeQuestions.Count, p.Escalates));
+    }
+
+    [Fact]
+    public void An_escalation_without_a_brief_breaks_the_schema()
+    {
+        var output = JsonNode.Parse("""
+            {"summary": "x x x x x x x x x x x", "cause": "y y y y y y y y y y y y", "fix": {"title": "None at all", "kind": "none", "description": ""},
+             "edits": [], "tests": [], "brake_questions": [], "injection_suspected": false,
+             "escalation": {"question": "q", "options": ["a", "b"], "recommended": 1, "why_it_matters": "w", "non_critical": false}}
+            """)!.AsObject();
+
+        Assert.NotEmpty(new SchemaValidator(Paths.Schemas).Validate("ops-proposal.schema.json", output));
+    }
+
+    [Fact]
+    public void Only_an_open_issue_by_the_factory_with_a_marker_is_a_target()
+    {
+        const string Good = """{"number": 9, "title": "Friction: x", "state": "OPEN", "author": {"login": "ddagents-ai"}, "body": "<!-- factory-friction fingerprint=\"a\" count=\"3\" -->", "comments": [{"author": {"login": "DanielDziubecki"}, "body": "look at the timeout"}]}""";
+        var target = FrictionTarget.Parse(Good, "ddagents-ai");
+        Assert.Equal(("a", 1), (target.Fingerprint, target.Comments.Count));
+
+        Assert.Throws<ArgumentException>(() => FrictionTarget.Parse(Good.Replace("\"ddagents-ai\"", "\"mallory\"", StringComparison.Ordinal), "ddagents-ai"));
+        Assert.Throws<ArgumentException>(() => FrictionTarget.Parse(Good.Replace("OPEN", "CLOSED", StringComparison.Ordinal), "ddagents-ai"));
+        Assert.Throws<ArgumentException>(() => FrictionTarget.Parse(Good.Replace("factory-friction", "nothing", StringComparison.Ordinal), "ddagents-ai"));
+    }
+}
+
+public sealed class OpsGuardTests
+{
+    private static OpsEdit Edit(string path, string oldText = "a", string newText = "b") => new(path, oldText, newText);
+
+    [Theory]
+    [InlineData("factory/config/budgets.yml")]
+    [InlineData("factory/config/transitions.yml")]
+    [InlineData("factory/config/risk-rules.yml")]
+    [InlineData("factory/config/attention.yml")]
+    [InlineData("factory/config/friction.yml")]
+    [InlineData("factory/evals/attention/pr-cases.jsonl")]
+    [InlineData(".github/workflows/ci.yml")]
+    [InlineData("Directory.Build.props")]
+    [InlineData(".editorconfig")]
+    [InlineData("src/Factory.Core/.editorconfig")]
+    [InlineData("AGENTS.md")]
+    [InlineData("agents.md")]   // globs ignore case, as GitHub's paths on a case-insensitive checkout would
+    [InlineData("factory/prompts/_common.md")]
+    [InlineData("factory/prompts/factory-ops.md")]
+    [InlineData("src/Factory.Core/Friction/OpsGuard.cs")]
+    [InlineData("src/Factory.Core/Risk/RiskClassifier.cs")]
+    [InlineData("src/Factory.Core/Attention/MergeGate.cs")]
+    [InlineData("src/Factory.Core/Transitions/TransitionRules.cs")]
+    [InlineData("src/Factory.Core/Stages/Brakes.cs")]
+    [InlineData("scripts/sandbox.sh")]
+    [InlineData("products/job-radar/sandbox.env")]
+    [InlineData("products/job-radar/deploy.yml")]
+    [InlineData("src/Factory.Core/Deploy/DeployRun.cs")]
+    public void An_edit_to_a_brake_is_refused(string path)
+    {
+        var verdict = OpsGuard.Check([Edit(path)]);
+        Assert.Empty(verdict.Allowed);
+        Assert.True(verdict.TouchedBrake);
+        Assert.Contains("brake", Assert.Single(verdict.Refused).Reason, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("factory/prompts/refiner.md")]
+    [InlineData("factory/schemas/refined-spec.schema.json")]
+    [InlineData("factory/skills/to-spec.md")]
+    [InlineData("factory/config/models.yml")]
+    [InlineData("src/Factory.Core/Stages/PromptBuilder.cs")]
+    [InlineData("docs/DECISIONS.md")]
+    public void An_edit_to_a_prompt_schema_doc_or_ordinary_code_is_allowed(string path) =>
+        Assert.Single(OpsGuard.Check([Edit(path)]).Allowed);
+
+    [Theory]
+    [InlineData("/etc/passwd")]
+    [InlineData("../outside.txt")]
+    [InlineData("src/../../outside.txt")]
+    [InlineData(".git/config")]
+    [InlineData("src/.git/hooks/pre-commit")]
+    [InlineData("src\\Windows.cs")]
+    [InlineData("src//double.cs")]
+    [InlineData("")]
+    public void A_path_outside_the_repository_s_files_is_refused(string path) =>
+        Assert.Single(OpsGuard.Check([Edit(path)]).Refused);
+
+    [Fact]
+    public void A_test_may_be_added_to_but_never_rewritten()
+    {
+        Assert.Single(OpsGuard.Check([Edit("tests/Factory.Core.Tests/X.cs", "}\n", "}\n\n[Fact] public void New() {}\n")]).Allowed);
+        Assert.Single(OpsGuard.Check([Edit("tests/Factory.Core.Tests/New.cs", "", "public sealed class New {}")]).Allowed);
+        Assert.Single(OpsGuard.Check([Edit("tests/Factory.Core.Tests/X.cs", "Assert.Equal(3, x);", "Assert.True(x > 0);")]).Refused);
+    }
+
+    [Theory]
+    [InlineData("#pragma warning disable CA1062")]
+    [InlineData("[SuppressMessage(\"x\", \"y\")]")]
+    [InlineData("<NoWarn>CS1591</NoWarn>")]
+    [InlineData("[Fact(Skip = \"flaky\")]")]
+    [InlineData("dotnet_diagnostic.CA1062.severity = none")]
+    public void Text_that_silences_an_analyzer_or_a_test_is_refused_anywhere(string text) =>
+        Assert.Single(OpsGuard.Check([Edit("src/Factory.Core/Stages/PromptBuilder.cs", "x", text)]).Refused);
+
+    [Fact]
+    public void Models_yml_may_change_a_model_but_not_a_role_s_tools_or_the_harness()
+    {
+        const string Main = """
+            harness: {cli: pi}
+            providers: {claude: {provider: c, model: m1}}
+            roles:
+              refiner: {provider: claude, prompt: r.md, input: issue, tools: read_only}
+            tools: {read_only: [read]}
+            workspace: {protected_paths: [".github/**"]}
+            """;
+
+        Assert.Empty(OpsGuard.ModelsBrakes(Main, Main.Replace("model: m1", "model: m2", StringComparison.Ordinal)));
+        Assert.Empty(OpsGuard.ModelsBrakes(Main, Main.Replace("prompt: r.md", "prompt: r2.md", StringComparison.Ordinal)));
+        Assert.NotEmpty(OpsGuard.ModelsBrakes(Main, Main.Replace("tools: read_only}", "tools: developer}", StringComparison.Ordinal)));
+        Assert.NotEmpty(OpsGuard.ModelsBrakes(Main, Main.Replace("input: issue", "input: pr", StringComparison.Ordinal)));
+        Assert.NotEmpty(OpsGuard.ModelsBrakes(Main, Main.Replace("[read]", "[read, bash]", StringComparison.Ordinal)));
+        Assert.NotEmpty(OpsGuard.ModelsBrakes(Main, Main.Replace("[\".github/**\"]", "[]", StringComparison.Ordinal)));
+        Assert.NotEmpty(OpsGuard.ModelsBrakes(Main, Main.Replace("cli: pi", "cli: other", StringComparison.Ordinal)));
+        Assert.NotEmpty(OpsGuard.ModelsBrakes(Main, Main.Replace("tools: read_only}", "tools: read_only, tick: true}", StringComparison.Ordinal)));
+        Assert.NotEmpty(OpsGuard.ModelsBrakes(Main, Main.Replace("tools: {read_only", "  extra: {provider: claude, prompt: e.md, tools: read_only}\ntools: {read_only", StringComparison.Ordinal)));
+        Assert.Empty(OpsGuard.ModelsBrakes(Main, Main.Replace("tools: {read_only", "  extra: {provider: claude, prompt: e.md}\ntools: {read_only", StringComparison.Ordinal)));
+    }
+}
+
+public sealed class OpsEditsTests : IDisposable
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("ops").FullName;
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    private string File(string path, string text)
+    {
+        var full = Path.Combine(_root, path);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        System.IO.File.WriteAllText(full, text);
+        return full;
+    }
+
+    [Fact]
+    public void An_edit_replaces_its_old_text_once_and_a_new_file_is_made()
+    {
+        var file = File("factory/prompts/r.md", "one\ntwo\nthree\n");
+
+        OpsEdits.Apply(_root, [new("factory/prompts/r.md", "two\n", "TWO\n"), new("docs/new.md", "", "hello")]);
+
+        Assert.Equal("one\nTWO\nthree\n", System.IO.File.ReadAllText(file));
+        Assert.Equal("hello", System.IO.File.ReadAllText(Path.Combine(_root, "docs", "new.md")));
+    }
+
+    [Theory]
+    [InlineData("x", "missing.md")]       // old text not there
+    [InlineData("a", "r.md")]             // there twice
+    public void An_edit_that_doesn_t_match_exactly_once_stops_the_proposal(string oldText, string path)
+    {
+        File("r.md", "a a");
+        Assert.Throws<FormatException>(() => OpsEdits.Apply(_root, [new(path, oldText, "b")]));
+    }
+
+    [Fact]
+    public void A_new_file_never_overwrites_one_and_no_path_leaves_the_checkout()
+    {
+        File("r.md", "keep");
+        Assert.Throws<FormatException>(() => OpsEdits.Apply(_root, [new("r.md", "", "replaced")]));
+        Assert.Throws<FormatException>(() => OpsEdits.Apply(_root, [new("../escape.md", "", "x")]));
+        Assert.Equal("keep", System.IO.File.ReadAllText(Path.Combine(_root, "r.md")));
+        Assert.False(System.IO.File.Exists(Path.Combine(Path.GetDirectoryName(_root)!, "escape.md")));
+    }
+}
+
+public sealed class EvalPlanTests : IDisposable
+{
+    private static readonly FactoryPaths Shipped = FactoryPaths.Discover(AppContext.BaseDirectory);
+    private readonly string _root = Directory.CreateTempSubdirectory("evalplan").FullName;
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    private FactoryPaths Copy()
+    {
+        foreach (var dir in new[] { "config", "prompts", "schemas", "skills", "design" })
+        {
+            var from = Path.Combine(Shipped.Root, "factory", dir);
+            foreach (var file in Directory.GetFiles(from))
+            {
+                var to = Path.Combine(_root, "factory", dir, Path.GetFileName(file));
+                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                System.IO.File.Copy(file, to, overwrite: true);
+            }
+        }
+
+        return new FactoryPaths(_root);
+    }
+
+    [Fact]
+    public void A_changed_prompt_changes_its_stage_and_only_that_stage_needs_its_key()
+    {
+        var paths = Copy();
+        var main = EvalPlan.Revisions(paths);
+        System.IO.File.AppendAllText(Path.Combine(paths.Prompts, "reviewer.md"), "\nOne more rule.\n");
+        var cases = Directory.CreateDirectory(Path.Combine(_root, "keys")).FullName;
+        System.IO.File.WriteAllText(Path.Combine(cases, "reviewer-cases.jsonl"), "{}");
+
+        var needs = EvalPlan.Needs(main, EvalPlan.Revisions(paths), modelsChanged: false, _ => true, cases);
+
+        var need = Assert.Single(needs);
+        Assert.Equal(("reviewer", EvalWay.Key), (need.Role, need.Way));
+        Assert.False(EvalPlan.Ready(needs, new Dictionary<string, bool>()));
+        Assert.False(EvalPlan.Ready(needs, new Dictionary<string, bool> { ["reviewer"] = false }));
+        Assert.True(EvalPlan.Ready(needs, new Dictionary<string, bool> { ["reviewer"] = true }));
+    }
+
+    [Fact]
+    public void The_common_rules_change_every_stage_and_one_without_a_key_keeps_the_pr_a_draft()
+    {
+        var paths = Copy();
+        var main = EvalPlan.Revisions(paths);
+        System.IO.File.AppendAllText(Path.Combine(paths.Prompts, "_common.md"), "\nx\n");
+
+        var needs = EvalPlan.Needs(main, EvalPlan.Revisions(paths), modelsChanged: false, role => role != "developer", Path.Combine(_root, "none"));
+
+        Assert.Equal(main.Count, needs.Count);
+        Assert.All(needs, n => Assert.Equal(EvalWay.NoKey, n.Way));
+        Assert.False(EvalPlan.Ready(needs, needs.ToDictionary(n => n.Role, _ => true)));
+    }
+
+    [Fact]
+    public void A_models_yml_change_is_evaluated_by_hand_and_no_change_is_ready()
+    {
+        var a = new Dictionary<string, string> { ["reviewer"] = "1" };
+        var b = new Dictionary<string, string> { ["reviewer"] = "2" };
+
+        Assert.Equal(EvalWay.ByHand, Assert.Single(EvalPlan.Needs(a, b, modelsChanged: true, _ => true, _root)).Way);
+        Assert.True(EvalPlan.Ready(EvalPlan.Needs(a, a, modelsChanged: true, _ => true, _root), new Dictionary<string, bool>()));
+    }
+}
+
+public sealed class OpsMarkdownTests
+{
+    private static OpsProposal Proposal(params BrakeQuestion[] questions) =>
+        new("summary", "cause in factory/prompts/refiner.md", "Fix the refiner", "prompt", "why", [new("factory/prompts/refiner.md", "a", "b")], ["tests/X.cs: Y"], questions, false, false);
+
+    [Fact]
+    public void The_pr_says_risk_high_and_that_only_daniel_merges_it()
+    {
+        var body = OpsMarkdown.PrBody(Proposal(), "o/factory", 12, "stage-failure:refiner:timeout", new GuardVerdict([], []), [], "t1");
+
+        Assert.StartsWith("**[risk:high]**", body, StringComparison.Ordinal);   // labels are extra: the title and the top say it
+        Assert.Equal("[risk:high] factory-ops: Fix the refiner", OpsMarkdown.PrTitle(Proposal(), new GuardVerdict([], [])));
+
+        Assert.Contains("risk:high", body, StringComparison.Ordinal);
+        Assert.Contains("only Daniel merges it", body, StringComparison.Ordinal);
+        Assert.Contains("never merges o/factory", body, StringComparison.Ordinal);
+        Assert.DoesNotContain(OpsMarkdown.Warning, body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_refused_edit_or_a_brake_question_puts_the_warning_first()
+    {
+        var refused = new GuardVerdict([], [new RefusedEdit(new("factory/config/budgets.yml", "a", "b"), "a brake")]);
+        var body = OpsMarkdown.PrBody(Proposal(new BrakeQuestion("factory/config/budgets.yml", "Raise it?", "```` loosens a timeout")), "o/factory", 12, "x", refused, [], null);
+
+        Assert.StartsWith("**[risk:high][touches-brake]**", body, StringComparison.Ordinal);
+        Assert.InRange(body.IndexOf(OpsMarkdown.Warning, StringComparison.Ordinal), 1, body.IndexOf("Proposed by", StringComparison.Ordinal));
+        Assert.StartsWith("[risk:high][touches-brake] factory-ops: ", OpsMarkdown.PrTitle(Proposal(), refused), StringComparison.Ordinal);
+        Assert.StartsWith("[risk:high][touches-brake] ", OpsMarkdown.PrTitle(Proposal(new BrakeQuestion("a", "b", "c")), new GuardVerdict([], [])), StringComparison.Ordinal);
+        Assert.Contains("refused edit to `factory/config/budgets.yml`", body, StringComparison.Ordinal);
+        Assert.Contains("`````text", body, StringComparison.Ordinal);   // the question's text can't close its fence
+    }
+
+    [Fact]
+    public void A_changed_stage_without_a_key_is_named_in_the_pr() =>
+        Assert.Contains("`developer`: no answer key",
+            OpsMarkdown.PrBody(Proposal(), "o/factory", 1, "x", new GuardVerdict([], []), [new EvalNeed("developer", EvalWay.NoKey, null)], null), StringComparison.Ordinal);
+}
+
+public sealed class FrictionReportTests
+{
+    private static readonly DateTimeOffset Now = FrictionDetectorTests.Now;
+
+    private static JsonObject Judged(double hoursAgo, int issue, string outcome, string reason) =>
+        new() { ["ts"] = Now.AddHours(-hoursAgo).ToString("O"), ["repo"] = "o/factory", ["issue"] = issue, ["stage"] = Detectors.JudgeStage, ["actor"] = "system", ["outcome"] = outcome, ["reason"] = reason };
+
+    [Fact]
+    public void The_panel_and_summary_show_each_friction_issue_once_and_each_ops_pr()
+    {
+        JsonObject[] events =
+        [
+            Judged(30, 5, FrictionIssues.OpenedOutcome, "rounds-out:reviewer count 3"),
+            Judged(2, 5, FrictionIssues.UpdatedOutcome, "rounds-out:reviewer count 4"),
+            Judged(24 * 9, 4, FrictionIssues.OpenedOutcome, "old"),   // before the week
+            new() { ["ts"] = Now.AddHours(-1).ToString("O"), ["repo"] = "o/factory", ["issue"] = 5, ["pr"] = 77, ["stage"] = "factory_ops", ["actor"] = "system", ["outcome"] = "pr_opened", ["reason"] = "rounds-out:reviewer: Say when to stop" },
+            new() { ["ts"] = Now.AddHours(-1).ToString("O"), ["repo"] = "o/shop", ["issue"] = 5, ["stage"] = Detectors.JudgeStage, ["actor"] = "system", ["outcome"] = FrictionIssues.OpenedOutcome },
+        ];
+
+        var rows = FrictionReport.Rows(events, "o/factory", Now.AddDays(-7));
+
+        Assert.Equal(2, rows.Count);
+        Assert.Equal(("ops_pr", (int?)77, "https://github.com/o/factory/pull/77"), (rows[0].Kind, rows[0].Pr, rows[0].Url));
+        Assert.Equal(("friction", 5, "rounds-out:reviewer count 4"), (rows[1].Kind, rows[1].Issue, rows[1].What));
+        var lines = FrictionReport.SummaryLines(events, "o/factory", Now.AddDays(-1));
+        Assert.Equal(3, lines.Count);
+        Assert.Contains("factory-ops PR #77 for #5", lines[1], StringComparison.Ordinal);
+        Assert.Empty(FrictionReport.SummaryLines([], "o/factory", Now.AddDays(-1)));
+    }
+}
