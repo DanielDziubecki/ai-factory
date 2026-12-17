@@ -815,3 +815,44 @@ next merge, or `dotnet run --project src/Factory.Cli -- deploy --product job-rad
 Only when the rollback fails too do the issues move to `status:needs-human` with a push: fix
 production in Railway, then `/approve` on them. `enabled: false` is the kill switch; revoking a
 token in Railway takes effect at once.
+
+## 18. You: the UX designer (ADR-063)
+
+A ticket labelled `area:ui` gets a designed mockup before development: the UX designer looks for
+inspiration on Awwwards (an MCP server, pinned in `factory/design`), writes the mockup, tokens and a
+brief, and the factory comments the screenshots on the issue for your `/approve` or `/answer`.
+
+1. The labels `status:design` and `area:ui`, on your computer with your own `gh` login:
+
+```bash
+bash scripts/create-labels.sh DanielDziubecki/job-radar
+```
+
+2. The allowlist with Awwwards (`products/job-radar/allowlist.txt`), on the VPS from `~/src/ai-factory`
+   on `main`:
+
+```bash
+sudo bash scripts/sandbox.sh lockdown
+```
+
+3. The Playwright image for the screenshots, pulled on the VPS (it never goes through the proxy) and
+   loaded into the product's sandbox. The id must match `DesignTools.Image`:
+
+```bash
+docker pull mcr.microsoft.com/playwright:v1.66.0-noble
+```
+
+```bash
+docker save mcr.microsoft.com/playwright:v1.66.0-noble | incus exec job-radar -- docker load
+```
+
+4. Try it on a ticket in any status without `--post` (up to 25 minutes): it designs in
+   `~/work/job-radar-<N>` and prints the comment it would post. Nothing is pushed, moved or notified.
+
+```bash
+dotnet run --project src/Factory.Cli -- stage ux_designer --product job-radar --issue 19 --as-status design
+```
+
+From then on the tick does it: the refiner's spec says whether a ticket touches the UI, and you can
+add or remove `area:ui` by hand before the ticket leaves `ready`. A change to the server is a PR that
+changes `factory/design/package-lock.json`, after reading the new version's code.
