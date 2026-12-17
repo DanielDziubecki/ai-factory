@@ -41,11 +41,11 @@ public sealed class DeployConfigTests
         """;
 
     [Fact]
-    public void The_shipped_job_radar_config_loads_and_is_off_until_railway_exists()
+    public void The_shipped_job_radar_config_loads_and_deploys_since_railway_exists()
     {
         var config = DeployConfig.Load(Paths, "job-radar")!;
 
-        Assert.False(config.Enabled);
+        Assert.True(config.Enabled);   // the Railway project and its tokens exist (docs/SETUP.md 17)
         Assert.Equal(["worker", "api"], config.Services);
         Assert.Equal("staging", config.Staging.RailwayEnvironment);
         Assert.Equal("production", config.Production.RailwayEnvironment);
