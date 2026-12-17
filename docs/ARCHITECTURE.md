@@ -35,6 +35,8 @@ proposed ─► planned ─► refining ─► critique ─► ready ─► in-d
 ```
 
 * `proposed`: suggested by an agent or production intake, waiting for triage.
+* `idea` / `plan-review`: a new idea Daniel opened from the panel, and its plan under the plan
+  critic's review, bounded by `plan_rounds`; the approved plan waits in `needs-human` (§3.1a).
 * `planned`: accepted into the backlog, not started.
 * `refining` / `critique`: spec loop, bounded by `budgets.yml: loops.spec_rounds` (§3.3).
 * `ready`: spec approved, dependencies met.
@@ -61,7 +63,7 @@ Input: `docs/PRODUCT_PLAN.md` in the product repo.
    (`schemas/plan.schema.json`).
 2. Plan critic (model B) reviews coverage, sizing, ordering and scope creep
    (`schemas/critique.schema.json`).
-3. Up to 2 rounds (the critic is still to build), then the plan is posted as one issue
+3. Up to 2 rounds (the critic runs on ideas only so far, §3.1a), then the plan is posted as one issue
    `Plan for <product>: <milestone keys>` with `status:needs-human` and `source:agent`
    (`factory stage planner --post`). The executor records the validated plan on the VPS
    (`~/.local/state/factory/plans/`, src/Factory.Core/Plans). `/approve` builds the plan from
@@ -78,6 +80,21 @@ Input: `docs/PRODUCT_PLAN.md` in the product repo.
    the tickets by number and key. A plan whose planner reported an injection attempt
    (`injection_suspected`, also labelled `flag:injection-suspected`) can't be approved. The tick
    puts the tickets on the board (ADR-033).
+
+### 3.1a A new idea (ADR-061)
+Input: an issue Daniel opened with the panel's "New idea" form (`factory ui`): his title and
+description, in the product's main repo, by the factory's account, with `status:idea` and
+`source:human`.
+1. The tick runs the idea planner (`idea_planner`, model A, read-only tools on main) on it: one
+   milestone of tickets (`schemas/plan.schema.json`), posted as a comment; the issue moves to
+   `plan-review`, and the executor records the plan under the idea's issue (the earlier round's
+   record is deleted first). A question for Daniel moves it to `needs-human` instead.
+2. The tick runs the plan critic (`plan_critic`, model B, read-only tools) on `plan-review`:
+   `approve` moves it to `needs-human` for Daniel; `changes` sends it back to `idea` for the
+   planner's next round, at most `loops.plan_rounds` (2), after which Daniel is asked.
+3. Daniel decides once, on GitHub or in the panel's chat: `/approve` builds the recorded plan as
+   for a product plan (step 4 of §3.1) and closes the idea; `/answer <what to change>` sends it back
+   to the planner; `/reject` ends it. The scheduler moves the new tickets.
 
 ### 3.2 Discovered work (agent proposals)
 Any agent may output `proposals[]`. Each becomes an issue with `status:proposed`,
@@ -282,6 +299,7 @@ command posted while one runs and another waits cancels the waiting one.
 | --- | --- |
 | All of it in one place, and pause, run now, stop | `factory ui` on the VPS through an SSH tunnel or the tailnet (ADR-043, ADR-049; every product, with a switcher, ADR-060) |
 | What does this issue need from me, and what do I decide? | `factory ui`: Talk it through, then Apply (ADR-054) |
+| I have a new idea for a product | `factory ui`: New idea; it is planned and critiqued, then waits for `/approve` (ADR-061) |
 | What is happening right now? | GitHub Projects board grouped by `status:*` |
 | What is the agent doing this minute? | `factory watch` on the VPS (Pi's events per run, live) |
 | Is the factory healthy and what does it cost? | Grafana dashboard "Factory" |

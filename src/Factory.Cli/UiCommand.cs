@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Factory.Core.GitHub;
 using Factory.Core.Notify;
+using Factory.Core.Plans;
 using Factory.Core.Stages;
 using Factory.Core.Transitions;
 using Factory.Core.Ui;
@@ -163,6 +164,8 @@ public static class UiCommand
                 (await source.ViewAsync(ct)).Pipeline.Any(r => r.Product == name && r.Issue == issue && r.CanStop)
                     ? source.Act(repo, issue, "stop_requested", c => c.RequestStop(name, issue))
                     : Results.Conflict(new { error = "no stage runs on this issue now" }));
+            // ADR-061: a new idea Daniel typed, opened as an issue in the product's repo for the idea planner
+            app.MapPost(prefix + "/ideas", async (HttpContext context) => await source.IdeaAsync(product, context));
             new UiChat(paths, product, tokens, http, issue => source.WaitText(name, issue), source.Refresh, app.Lifetime.ApplicationStopping).Map(app);
         }
 
@@ -293,6 +296,34 @@ public static class UiCommand
             finally
             {
                 _gate.Release();
+            }
+        }
+
+        /// <summary>
+        /// Opens Daniel's idea as an issue in the product's repo, through the factory's account, in
+        /// status:idea (ADR-061). The text is his: it goes to gh as data, never through a shell.
+        /// </summary>
+        public async Task<IResult> IdeaAsync(ProductRegistration product, HttpContext context)
+        {
+            var body = await UiChat.Body(context);
+            if (IdeaPlan.Check(body?.GetValueOrDefault("title"), body?.GetValueOrDefault("description"), out var error) is not { } idea)
+            {
+                return Results.BadRequest(new { error });
+            }
+
+            try
+            {
+                var url = await IdeaPlan.OpenAsync(gh, _events.For(EventLog.NewJobId(), EventLog.ByUi), product, idea.Title, idea.Description,
+                    cancellationToken: context.RequestAborted);
+                _refresh = true;
+                // the idea planner starts now, not at the next cron tick; the tick's lock keeps it to one
+                var self = TickWaker.Self(Environment.ProcessPath ?? "dotnet", typeof(UiCommand).Assembly.Location);
+                TickWaker.Wake(TickWaker.Command(self, paths.Root, FactoryState.TickLogPath()), Console.Error);
+                return Results.Ok(new { done = "idea", url });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status502BadGateway);
             }
         }
 

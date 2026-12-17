@@ -438,6 +438,20 @@ Without `--product` the page shows every registered product, each row with its p
 switcher at the top narrows it to one; with one product chosen, a second Pause button pauses that
 product alone (ADR-060). `--product NAME` shows one.
 
+**New idea (ADR-061).** The page's "💡 New idea" button opens a form: the product, a title and a
+description. It opens an issue in that product's repo through the factory's account, in
+`status:idea`; the tick plans it, the plan critic reviews the plan, and the plan comes back to you
+under Waits for you: `/approve` creates the tickets, `/answer <what to change>` has it planned
+again, `/reject` ends it. `factory product add` sets the labels of a new product; one registered
+before ADR-061 needs the two new labels (`status:idea`, `status:plan-review`) once, else the form
+says gh refused. On the VPS as `dev`, with the factory's account (gh reads `GITHUB_TOKEN`):
+
+```bash
+cd ~/src/ai-factory && git pull
+set -a; . ~/.config/factory/github.env; set +a
+bash scripts/create-labels.sh OWNER/NAME
+```
+
 `Ctrl+B D` leaves it running; `tmux attach -t ui` comes back to it, and Ctrl+C there stops it.
 After a `git pull` that changed it, run the `dotnet publish` line again and restart it. Then, on
 your computer (PowerShell), open the tunnel and leave the window open:

@@ -224,3 +224,13 @@ select { font: inherit; min-height: 40px; padding: 4px 8px; border-radius: 8px; 
   color: var(--muted); margin-right: 6px; vertical-align: 1px; }
 .products select { max-width: 46vw; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* a new idea (ADR-061) */
+.idea { margin-bottom: 16px; }
+.idea-form { display: grid; gap: 10px; }
+.idea-form h2 { margin: 0; }
+.idea-form label { display: grid; gap: 4px; }
+.idea-form label[hidden] { display: none; }
+.idea-form input, .idea-form textarea, .idea-form select { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: inherit; }
+.idea-form textarea { resize: vertical; min-height: 96px; }
+.idea-do { display: flex; gap: 8px; flex-wrap: wrap; }
