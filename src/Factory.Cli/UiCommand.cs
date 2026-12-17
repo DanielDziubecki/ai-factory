@@ -165,7 +165,8 @@ public static class UiCommand
                     ? source.Act(repo, issue, "stop_requested", c => c.RequestStop(name, issue))
                     : Results.Conflict(new { error = "no stage runs on this issue now" }));
             // ADR-061: a new idea Daniel typed, opened as an issue in the product's repo for the idea planner
-            app.MapPost(prefix + "/ideas", async (HttpContext context) => await source.IdeaAsync(product, context));
+            // a second parameter keeps it a route handler, whose IResult is written (a lone HttpContext makes it a RequestDelegate)
+            app.MapPost(prefix + "/ideas", (HttpContext context, CancellationToken _) => source.IdeaAsync(product, context));
             new UiChat(paths, product, tokens, http, issue => source.WaitText(name, issue), source.Refresh, app.Lifetime.ApplicationStopping).Map(app);
         }
 
