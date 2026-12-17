@@ -29,6 +29,12 @@ public static class FactoryState
     /// <summary>One chat process per issue (ADR-054): a lock beside the stages' ones, never one of them.</summary>
     public static string ChatLocksPath() => Path.Combine(StateDir(), "locks", "chat");
 
+    /// <summary>The idea chat's conversations, one per product (ADR-064): beside the issue chats, never one of them.</summary>
+    public static string DraftsPath() => Path.Combine(ChatsPath(), "drafts");
+
+    /// <summary>One draft process per product (ADR-064), beside the issue chats' locks.</summary>
+    public static string DraftLocksPath() => Path.Combine(ChatLocksPath(), "drafts");
+
     /// <summary>Where `factory ui` leaves the pause and stops for the tick, and the tick what it runs (ADR-043).</summary>
     public static string ControlPath() => Path.Combine(StateDir(), "control");
 

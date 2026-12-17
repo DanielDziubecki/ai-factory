@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "factory/idea-draft.schema.json",
+  "title": "Idea chat: the current draft of a new idea (ADR-064)",
+  "description": "The JSON object inside the ```draft block of an idea_chat answer: the draft Daniel and the agent shape together. The page shows it as a card; only Daniel's Accept opens it as an issue (status:planned), or his Plan it (status:idea). The executor renders the issue's description from these fields; it must come to at most 8000 characters.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "title",
+    "type",
+    "size",
+    "size_reason",
+    "problem",
+    "outcome",
+    "acceptance_criteria",
+    "out_of_scope",
+    "left_open",
+    "related"
+  ],
+  "properties": {
+    "title": {
+      "description": "The issue's title: one line, what the product should do.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "type": {
+      "description": "The ticket's type label.",
+      "type": "string",
+      "enum": [
+        "feature",
+        "bug",
+        "chore",
+        "spike"
+      ]
+    },
+    "size": {
+      "description": "one_ticket: one refiner, one developer, one PR. several_tickets: it needs planning into several tickets (Plan it).",
+      "type": "string",
+      "enum": [
+        "one_ticket",
+        "several_tickets"
+      ]
+    },
+    "size_reason": {
+      "description": "One sentence: why this size.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "problem": {
+      "description": "Who has what problem today, and why it matters.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+    },
+    "outcome": {
+      "description": "What is true once it is done, from the user's side.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1500
+    },
+    "acceptance_criteria": {
+      "description": "Observable, testable criteria, one per item.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 400
+      }
+    },
+    "out_of_scope": {
+      "description": "What this deliberately doesn't do.",
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300
+      }
+    },
+    "left_open": {
+      "description": "What Daniel and the agent left open, for the refiner to settle or ask.",
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300
+      }
+    },
+    "related": {
+      "description": "Existing issues it overlaps or depends on, from the issues the prompt lists.",
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "issue",
+          "note"
+        ],
+        "properties": {
+          "issue": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "note": {
+            "description": "How it relates: overlaps, depends on, replaces.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      }
+    }
+  }
+}

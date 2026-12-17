@@ -10,7 +10,7 @@ namespace Factory.Core.Chat;
 /// `factory ui` or a double press gets a refusal instead of a second Pi run. The chat lock is not the stage's:
 /// a stage on the issue and a chat about it don't wait for each other, and work in different worktrees.
 /// </summary>
-public sealed class ChatSessions(string lockDirectory, string repo)
+public sealed class ChatSessions(string lockDirectory, string repo, string marker = ChatReply.Marker)
 {
     private readonly ConcurrentDictionary<int, (ChatLive Live, Task Task)> _turns = new();
 
@@ -39,7 +39,7 @@ public sealed class ChatSessions(string lockDirectory, string repo)
                 return "another process holds this issue's chat lock";
             }
 
-            var live = new ChatLive();
+            var live = new ChatLive(marker);
             var task = Task.Run(async () =>
             {
                 using (held)

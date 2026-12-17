@@ -26,6 +26,9 @@ public static class IssueChat
 
     /// <summary>The injection gate's verdict on the chat's inputs: <c>gate_clean</c>, <c>gate_suspected</c>, <c>gate_unavailable</c>.</summary>
     public const string GatePrefix = "gate_";
+
+    /// <summary>Whether an event's stage is a panel chat's turn, the issue chat's or the idea chat's (ADR-054, ADR-064): never a stage run.</summary>
+    public static bool IsChat(string? stage) => stage is Role or IdeaChat.Role;
 }
 
 /// <summary>Everything a chat turn reads, assembled by the executor (ADR-054): the model fetches nothing.</summary>

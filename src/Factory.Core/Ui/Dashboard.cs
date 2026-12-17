@@ -514,6 +514,13 @@ public static class Dashboard
             (Chat.IssueChat.Role, Chat.IssueChat.Refused) => "a chat turn didn't run" + (text is null ? "" : ": " + text),
             (Chat.IssueChat.Role, _) when outcome.StartsWith(Chat.IssueChat.GatePrefix, StringComparison.Ordinal) =>
                 $"the issue chat's injection gate: {outcome[Chat.IssueChat.GatePrefix.Length..]}",
+            (Chat.IdeaChat.Role, Chat.IssueChat.Replied) => "the idea chat answered you",
+            (Chat.IdeaChat.Role, Chat.IssueChat.Failed) => "the idea chat gave no answer" + (text is null ? "" : ": " + text),
+            (Chat.IdeaChat.Role, Chat.IssueChat.Refused) => "an idea chat turn didn't run" + (text is null ? "" : ": " + text),
+            (Chat.IdeaChat.Role, _) when outcome.StartsWith(Chat.IssueChat.GatePrefix, StringComparison.Ordinal) =>
+                $"the idea chat's injection gate: {outcome[Chat.IssueChat.GatePrefix.Length..]}",
+            (Plans.IdeaPlan.IntakeStage, _) when e["to_status"]?.ToString() == "planned" => "you accepted a drafted idea in the panel, for refinement",
+            (Plans.IdeaPlan.IntakeStage, _) => "you opened a new idea in the panel",
             (Spend.TickStage, _) => "the tick: " + (text ?? outcome),
             (_, "done") => $"{who} finished",
             (_, "pr_opened") => $"{who} opened {pr}",

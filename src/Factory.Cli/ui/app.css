@@ -234,3 +234,13 @@ select { font: inherit; min-height: 40px; padding: 4px 8px; border-radius: 8px; 
 .idea-form input, .idea-form textarea, .idea-form select { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: inherit; }
 .idea-form textarea { resize: vertical; min-height: 96px; }
 .idea-do { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* Draft with AI (ADR-064): the issue chat's pane, with the current draft as a card under the conversation */
+.draft-product select { font: inherit; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: inherit; }
+.draft-product[hidden] { display: none; }
+.draft-card .draft-title { display: block; margin: 4px 0; font-size: 16px; }
+.draft-card .draft-body { margin-top: 8px; }
+.draft-card .draft-body summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.draft-card pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.45 var(--mono); max-height: 45vh; overflow-y: auto;
+  margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); }
+.draft-card { align-self: stretch; max-width: none; }
