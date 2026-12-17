@@ -266,7 +266,7 @@ public static class TickCommand
         {
             if (!lane.PauseSaid)
             {
-                Console.WriteLine($"{lane.Name} is paused (factory ui): nothing new starts on it; its running stages finish");
+                Console.WriteLine("this product is paused (factory ui): nothing new starts on it; its running stages finish");
                 lane.PauseSaid = true;
             }
 

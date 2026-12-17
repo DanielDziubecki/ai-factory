@@ -335,7 +335,8 @@ function renderFilter(v) {
 function tickLineMatches(l) {
   if (!issueFilter && !productFilter) return true;
   const [product, n] = issueFilter ? issueFilter.split("#") : [productFilter, ""];
-  if (!n) return l.startsWith(`${product}#`) || l.startsWith(`${product}: `);
+  // a line no product marks is about the whole tick (or from a one-product tick): every product shows it
+  if (!n) return l.startsWith(`${product}#`) || l.startsWith(`${product}: `) || !(view.products || []).some((p) => l.startsWith(`${p.name}#`) || l.startsWith(`${p.name}: `));
   return l.startsWith(`${product}#${n} `) || l.startsWith(`${product}: #${n}:`) || l.startsWith(`${product}: #${n} `)
     || (!many(view) && (l.startsWith(`#${n} `) || l.includes(`#${n}:`)));
 }
