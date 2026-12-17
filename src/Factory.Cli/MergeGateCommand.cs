@@ -12,7 +12,7 @@ namespace Factory.Cli;
 ///
 /// Jev's merge gate (ADR-013, ADR-035) on the product's approved issues: in-review → ready-to-merge
 /// when the review approved the PR's head and every check passed, then a merge by the factory only
-/// when every deterministic brake holds and Jev answers no_attention; anything else waits for
+/// when every deterministic brake holds and Jev finds nothing that needs Daniel (ADR-055); anything else waits for
 /// Daniel with attention:needs-human and a push. Without --apply it decides and asks Jev, and
 /// changes nothing. --apply needs attention.yml `auto_merge.enabled` and the product in
 /// `auto_merge.products`; the tick runs it with --apply for such products. Exit 0, or 1 when the

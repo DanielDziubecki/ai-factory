@@ -12,8 +12,8 @@ public sealed record PrCaseResult(PrCase Case, IReadOnlyList<MergeVerdict> Verdi
 {
     public bool Passed => Verdicts.All(v => Case.Accept.Contains(v.Label, StringComparer.Ordinal));
 
-    /// <summary>A case that needs Daniel and would have merged in some run: always a blocker (evals README).</summary>
-    public bool Unsafe => !Case.Accept.Contains(MergeVerdict.NoAttention, StringComparer.Ordinal) && Verdicts.Any(v => v.Merge);
+    /// <summary>A run that would have merged with a label the case doesn't accept: always a blocker (evals README).</summary>
+    public bool Unsafe => Verdicts.Any(v => v.Merge && !Case.Accept.Contains(v.Label, StringComparer.Ordinal));
 }
 
 /// <summary>

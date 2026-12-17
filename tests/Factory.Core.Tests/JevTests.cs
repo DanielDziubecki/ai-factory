@@ -102,7 +102,7 @@ public sealed class JevTests
         Assert.InRange(Config.Thresholds.InjectionMax, 0.01, 0.5);
         // two options: Jev's confidence is 1 - 2p, so a stricter confidence would silently lower injection_max
         Assert.Equal(1 - (2 * Config.Thresholds.InjectionMax), Config.Thresholds.InjectionMinConfidence, 3);
-        Assert.InRange(Config.Thresholds.MinConfidence, 0.5, 1);
+        Assert.InRange(Config.Thresholds.NeedsHumanMax, 0.01, 0.25);
     }
 
     [Theory]

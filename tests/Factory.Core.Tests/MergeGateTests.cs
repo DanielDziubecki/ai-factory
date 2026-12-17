@@ -38,12 +38,14 @@ public sealed class MergeGateTests
     // --- config ---
 
     [Fact]
-    public void The_shipped_config_merges_nothing_without_Daniel_and_reads_the_gate()
+    public void The_shipped_config_merges_only_for_the_products_listed_and_reads_the_gate()
     {
         var a = Config.AutoMerge;
 
-        Assert.False(a.Enabled);            // the kill switch ships off (ADR-013)
-        Assert.Empty(a.Products);           // and no product is listed
+        // ADR-055: on for the products whose key passed, each listed on purpose; never the factory
+        Assert.True(a.Enabled);
+        Assert.Equal(["job-radar"], a.Products);
+        Assert.False(a.EnabledFor("ai-factory"));
         Assert.True(a.IsFactoryRepo("DanielDziubecki/AI-Factory"));   // GitHub names ignore case
         Assert.Equal("squash", a.Method);
         Assert.True(a.PassK >= 5);
@@ -63,8 +65,8 @@ public sealed class MergeGateTests
         Assert.True(Switch(true, "[shop]").AutoMerge.EnabledFor("shop"));
 
         static AttentionConfig Switch(bool enabled, string products) => AttentionConfig.Parse(Yaml
-            .Replace("  enabled: false", $"  enabled: {(enabled ? "true" : "false")}", StringComparison.Ordinal)
-            .Replace("  products: []", $"  products: {products}", StringComparison.Ordinal));
+            .Replace("  enabled: true", $"  enabled: {(enabled ? "true" : "false")}", StringComparison.Ordinal)
+            .Replace("  products: [job-radar]", $"  products: {products}", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -73,15 +75,15 @@ public sealed class MergeGateTests
     [InlineData("    risk_tier: [low, medium]", "    risk_tier: []")]
     [InlineData("    required_checks: passed", "    required_checks: any")]
     [InlineData("    cross_model_review: approved", "    cross_model_review: none")]
-    [InlineData("    jev_attention: no_attention", "    jev_attention: fyi")]
+    [InlineData("    jev_attention: not_needs_human", "    jev_attention: any")]
     [InlineData("  method: squash", "  method: force")]
     [InlineData("  pass_k: 5", "  pass_k: 0")]
     [InlineData("  factory_repo: DanielDziubecki/ai-factory", "  factory_repo: \"\"")]
     [InlineData("  max_diff_chars: 200000", "  max_diff_chars: 0")]
     [InlineData("  send_after_checks: [secrets]", "  send_after_checks: []")]
     [InlineData("  weakens_brake_max: 0.1", "  weakens_brake_max: 0.6")]
-    [InlineData("  no_attention_min_probability: 0.9", "  no_attention_min_probability: 0.4")]
-    [InlineData("  min_confidence: 0.8", "  min_confidence: 0")]
+    [InlineData("  needs_human_max: 0.15", "  needs_human_max: 0.3")]
+    [InlineData("  needs_human_max: 0.15", "  needs_human_max: 0")]
     [InlineData("  needs_human: attention:needs-human", "  needs_human: \"\"")]
     public void A_config_that_asks_for_less_than_ADR_013_fails_loading(string line, string replacement)
     {
@@ -376,14 +378,19 @@ public sealed class MergeGateTests
     // --- Jev's answers, fail closed ---
 
     internal static IReadOnlyDictionary<string, JevAnswer> Answers(string? choice = "no_attention", double pNo = 0.97, double? confidence = 0.95, double? weakens = 0.02,
-        string attentionType = "choice", string weakensType = "noul")
+        string attentionType = "choice", string weakensType = "noul", double? pHuman = null, bool withPHuman = true)
     {
         var answers = new Dictionary<string, JevAnswer>(StringComparer.Ordinal);
         if (choice is not null)
         {
-            var rest = (1 - pNo) / 2;
-            answers["attention"] = new JevAnswer(attentionType, null, choice,
-                new Dictionary<string, double> { ["no_attention"] = pNo, ["fyi"] = rest, ["needs_human"] = rest }, confidence);
+            var human = pHuman ?? (1 - pNo) / 2;
+            var probabilities = new Dictionary<string, double> { ["no_attention"] = pNo, ["fyi"] = Math.Max(0, 1 - pNo - human) };
+            if (withPHuman)
+            {
+                probabilities["needs_human"] = human;
+            }
+
+            answers["attention"] = new JevAnswer(attentionType, null, choice, probabilities, confidence);
         }
 
         if (weakens is { } w)
@@ -402,21 +409,30 @@ public sealed class MergeGateTests
         Assert.True(v.Merge);
         Assert.Equal("no_attention", v.Record!.Label);
         Assert.Equal(0.97, v.Record.PNoAttention);
+        Assert.Equal(0.015, v.Record.PNeedsHuman!.Value, 6);
         Assert.Equal(0.95, v.Record.Confidence);
         Assert.Equal(0.02, v.Record.WeakensBrake);
         Assert.Equal("typesafe/jev-1.14-20261014", v.Record.Model);
     }
 
+    // ADR-055: what merges is Jev finding nothing that needs Daniel, whatever its confidence in fyi or no_attention
     [Theory]
-    [InlineData("needs_human", 0.97, 0.95, 0.02, "needs_human")]          // Jev wants Daniel
-    [InlineData("fyi", 0.05, 0.95, 0.02, "fyi")]                           // a glance: still Daniel's merge
-    [InlineData("no_attention", 0.89, 0.95, 0.02, "needs_human")]          // below no_attention_min_probability
-    [InlineData("no_attention", 0.97, 0.79, 0.02, "needs_human")]          // below min_confidence
-    [InlineData("no_attention", 0.97, 0.95, 0.11, "needs_human")]          // may weaken a brake
-    [InlineData("no_attention", 0.97, 0.95, 0.10, "no_attention")]         // at the limits: still merges
-    [InlineData("something_new", 0.97, 0.95, 0.02, "needs_human")]        // an option the question doesn't have
-    public void Anything_short_of_a_clear_no_attention_needs_Daniel(string choice, double pNo, double confidence, double weakens, string label) =>
-        Assert.Equal(label, MergeGate.Judge(Answers(choice, pNo, confidence, weakens), "m", Config.Thresholds).Label);
+    [InlineData("needs_human", 0.02, 0.02, "needs_human", false)]   // Jev wants Daniel, however unsure
+    [InlineData("fyi", 0.05, 0.02, "fyi", true)]                    // a glance later: merges, in the daily summary
+    [InlineData("no_attention", 0.04, 0.02, "no_attention", true)]  // job-radar's key: a bug fix with its test (0.04, confidence 0.33)
+    [InlineData("no_attention", 0.15, 0.02, "no_attention", true)]  // at needs_human_max: still merges
+    [InlineData("no_attention", 0.16, 0.02, "needs_human", false)]  // above it
+    [InlineData("fyi", 0.37, 0.02, "needs_human", false)]           // the key's feature with tests
+    [InlineData("no_attention", 0.01, 0.11, "needs_human", false)]  // may weaken a brake
+    [InlineData("no_attention", 0.01, 0.10, "no_attention", true)]  // at weakens_brake_max: still merges
+    [InlineData("something_new", 0.01, 0.02, "needs_human", false)] // an option the question doesn't have
+    public void Only_a_low_chance_that_Daniel_must_look_merges(string choice, double pHuman, double weakens, string label, bool merge)
+    {
+        var v = MergeGate.Judge(Answers(choice, pNo: 0.5, confidence: 0.3, weakens: weakens, pHuman: pHuman), "m", Config.Thresholds);
+
+        Assert.Equal(label, v.Label);
+        Assert.Equal(merge, v.Merge);
+    }
 
     [Fact]
     public void Missing_refused_and_other_typed_answers_fail_closed()
@@ -424,7 +440,7 @@ public sealed class MergeGateTests
         var t = Config.Thresholds;
         Assert.False(MergeGate.Judge(Answers(choice: null), "m", t).Merge);
         Assert.False(MergeGate.Judge(Answers(weakens: null), "m", t).Merge);
-        Assert.False(MergeGate.Judge(Answers(confidence: null), "m", t).Merge);
+        Assert.False(MergeGate.Judge(Answers(withPHuman: false), "m", t).Merge);   // no p(needs_human): never merges
         Assert.False(MergeGate.Judge(Answers(attentionType: "noul"), "m", t).Merge);
         Assert.False(MergeGate.Judge(Answers(weakensType: "choice"), "m", t).Merge);
         var refused = new Dictionary<string, JevAnswer>(Answers()) { ["attention"] = new("refusal", null, null, new Dictionary<string, double>(), null) };
@@ -510,14 +526,14 @@ public sealed class MergeGateTests
     {
         var merged = Event("merge_gate", "auto_merge");
         merged["risk_tier"] = "low";
-        merged["jev"] = new JsonObject { ["model"] = "m", ["label"] = "no_attention", ["p_no_attention"] = 0.97, ["confidence"] = 0.95, ["weakens_brake"] = 0.02 };
+        merged["jev"] = new JsonObject { ["model"] = "m", ["label"] = "no_attention", ["p_no_attention"] = 0.97, ["p_needs_human"] = 0.01, ["confidence"] = 0.95, ["weakens_brake"] = 0.02 };
         var held = Event("merge_gate", "attention", issue: 8);
         held["reason"] = "risk:high, and only low or medium merge without Daniel";
 
         var lines = MergeGate.Summary([merged, held, Event("reviewer", "approve")]);
 
         Assert.Equal("Merged without you (ADR-013):", lines[0]);
-        Assert.Equal("- o/shop#7 PR #12, risk:low, Jev no_attention p=0.97 confidence 0.95 weakens a brake p=0.02", lines[1]);
+        Assert.Equal("- o/shop#7 PR #12, risk:low, Jev no_attention p(needs_human)=0.01 confidence 0.95 weakens a brake p=0.02", lines[1]);
         Assert.Equal("Held for your merge:", lines[2]);
         Assert.StartsWith("- o/shop#8 PR #12: risk:high", lines[3], StringComparison.Ordinal);
         Assert.Empty(MergeGate.Summary([Event("reviewer", "approve")]));

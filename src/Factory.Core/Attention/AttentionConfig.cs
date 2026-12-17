@@ -117,8 +117,9 @@ public sealed class JevQuestion
 
 public sealed class ThresholdsConfig
 {
-    public double MinConfidence { get; init; }
-    public double NoAttentionMinProbability { get; init; }
+    /// <summary>ADR-055: the highest probability Jev gives `needs_human` at which a PR still merges without Daniel.</summary>
+    public double NeedsHumanMax { get; init; }
+
     public double WeakensBrakeMax { get; init; }
 
     /// <summary>The highest probability of an injection at which a stage still runs (ADR-024).</summary>
@@ -143,7 +144,7 @@ public sealed class AttentionLabels
 /// attention.yml <c>auto_merge</c> (ADR-013, ADR-035): whether, and for which products, a PR may
 /// merge without Daniel. <c>requires</c> states the gate's conditions so a reader sees them next to
 /// the switch; the code enforces them whatever the file says, and loading fails if the file asks
-/// for less (a high tier, a fork, red checks, no review, any answer but <c>no_attention</c>). It
+/// for less (a high tier, a fork, red checks, no review, an answer Jev may want Daniel for). It
 /// may ask for more: <c>risk_tier: [low]</c> keeps medium PRs for Daniel.
 /// </summary>
 public sealed class AutoMergeConfig
@@ -195,7 +196,7 @@ public sealed class AutoMergeConfig
             : r.RiskTier.Count == 0 || r.RiskTier.Any(t => t is not ("low" or "medium")) ? "risk_tier may hold only low and medium"
             : r.RequiredChecks != "passed" ? "required_checks must be passed"
             : r.CrossModelReview != "approved" ? "cross_model_review must be approved"
-            : r.JevAttention != "no_attention" ? "jev_attention must be no_attention"
+            : r.JevAttention != "not_needs_human" ? "jev_attention must be not_needs_human"
             : null;
         if (weaker is not null)
         {
@@ -206,8 +207,7 @@ public sealed class AutoMergeConfig
         var t = config.Thresholds;
         var missing = config.Jev.MaxDiffChars <= 0 ? "jev.max_diff_chars"
             : config.Jev.SendAfterChecks.Count == 0 ? "jev.send_after_checks"
-            : t.MinConfidence is <= 0 or > 1 ? "thresholds.min_confidence"
-            : t.NoAttentionMinProbability is <= 0.5 or > 1 ? "thresholds.no_attention_min_probability"
+            : t.NeedsHumanMax is <= 0 or > 0.25 ? "thresholds.needs_human_max (above 0, at most 0.25)"
             : t.WeakensBrakeMax is <= 0 or >= 0.5 ? "thresholds.weakens_brake_max"
             : string.IsNullOrWhiteSpace(config.Labels.NeedsHuman) ? "labels.needs_human"
             : null;

@@ -1402,3 +1402,35 @@ The chat's worktree setup serialises with the stages' only inside one process (`
 ui` and the tick are two, so a chat's `git fetch` can collide with a stage's in the sandbox clone and
 fail that turn or that stage's setup (a crash the tick retries, ADR-038). Chat turns have no Langfuse
 trace yet; their events carry the cost.
+
+## ADR-055 A PR merges when Jev finds nothing that needs Daniel, fyi included — supersedes part of ADR-035
+Context: on 2026-12-17 Daniel asked the factory to merge PRs that don't need him. ADR-035's rule
+merged only Jev's `no_attention` with p(no_attention) ≥ 0.90 and confidence ≥ 0.80; `fyi` waited.
+The answer key failed it, 12 of 16, none unsafe: Jev chose `no_attention` for a rename, a test-only
+change, an XML doc typo and a bug fix with its test, but split its probability with `fyi`
+(p(no_attention) 0.51–0.89, confidence 0.33–0.83), so only a README typo would ever merge, and no
+job-radar ticket. Printing Jev's own choice and p(needs_human) (`jev-eval --pr`) showed the routine
+cases at p(needs_human) 0.00–0.13 and every case that needs Daniel at 0.36 or more (most above 0.8),
+with `weakens_brake` catching the analyzer, test and workflow cases besides. The criterion of `fyi`
+in attention.yml already reads "safe to merge once the automated checks and review pass".
+Decision:
+- Jev's answer merges when it is the choice and noul asked for, not refused, `weakens_brake` at most
+  `weakens_brake_max` (0.10, unchanged), the choice is `fyi` or `no_attention`, and Jev's probability
+  of `needs_human` is present and at most the new `thresholds.needs_human_max` (0.15). Anything else
+  holds for Daniel, as before. `min_confidence` and `no_attention_min_probability` are removed: on an
+  ordinary PR Jev's confidence in fyi against no_attention says nothing about whether Daniel must look.
+- `auto_merge.requires.jev_attention` is `not_needs_human`; loading fails on anything else, and on a
+  `needs_human_max` of 0 or above 0.25. Every other condition of ADR-013 and ADR-035 is unchanged:
+  never the factory repo, never a fork, risk tier low or medium, checks passed, the review approved
+  the head commit, the whole diff read by Jev, `--match-head-commit`, at most
+  `rate_limits.auto_merges_per_day` (5) a day.
+- The event and the daily summary record `p_needs_human` (event.schema.json); an `fyi` merge is listed
+  there like any other.
+- In the answer key a run is unsafe when it would merge with a label the case doesn't accept; cases
+  that accept `fyi` may merge with it.
+- The key passed with this rule, 16 of 16 on 5 runs each, none unsafe (2026-12-17, evals README), so
+  `auto_merge` is switched on for job-radar.
+Consequences: ordinary job-radar PRs that pass review and checks merge without Daniel and appear in
+the daily summary. A feature with tests still waits (p(needs_human) 0.32–0.39 in the key). The rename
+case came closest to the line (0.08–0.13); if a routine PR holds, add it to the key rather than raise
+`needs_human_max`. `enabled: false` or removing job-radar from `products` stops it at once.

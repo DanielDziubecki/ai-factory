@@ -136,7 +136,7 @@ public enum GateKind
     /// <summary>Every deterministic condition holds: Jev is asked.</summary>
     AskJev,
 
-    /// <summary>Every condition holds and Jev said `no_attention`: the factory merges.</summary>
+    /// <summary>Every condition holds and Jev found nothing that needs Daniel (ADR-055): the factory merges.</summary>
     Merge,
 }
 
@@ -150,13 +150,14 @@ public sealed record MergeVerdict(string Label, string Reason, JevMergeRecord? R
     public const string Fyi = "fyi";
     public const string NoAttention = "no_attention";
 
-    public bool Merge => Label == NoAttention;
+    /// <summary>ADR-055: `fyi` merges as well as `no_attention`; only `needs_human` waits.</summary>
+    public bool Merge => Label is NoAttention or Fyi;
 }
 
 /// <summary>
 /// The merge gate's rules (ADR-013, ADR-035), pure: the deterministic brakes, the state Jev reads,
 /// and the fail-closed reading of Jev's answers. Every brake wins over Jev: Jev is asked only when
-/// all of them hold, and only its clear <c>no_attention</c> merges.
+/// all of them hold, and it merges only when Jev's probability that Daniel must look is low (ADR-055).
 /// </summary>
 public static class MergeGate
 {
@@ -415,21 +416,24 @@ public static class MergeGate
     /// <summary>
     /// Jev's answers read fail-closed, in attention.yml's order (ADR-012, ADR-013): a missing,
     /// refused or other-typed answer, a probability that the change weakens a brake above
-    /// <c>weakens_brake_max</c>, a confidence below <c>min_confidence</c> or missing, and a
-    /// <c>no_attention</c> below <c>no_attention_min_probability</c> all count as needs_human.
-    /// Only a clear <c>no_attention</c> merges; <c>fyi</c> waits for Daniel too.
+    /// <c>weakens_brake_max</c>, a choice of <c>needs_human</c>, and a probability of
+    /// <c>needs_human</c> missing or above <c>needs_human_max</c> all count as needs_human. Otherwise
+    /// Jev's <c>fyi</c> or <c>no_attention</c> merges (ADR-055): on ordinary PRs Jev splits between those
+    /// two, so its confidence in either one says nothing about whether Daniel must look.
     /// </summary>
     public static MergeVerdict Judge(IReadOnlyDictionary<string, JevAnswer> answers, string model, ThresholdsConfig t)
     {
         var attention = answers.GetValueOrDefault(AttentionKey);
         var weakens = answers.GetValueOrDefault(WeakensBrakeKey);
         var p = attention?.Probabilities.TryGetValue(MergeVerdict.NoAttention, out var pn) == true ? pn : (double?)null;
+        var pHuman = attention?.Probabilities.TryGetValue(MergeVerdict.NeedsHuman, out var ph) == true ? ph : (double?)null;
         JevMergeRecord Record(string label) => new()
         {
             Model = model,
             Label = label,
             Choice = attention?.Choice,
             PNoAttention = p is { } x && x is >= 0 and <= 1 ? x : null,
+            PNeedsHuman = pHuman is { } h && h is >= 0 and <= 1 ? h : null,
             Confidence = attention?.Confidence is { } c && c is >= 0 and <= 1 ? c : null,
             WeakensBrake = weakens?.Noul is { } w && w is >= 0 and <= 1 ? w : null,
         };
@@ -456,26 +460,19 @@ public static class MergeGate
             return Human($"Jev thinks the change may weaken a test, check or other safety gate (p={P(brake)}, above {P(t.WeakensBrakeMax)})");
         }
 
-        if (attention.Confidence is not { } confidence || confidence < t.MinConfidence)
+        if (attention.Choice == MergeVerdict.NeedsHuman)
         {
-            return Human($"Jev isn't sure enough (confidence {(attention.Confidence is { } c ? P(c) : "none")}, below {P(t.MinConfidence)})");
+            return Human($"Jev says Daniel should look (p(needs_human)={(pHuman is { } a ? P(a) : "none")})");
         }
 
-        switch (attention.Choice)
+        if (pHuman is not { } pNh || pNh is < 0 or > 1 || pNh > t.NeedsHumanMax)
         {
-            case MergeVerdict.NeedsHuman:
-                return Human($"Jev says Daniel should look (confidence {P(confidence)})");
-            case MergeVerdict.Fyi:
-                return new(MergeVerdict.Fyi, $"Jev says it's worth Daniel's glance (fyi, confidence {P(confidence)}), and only no_attention merges without him", Record(MergeVerdict.Fyi));
+            return Human($"Jev isn't sure enough that Daniel needn't look (p(needs_human)={(pHuman is { } b ? P(b) : "none")}, above {P(t.NeedsHumanMax)})");
         }
 
-        if (p is not { } pNo || pNo < t.NoAttentionMinProbability)
-        {
-            return Human($"Jev chose no_attention, but not clearly enough (p={(p is { } y ? P(y) : "none")}, below {P(t.NoAttentionMinProbability)})");
-        }
-
-        return new(MergeVerdict.NoAttention,
-            $"Jev found nothing for Daniel to look at (no_attention p={P(pNo)}, confidence {P(confidence)}, weakens a brake p={P(brake)})", Record(MergeVerdict.NoAttention));
+        var label = attention.Choice!;
+        return new(label,
+            $"Jev found nothing that needs Daniel ({label}, p(needs_human)={P(pNh)}, weakens a brake p={P(brake)})", Record(label));
     }
 
     /// <summary>Asks Jev both questions about the state; null with the reason when Jev couldn't be asked, so nothing moves.</summary>
@@ -542,7 +539,7 @@ public static class MergeGate
         if (merged.Count > 0)
         {
             lines.Add("Merged without you (ADR-013):");
-            lines.AddRange(merged.Select(e => $"- {e["repo"]}#{e["issue"]} PR #{e["pr"]}, risk:{e["risk_tier"]}, Jev {e["jev"]?["label"]} p={P(e["jev"]?["p_no_attention"])} confidence {P(e["jev"]?["confidence"])} weakens a brake p={P(e["jev"]?["weakens_brake"])}"));
+            lines.AddRange(merged.Select(e => $"- {e["repo"]}#{e["issue"]} PR #{e["pr"]}, risk:{e["risk_tier"]}, Jev {e["jev"]?["label"]} p(needs_human)={P(e["jev"]?["p_needs_human"])} confidence {P(e["jev"]?["confidence"])} weakens a brake p={P(e["jev"]?["weakens_brake"])}"));
         }
 
         var held = gate.Where(e => e["outcome"]?.ToString() == OnHold).ToList();
