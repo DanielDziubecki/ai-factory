@@ -88,8 +88,8 @@ labels:
 # ADR-013, ADR-035, ADR-055: a PR merges without Daniel only when every condition holds. The tick asks
 # after the review approved (`factory merge-gate`); code checks every condition, Jev answers the last one.
 auto_merge:
-  enabled: false     # for every product; switch on in a PR that shows the answer key passing pass^k; off = kill switch
-  products: []       # and the products it may merge for, each added on purpose in its own PR
+  enabled: true      # for every product; switch on in a PR that shows the answer key passing pass^k; off = kill switch
+  products: [job-radar]   # and the products it may merge for, each added on purpose in its own PR
   factory_repo: DanielDziubecki/ai-factory   # never merged this way, whatever a product registration says
   method: squash     # gh pr merge --squash, always with --match-head-commit (the reviewed commit)
   answer_key: factory/evals/attention/pr-cases.jsonl
