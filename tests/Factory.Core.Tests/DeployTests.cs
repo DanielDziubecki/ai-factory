@@ -251,6 +251,23 @@ public sealed class RailwayClientTests
     }
 
     [Fact]
+    public async Task The_live_deployment_is_asked_for_by_status_and_the_latest_by_none()
+    {
+        var (client, handler, _) = Client(Answer);
+        var env = await client.OpenAsync(Config.Staging, Config.Services, CancellationToken.None);
+
+        await env.ActiveAsync("api", CancellationToken.None);
+        await env.LatestAsync("api", CancellationToken.None);
+
+        var lists = handler.Seen.Where(s => s.Query.Contains("deployments(", StringComparison.Ordinal)).Select(s => s.Variables["input"]!.AsObject()).ToList();
+        Assert.Equal(2, lists.Count);
+        // Railway's DeploymentStatusInput has `in` and `notIn`; an unknown field fails the whole query
+        Assert.Equal("""{"in":["SUCCESS"]}""", lists[0]["status"]!.ToJsonString());
+        Assert.False(lists[1].ContainsKey("status"));
+        Assert.All(lists, l => Assert.Equal(("s-api", "e-1"), (l["serviceId"]!.ToString(), l["environmentId"]!.ToString())));
+    }
+
+    [Fact]
     public async Task A_token_for_another_environment_or_a_missing_service_is_refused()
     {
         var (wrongEnv, _, _) = Client((q, v) => q.Contains("project(id", StringComparison.Ordinal) ? Project("production") : Answer(q, v));
