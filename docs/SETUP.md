@@ -152,6 +152,32 @@ It creates the public repo from `templates/product-repo` with your plan as `docs
 private `<product>-evals` repo for answer keys, and invites the agent account to the public repo
 only. Each step is skipped when already done; a repo that has commits is never overwritten.
 
+**Registering it with the factory (ADR-060).** On the VPS as `dev`, in a worktree or branch of
+`~/src/ai-factory` (never on `main`), let the factory check the repo with its own GitHub account, set
+the labels and write the registration; first the plan, then for real:
+
+```bash
+dotnet run --project src/Factory.Cli -- product add <product> --repo <owner>/<repo> --memory 8GiB --disk 30GiB
+```
+
+```bash
+dotnet run --project src/Factory.Cli -- product add <product> --repo <owner>/<repo> --memory 8GiB --disk 30GiB --apply
+```
+
+It refuses a repo the factory's account can't push to (invite it: `--agent` above; a fine-grained
+token also needs the repo added), one with issues off or archived, a name already taken, and a repo
+another product already has. `--memory` and `--disk` are optional (10GiB and 20GiB by default). Then
+commit `products/<product>/` and open a PR: it is `risk:high`, you merge it. It prints the one root
+step, which only you run (the factory never runs sudo):
+
+```bash
+sudo bash scripts/sandbox.sh create <product>
+```
+
+then the rest of §8 for it, and `factory board --product <product> --create --apply` for its board.
+Once the registration is on `main` and pulled, the cron tick (`tick --all`) and the panel pick the
+product up by themselves.
+
 ## 8. You: the product's sandbox
 
 Logged in with `ssh vps-dev`, in `~/src/ai-factory`, after `git pull`. Once per VPS:
@@ -333,12 +359,17 @@ add any protected change a PR lists, and merge.
 See what it would do, then let it (cron runs the second line every two minutes, below):
 
 ```bash
-dotnet run --project src/Factory.Cli -- tick --product <product>
+dotnet run --project src/Factory.Cli -- tick --all
 ```
 
 ```bash
-dotnet run --project src/Factory.Cli -- tick --product <product> --apply
+dotnet run --project src/Factory.Cli -- tick --all --apply
 ```
+
+`--all` (or no `--product`) runs every product registered in `products/`, in one tick: each product
+has its own part of the loop, so one whose GitHub can't be read or that you paused waits while the
+others go on, and `tick_parallel`, the developer's one slot, the daily run limit, the monthly budget
+and the failure-rate breaker count across all of them (ADR-060). `--product <product>` runs one.
 
 An issue whose last run had no valid output waits (the tick says so) until you run that stage by
 hand or move the issue; at the daily run limit the tick stops until tomorrow.
@@ -349,10 +380,10 @@ workflow ran three times in a day), so the VPS runs the tick itself every two mi
 `crontab -e` and add:
 
 ```
-*/2 * * * * cd $HOME/src/ai-factory && bash -lc 'dotnet run --project src/Factory.Cli -- tick --product job-radar --apply' >> $HOME/.local/state/factory/tick.log 2>&1
+*/2 * * * * cd $HOME/src/ai-factory && bash -lc 'dotnet run --project src/Factory.Cli -- tick --all --apply' >> $HOME/.local/state/factory/tick.log 2>&1
 ```
 
-The lock file keeps it to one tick at a time: a call while a tick runs does nothing, and the running
+One line runs every product (ADR-060): a new product needs no cron change. The lock file keeps it to one tick at a time: a call while a tick runs does nothing, and the running
 tick itself looks at GitHub every minute. Keep the product repo's `factory-tick.yml` for runs by hand
 only: a scheduled run of a looping tick would hold the self-hosted runner. Cron runs what is checked out: after a merge to `main`, `git pull` in `~/src/ai-factory`
 before the factory picks it up. To pause the factory, press Pause in `factory ui` (below), or
@@ -400,7 +431,25 @@ rebuilds the files it runs from, and start it in a tmux or Herdr pane on the VPS
 ssh -t ai-factory-dev
 cd ~/src/ai-factory && git pull
 dotnet publish src/Factory.Cli -c Release -o ~/.local/share/factory-ui
-tmux new -s ui '~/.local/share/factory-ui/factory ui --product job-radar --root ~/src/ai-factory'
+tmux new -s ui '~/.local/share/factory-ui/factory ui --root ~/src/ai-factory'
+```
+
+Without `--product` the page shows every registered product, each row with its product, and a
+switcher at the top narrows it to one; with one product chosen, a second Pause button pauses that
+product alone (ADR-060). `--product NAME` shows one.
+
+**New idea (ADR-061).** The page's "💡 New idea" button opens a form: the product, a title and a
+description. It opens an issue in that product's repo through the factory's account, in
+`status:idea`; the tick plans it, the plan critic reviews the plan, and the plan comes back to you
+under Waits for you: `/approve` creates the tickets, `/answer <what to change>` has it planned
+again, `/reject` ends it. `factory product add` sets the labels of a new product; one registered
+before ADR-061 needs the two new labels (`status:idea`, `status:plan-review`) once, else the form
+says gh refused. On the VPS as `dev`, with the factory's account (gh reads `GITHUB_TOKEN`):
+
+```bash
+cd ~/src/ai-factory && git pull
+set -a; . ~/.config/factory/github.env; set +a
+bash scripts/create-labels.sh OWNER/NAME
 ```
 
 `Ctrl+B D` leaves it running; `tmux attach -t ui` comes back to it, and Ctrl+C there stops it.
@@ -428,7 +477,7 @@ Then as `dev`, start the page with the name (`tailscale status --json` shows it 
 and let Tailscale proxy HTTPS to it:
 
 ```bash
-tmux new -s ui '~/.local/share/factory-ui/factory ui --product job-radar --root ~/src/ai-factory --tailnet-host ai-factory.tail546076.ts.net'
+tmux new -s ui '~/.local/share/factory-ui/factory ui --root ~/src/ai-factory --tailnet-host ai-factory.tail546076.ts.net'
 tailscale serve --bg --https=443 http://127.0.0.1:7700
 ```
 

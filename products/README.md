@@ -6,6 +6,11 @@ lives in its own repo; agents write that repo, so these settings stay here, out 
 lowercase letters, digits and `-`. Everything here is `risk:high` (it decides what a sandbox may
 reach), so it changes only by PR with your approval.
 
+`factory product add <product> --repo <owner>/<repo> --apply` writes the folder for you, after it
+checked the repo with the factory's GitHub account and set the labels (ADR-060, docs/SETUP.md §7).
+The tick and the panel run every product registered here: one whose `sandbox.env` doesn't load is left
+out and said in the tick's log, and two products can't share a main repo.
+
 ## `products/<product>/sandbox.env`
 
 Read by `scripts/sandbox.sh`, never run: only these keys are accepted, and their values are

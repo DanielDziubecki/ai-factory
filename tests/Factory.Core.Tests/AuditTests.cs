@@ -481,7 +481,7 @@ public sealed class AuditTests : IDisposable
     [Fact]
     public void The_woken_tick_runs_in_its_own_session_with_no_value_in_a_script()
     {
-        var start = TickWaker.Command(["/usr/bin/dotnet", "/f/Factory.Cli.dll"], "job-radar", "/home/dev/src/ai-factory", "/home/dev/.local/state/factory/tick.log");
+        var start = TickWaker.Command(["/usr/bin/dotnet", "/f/Factory.Cli.dll"], "/home/dev/src/ai-factory", "/home/dev/.local/state/factory/tick.log");
 
         Assert.Equal("setsid", start.FileName);
         var args = start.ArgumentList.ToList();
@@ -489,7 +489,7 @@ public sealed class AuditTests : IDisposable
         var script = args[3];
         Assert.DoesNotContain("job-radar", script, StringComparison.Ordinal);
         Assert.DoesNotContain("/home", script, StringComparison.Ordinal);
-        Assert.Equal(["sh", "/usr/bin/dotnet", "/f/Factory.Cli.dll", "tick", "--product", "job-radar", "--apply", "--started-by", "command", "--root", "/home/dev/src/ai-factory"],
+        Assert.Equal(["sh", "/usr/bin/dotnet", "/f/Factory.Cli.dll", "tick", "--all", "--apply", "--started-by", "command", "--root", "/home/dev/src/ai-factory"],
             args.Skip(4));
         Assert.Equal("/home/dev/.local/state/factory/tick.log", start.Environment[TickWaker.LogVariable]);
         Assert.False(start.UseShellExecute);
@@ -501,7 +501,7 @@ public sealed class AuditTests : IDisposable
         Environment.SetEnvironmentVariable(TickWaker.RunnerTrackingId, "github_1234");
         try
         {
-            var start = TickWaker.Command(["/opt/factory/Factory.Cli"], "p", "/r", "/l");
+            var start = TickWaker.Command(["/opt/factory/Factory.Cli"], "/r", "/l");
             Assert.False(start.Environment.ContainsKey(TickWaker.RunnerTrackingId));
         }
         finally

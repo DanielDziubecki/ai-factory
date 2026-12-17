@@ -8,7 +8,7 @@ namespace Factory.Core.Stages;
 /// to one tick at a time: when one already runs, the woken one does nothing and the running one sees
 /// the move at its next look at GitHub. The tick runs in its own session (`setsid -f`), with its
 /// output in the tick's log and no stdin, and without the Actions runner's tracking id, so the runner
-/// doesn't kill it when the command's job ends. No shell parses a value: the product, the root and
+/// doesn't kill it when the command's job ends. No shell parses a value: the root and
 /// the log path reach the tick as arguments and an environment variable.
 /// </summary>
 public static class TickWaker
@@ -27,9 +27,9 @@ public static class TickWaker
 
     /// <summary>
     /// The background tick: <paramref name="self"/> is how this CLI was started (its executable, and its
-    /// dll when that is `dotnet`), then `tick --product … --apply --started-by command --root …`.
+    /// dll when that is `dotnet`), then `tick --all --apply --started-by command --root …`: one tick runs every product (ADR-060), so a woken one never holds the lock for one product while the others wait.
     /// </summary>
-    public static ProcessStartInfo Command(IReadOnlyList<string> self, string product, string root, string log)
+    public static ProcessStartInfo Command(IReadOnlyList<string> self, string root, string log)
     {
         ArgumentNullException.ThrowIfNull(self);
         if (self.Count == 0)
@@ -48,7 +48,7 @@ public static class TickWaker
             start.ArgumentList.Add(arg);
         }
 
-        foreach (var arg in new[] { "tick", "--product", product, "--apply", "--started-by", EventLog.ByCommand, "--root", root })
+        foreach (var arg in new[] { "tick", "--all", "--apply", "--started-by", EventLog.ByCommand, "--root", root })
         {
             start.ArgumentList.Add(arg);
         }

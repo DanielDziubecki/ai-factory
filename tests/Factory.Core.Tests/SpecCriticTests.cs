@@ -338,7 +338,7 @@ public sealed class LoopBoundTests
         var paths = FactoryPaths.Discover(AppContext.BaseDirectory);
         var rules = TransitionRules.Load(paths);
 
-        Assert.Equal(["review_rounds", "spec_rounds"], rules.Bounds);
+        Assert.Equal(["plan_rounds", "review_rounds", "spec_rounds"], rules.Bounds);
         Assert.All(rules.Bounds, b => Assert.True(IssueStageTests.Loops.Rounds(b) > 0));
     }
 

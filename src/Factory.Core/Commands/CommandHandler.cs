@@ -97,15 +97,23 @@ public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> h
                 $"the issue isn't waiting for a human (status:{TransitionRules.NeedsHuman})", apply, cancellationToken);
         }
 
-        // a plan the factory posted: /approve builds it, /reject ends it like any other issue
+        // a plan the factory posted: /approve builds it, /reject ends it like any other issue; an
+        // idea's plan also takes /answer, which sends it back to the planner (ADR-061)
         if (plans?.Load(request.Repo, request.Issue) is { } plan)
         {
             switch (command.Kind)
             {
                 case CommandKind.Approve:
                     return await ApprovePlanAsync(request, command, plan, apply, cancellationToken);
+                case CommandKind.Answer when plan.Idea && plan.Built:
+                    return await RejectAsync(request, command, from,
+                        "an approval already started building this plan; /approve again finishes it, or /reject", apply, cancellationToken);
+                case CommandKind.Answer when plan.Idea:
+                    break;
                 case CommandKind.Answer or CommandKind.Pick:
-                    return await RejectAsync(request, command, from, "a plan takes /approve, or /reject with a reason", apply, cancellationToken);
+                    return await RejectAsync(request, command, from,
+                        plan.Idea ? "an idea's plan takes /approve, /answer with what to change, or /reject" : "a plan takes /approve, or /reject with a reason",
+                        apply, cancellationToken);
             }
         }
 
