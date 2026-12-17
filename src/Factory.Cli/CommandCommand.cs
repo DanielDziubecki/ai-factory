@@ -96,7 +96,7 @@ public static class CommandCommand
         if (TickWaker.ShouldWake(d.Status == CommandStatus.Applied, apply, o.ContainsKey("no-wake")))
         {
             var self = TickWaker.Self(Environment.ProcessPath ?? "dotnet", typeof(CommandCommand).Assembly.Location);
-            if (TickWaker.Wake(TickWaker.Command(self, product.Name, paths.Root, FactoryState.TickLogPath()), Console.Error))
+            if (TickWaker.Wake(TickWaker.Command(self, paths.Root, FactoryState.TickLogPath()), Console.Error))
             {
                 Console.Error.WriteLine("woke the tick");
             }

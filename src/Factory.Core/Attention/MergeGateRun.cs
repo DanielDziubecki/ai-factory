@@ -258,7 +258,7 @@ public sealed class MergeGateRun(IGh gh, IJev jev, AttentionConfig attention, Ri
 
         try
         {
-            await notifier.SendAsync(new Notification(title,
+            await notifier.SendAsync(new Notification($"{title} ({repo})",
                 HttpLangfuseReader.Cap(SecretMasker.Mask($"{repo}#{Num(issue)}: {reason}"), 900), Urgency.High,
                 Uri.TryCreate(url, UriKind.Absolute, out var link) ? link : null, ["merge"]), cancellationToken);
         }
