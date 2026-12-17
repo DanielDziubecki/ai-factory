@@ -60,6 +60,15 @@ public sealed record Revision(string Hash, IReadOnlyList<RevisionPart> Parts)
             ["loops"] = Get(budgets, "loops"),
         }))));
 
+        // ADR-063: a role with MCP servers also ran with their config and the pinned tools of factory/design
+        if (Get(role, "mcp") is List<object?> { Count: > 0 } mcp)
+        {
+            parts.Add(new RevisionPart("models.yml:mcp_servers", Sha(Canonical(mcp.Select(s => s?.ToString() ?? "")
+                .ToDictionary(s => s, s => Get(Map(models, "mcp_servers"), s), StringComparer.Ordinal)))));
+            parts.Add(File("design/package-lock.json", Path.Combine(paths.Root, "factory", "design", "package-lock.json")));
+            parts.Add(File("design/screenshot.mjs", Path.Combine(paths.Root, "factory", "design", "screenshot.mjs")));
+        }
+
         // the parts in their fixed order, one per line: the hash of the whole is the hash of this list
         var list = string.Concat(parts.Select(p => $"{p.Name} {p.Sha256}\n"));
         return new Revision(Sha(list), parts);
