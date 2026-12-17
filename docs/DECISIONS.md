@@ -1455,6 +1455,61 @@ Consequences: follow-ups go through the spec and development loops on their own.
 agent proposal moved to `planned` is picked the same way. Duplicate follow-ups for one issue are
 each picked; the refiner sees the other ticket and Daniel can `/reject` one.
 
+## ADR-060 One tick, one page and one set of brakes for every product — amends ADR-034, ADR-040, ADR-041, ADR-043
+
+Status: accepted (2026-12-17)
+
+Context: products are registered in `products/<name>/sandbox.env` and each has its own sandbox, but
+the tick, the panel and cron took one `--product job-radar`. Daniel is starting more products. A cron
+line per product would run one tick per product: they would fight over the one tick lock (a tick runs
+for hours while a developer works), or, with a lock each, every product would get its own
+`tick_parallel` and its own developer slot, so the VPS's load and the daily run limit's check (made
+before a stage starts, against the stages running in that process) would no longer hold across them.
+
+Decision:
+- `factory tick` without `--product` (or with `--all`) runs every registered product in one process,
+  under the one tick lock. `--product NAME` still runs one. Cron runs `tick --all --apply`, and a
+  command or an Apply wakes `tick --all` (ADR-041), so a woken tick never holds the lock for one
+  product while the others wait.
+- Each product has its own part of the loop: its human merges and scheduler, merge gate, deploy step
+  (ADR-062, one at a time per product, none while the product is paused), board, status repairs,
+  plan, journaled waits and stall pushes, as before for one. A product whose round
+  fails (GitHub unreadable, a broken config of its own) says so in the log, counts as a failure in the
+  exit code and tries again next round; the others go on. A registration that doesn't load, or that
+  names a main repo another product has (the repo is how events tell products apart), is left out
+  and said; the rest run. A different product goes first each round.
+- The brakes stay global: `tick_parallel` and every role's `tick_max` count the stages running on all
+  products (`TickState.Others`), the daily run limit counts every product's runs and running stages,
+  and the monthly budget and the failure-rate breaker read the whole event log, as they did. WIP
+  limits (`wip_refining`, `wip_in_dev`) stay per product, as `factory schedule --product` always
+  counted them; with several products the total in flight is bounded by `tick_parallel` and
+  `tick_max`. No limit in budgets.yml changes.
+- Daniel can pause one product from the panel: `control/paused-<product>` holds its new stages and its
+  scheduler, as the factory-wide `paused` does for all; its running stages finish. A stop names its
+  product (`control/stop-<product>-<n>`); a stop without one stops the run on that number only when a
+  single product has one. `running.json` names each stage's product.
+- `factory ui` without `--product` shows every product: what waits for Daniel across all repos, the
+  tickets in the board's status order, the agents, the events (with the factory-wide ones: a pause of
+  all of it is an event with an empty repo) and the tick log, each marked with its product, and a
+  switcher that narrows the page to one. Links are built from each row's own repo. A product's routes
+  live under `/api/p/<product>/` (pause, resume, an issue's run and stop, its chats), names checked
+  as `[a-z][a-z0-9-]`. The Host, Origin, token and CSP rules of ADR-043 and ADR-049 are unchanged.
+- The tick's log names the product: `P#N ` on a stage's lines, `P: ` on the tick's own lines about P.
+  The daily summary adds a line per product (runs, estimated cost, what waits); the merge gate's
+  pushes name the repo as the crash, stall and stage pushes already did.
+- `factory product add NAME --repo OWNER/NAME [--memory] [--disk] [--apply]` registers a product: with
+  the factory's GitHub account it checks that the repo exists under that name, has issues, isn't
+  archived and can be pushed to; sets labels.yml's labels there; writes `products/NAME/sandbox.env`
+  for a PR (risk:high, Daniel merges); and prints the sandbox's sudo step for Daniel. It runs no sudo
+  and, without `--apply`, changes nothing. Every value reaches gh as an argument and the file holds
+  checked values only.
+
+Consequences: one cron line serves every product, and a new product needs a merged registration, its
+sandbox and its board, nothing in cron. A busy product can take the developer slot for hours while
+another's development waits (one `tick_max` across products); a per-product slot would need its own
+ADR and budget. `factory status`, `schedule`, `board`, `merge-gate`, `stage` and `command` stay per
+product. The panel's old `/api/issues/N/...` routes are gone: the page and the server ship together.
+
 ## ADR-062 Deploys are code: Railway staging, smoke tests, production, health and rollback after every merge — resolves O-7
 
 Status: accepted (2026-12-17)

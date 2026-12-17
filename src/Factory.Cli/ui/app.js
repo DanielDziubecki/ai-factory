@@ -6,7 +6,8 @@ const token = document.querySelector('meta[name="factory-token"]').content;
 const $ = (id) => document.getElementById(id);
 let view = null;
 let tab = "events";
-let issueFilter = "";
+let issueFilter = "";   // "product#n", or "" for every issue
+let productFilter = localStorage.getItem("factory-product") || "";   // "" shows every product (ADR-060)
 const folds = new Map();   // key -> open, so a fold Daniel opened or closed stays so across the updates
 
 function el(tag, attrs, ...children) {
@@ -56,7 +57,14 @@ function hhmm(iso) {
 const usd = (n) => (n > 0 ? `$${n.toFixed(n < 1 ? 3 : 2)}` : "–");
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const shortModel = (m) => (m || "").split("/").pop();
-const issueUrl = (v, n) => `https://github.com/${v.repo}/issues/${n}`;
+// each product has its own repo (ADR-060): a link is built from the product the row names
+const repoOf = (v, product) => ((v.products || []).find((p) => p.name === product) || {}).repo || v.repo;
+const issueUrl = (v, product, n) => `https://github.com/${repoOf(v, product)}/issues/${n}`;
+const pp = (product) => `/api/p/${encodeURIComponent(product)}`;
+const many = (v) => (v.products || []).length > 1;
+/** The product a row belongs to, as a small tag, when the page shows more than one. */
+const tag = (v, product) => (many(v) && product ? el("span", { class: "prod" }, product) : null);
+
 
 function toast(text) {
   const t = el("div", { class: "toast", role: "status" }, text);
@@ -100,8 +108,10 @@ async function act(path, question) {
 function renderStatus(v) {
   const o = v.overall;
   const h = v.health;
-  $("repo").textContent = v.repo.split("/").pop();
-  $("repo").title = v.repo;
+  renderProducts(v);
+  const shown = (v.products || []).find((p) => p.name === productFilter);
+  $("repo").textContent = shown ? shown.name : many(v) ? "" : (v.repo || "").split("/").pop();
+  $("repo").title = shown ? shown.repo : v.repo || (v.products || []).map((p) => p.repo).join(", ");
   $("pill").textContent = o.state;
   $("pill").className = `pill ${o.state}`;
   $("status").className = `status card ${o.state}`;
@@ -120,11 +130,46 @@ function renderStatus(v) {
 
   const pause = $("pause");
   pause.hidden = false;
-  pause.textContent = v.paused ? "▶ Resume" : "⏸ Pause";
+  pause.textContent = v.paused ? "▶ Resume" : many(v) ? "⏸ Pause all" : "⏸ Pause";
   pause.className = v.paused ? "big primary" : "big danger";
   pause.onclick = () => v.paused
     ? act("/api/resume")
-    : act("/api/pause", "Pause the factory? The tick starts nothing new; the stages that run now finish.");
+    : act("/api/pause", "Pause the factory? The tick starts nothing new on any product; the stages that run now finish.");
+
+  // one product's own pause (ADR-060), when the page shows that product and there are several
+  const one = $("pause-product");
+  one.hidden = !shown || !many(v) || v.paused;
+  if (shown) {
+    one.textContent = shown.paused ? `▶ Resume ${shown.name}` : `⏸ Pause ${shown.name}`;
+    one.className = shown.paused ? "big primary" : "big";
+    one.onclick = () => shown.paused
+      ? act(`${pp(shown.name)}/resume`)
+      : act(`${pp(shown.name)}/pause`, `Pause ${shown.name}? The tick starts nothing new on it; the other products go on, and its running stages finish.`);
+  }
+}
+
+// ---- which product the page shows (ADR-060)
+
+function renderProducts(v) {
+  const products = v.products || [];
+  const select = $("product-filter");
+  select.hidden = products.length < 2;
+  if (productFilter && !products.some((p) => p.name === productFilter)) productFilter = "";
+  const label = (p) => `${p.name}${p.waits_for_you ? ` · ${p.waits_for_you} for you` : ""}${p.paused ? " · paused" : ""}${p.git_hub_error ? " · GitHub not read" : ""}`;
+  const options = [el("option", { value: "" }, `all products (${products.length})`), ...products.map((p) => el("option", { value: p.name }, label(p)))];
+  const key = options.map((o) => o.value + "=" + o.textContent).join("|");
+  if (select.dataset.key !== key) {
+    select.replaceChildren(...options);
+    select.dataset.key = key;
+  }
+  select.value = productFilter;
+}
+
+/** The view with only the chosen product's waits, tickets, runs and events; the factory-wide ones stay. */
+function narrowed(v) {
+  if (!productFilter) return v;
+  const mine = (x) => !x.product || x.product === productFilter;
+  return { ...v, waits_for_you: v.waits_for_you.filter(mine), pipeline: v.pipeline.filter(mine), agents: v.agents.filter(mine), events: v.events.filter(mine) };
 }
 
 // ---- what waits for Daniel: the link and the exact command
@@ -148,13 +193,13 @@ function renderYou(v) {
   const cards = items.map((w) => {
     const typed = w.hint.includes("/");
     return el("div", { class: "card wait" },
-      el("div", { class: "title" }, el("span", { class: "kind" }, w.kind), link(w.issue_url, `#${w.issue}`), " ", w.title),
+      el("div", { class: "title" }, el("span", { class: "kind" }, w.kind), tag(v, w.product), link(w.issue_url, `#${w.issue}`), " ", w.title),
       // the crux in two or three sentences, why it stopped and what you decide (ADR-052); text, never HTML
       w.summary ? el("p", { class: "brief" }, w.summary) : el("div", { class: "why" }, w.why),
       typed ? el("div", { class: "hint" }, "Comment on the issue with one of:") : null,
       el("div", { class: "do" }, commands(w.hint)),
       el("div", { class: "do" },
-        talkButton(w.issue, w.title, "big"),
+        talkButton(w.product, w.issue, w.title, "big"),
         link(w.issue_url, `Open issue #${w.issue} ↗`, "linkbtn"),
         w.pr ? link(w.pr_url, `Open PR #${w.pr} ↗`, "linkbtn") : null));
   });
@@ -190,11 +235,11 @@ function stream(tail, key) {
 }
 
 function agentCard(v, a, live) {
-  const key = `${a.issue}|${a.role}|${a.started}`;
+  const key = `${a.product}|${a.issue}|${a.role}|${a.started}`;
   return el("div", { class: live ? "card agent live" : "card agent" },
     el("div", { class: "head" },
       live ? el("span", { class: "dot", "aria-hidden": "true" }) : null,
-      el("strong", {}, a.issue ? link(issueUrl(v, a.issue), `#${a.issue}`) : null, " ", a.role),
+      el("strong", {}, tag(v, a.product), a.issue ? link(issueUrl(v, a.product, a.issue), `#${a.issue}`) : null, " ", a.role),
       el("span", { class: "meta" }, live ? `for ${a.minutes} min` : `${a.ended ? "done" : "cut off"} · ${a.minutes} min · ${hhmm(a.started)}`)),
     el("div", { class: "meta" }, `${shortModel(a.model)} · attempt ${a.attempt} · ${(a.tokens_in + a.tokens_out).toLocaleString()} tokens · ${usd(a.cost_usd)}`),
     a.last_tool ? el("div", { class: "tool" }, live ? "now: " : "last: ", a.last_tool) : null,
@@ -207,7 +252,7 @@ function renderAgents(v) {
   $("agents-count").textContent = String(live.length);
   const due = v.pipeline.filter((r) => r.state === "due");
   const idle = [el("div", { class: "empty" }, "No agent is running.",
-    due.length ? ` Next round: ${due.map((r) => `#${r.issue} ${r.why.split(" ")[0]}`).join(", ")}.` : "")];
+    due.length ? ` Next round: ${due.map((r) => `${many(v) ? r.product : ""}#${r.issue} ${r.why.split(" ")[0]}`).join(", ")}.` : "")];
   $("agents").replaceChildren(...(live.length ? live.map((a) => agentCard(v, a, true)) : idle));
   $("recent-sum").textContent = done.length ? `${done.length}, newest first` : "none yet";
   $("recent").replaceChildren(...(done.length ? done.map((a) => runRow(v, a)) : [el("div", { class: "empty" }, "No finished run yet.")]));
@@ -215,12 +260,12 @@ function renderAgents(v) {
 
 /** A finished run on one line; opening it shows its last tool call and what it did. */
 function runRow(v, a) {
-  const key = `${a.issue}|${a.role}|${a.started}`;
+  const key = `${a.product}|${a.issue}|${a.role}|${a.started}`;
   return fold(`run:${key}`, false, "run",
     [el("span", { class: "ts" }, hhmm(a.started)),
-      el("strong", {}, a.issue ? `#${a.issue} ` : "", a.role),
+      el("strong", {}, tag(v, a.product), a.issue ? `#${a.issue} ` : "", a.role),
       el("span", { class: a.ended ? "meta" : "meta warn" }, `${a.ended ? "done" : "cut off"} · ${a.minutes} min · ${usd(a.cost_usd)}`)],
-    el("div", { class: "meta" }, a.issue ? link(issueUrl(v, a.issue), `issue #${a.issue} ↗`) : null,
+    el("div", { class: "meta" }, a.issue ? link(issueUrl(v, a.product, a.issue), `issue #${a.issue} ↗`) : null,
       ` · ${shortModel(a.model)} · attempt ${a.attempt} · ${(a.tokens_in + a.tokens_out).toLocaleString()} tokens`),
     a.last_tool ? el("div", { class: "tool" }, "last: ", a.last_tool) : null,
     stream(a.tail, `run:${key}`));
@@ -233,7 +278,7 @@ const stateLabel = { running: "running", due: "next round", you: "waits for you"
 
 function ticket(v, r) {
   return el("div", { class: `ticket ${r.state}` },
-    el("div", { class: "title" }, el("span", { class: `badge ${r.state}` }, stateLabel[r.state] || r.state), " ",
+    el("div", { class: "title" }, el("span", { class: `badge ${r.state}` }, stateLabel[r.state] || r.state), " ", tag(v, r.product),
       link(r.issue_url, `#${r.issue}`), " ", r.title),
     (r.since || r.last)
       ? el("div", { class: "line" }, el("span", { class: "k" }, "in status "), r.since ? ago(r.since, v.now) : "–",
@@ -245,9 +290,9 @@ function ticket(v, r) {
         r.cost_usd > 0 ? el("span", { class: "meta" }, `spent ${usd(r.cost_usd)}`) : null)
       : null,
     el("div", { class: "actions" },
-      r.can_stop ? el("button", { type: "button", class: "danger", onclick: () => act(`/api/issues/${r.issue}/stop`, `Stop the ${r.role} run on #${r.issue}? It then waits until you run it again.`) }, "■ Stop") : null,
-      r.can_run ? el("button", { type: "button", title: "the tick runs it at its next round, past any pause or failed run", onclick: () => act(`/api/issues/${r.issue}/run`, `Run #${r.issue}'s stage at the tick's next round?`) }, "↻ Run now") : null,
-      talkButton(r.issue, r.title, "small")));
+      r.can_stop ? el("button", { type: "button", class: "danger", onclick: () => act(`${pp(r.product)}/issues/${r.issue}/stop`, `Stop the ${r.role} run on ${r.product}#${r.issue}? It then waits until you run it again.`) }, "■ Stop") : null,
+      r.can_run ? el("button", { type: "button", title: "the tick runs it at its next round, past any pause or failed run", onclick: () => act(`${pp(r.product)}/issues/${r.issue}/run`, `Run ${r.product}#${r.issue}'s stage at the tick's next round?`) }, "↻ Run now") : null,
+      talkButton(r.product, r.issue, r.title, "small")));
 }
 
 function renderBoard(v) {
@@ -269,14 +314,31 @@ function renderBoard(v) {
 
 // ---- logs, newest first, only while open
 
+/** An issue's key in the log filter: "product#n", so the same number in two products stays apart (ADR-060). */
+const issueKey = (product, n) => `${product || ""}#${n}`;
+
 function renderFilter(v) {
   const select = $("issue-filter");
-  const issues = [...new Set(v.pipeline.map((r) => r.issue).concat(v.events.map((e) => e.issue).filter((n) => n > 0)))].sort((a, b) => a - b);
-  const have = [...select.options].slice(1).map((o) => Number(o.value));
-  if (issues.join() !== have.join()) {
-    select.replaceChildren(el("option", { value: "" }, "all"), ...issues.map((n) => el("option", { value: String(n) }, `#${n}`)));
+  const keys = [...new Map(v.pipeline.map((r) => [issueKey(r.product, r.issue), r])
+    .concat(v.events.filter((e) => e.issue > 0).map((e) => [issueKey(e.product, e.issue), e])))]
+    .map(([k, x]) => ({ k, product: x.product || "", issue: x.issue }))
+    .sort((a, b) => a.product.localeCompare(b.product) || a.issue - b.issue);
+  const have = [...select.options].slice(1).map((o) => o.value);
+  if (keys.map((x) => x.k).join() !== have.join()) {
+    select.replaceChildren(el("option", { value: "" }, "all"), ...keys.map((x) => el("option", { value: x.k }, many(v) ? x.k : `#${x.issue}`)));
+    if (!keys.some((x) => x.k === issueFilter)) issueFilter = "";
     select.value = issueFilter;
   }
+}
+
+/** Whether a tick.log line is about the chosen product and issue: "P#N …" and "P: #N:" from a tick over every product, "#N …" from one product's tick. */
+function tickLineMatches(l) {
+  if (!issueFilter && !productFilter) return true;
+  const [product, n] = issueFilter ? issueFilter.split("#") : [productFilter, ""];
+  // a line no product marks is about the whole tick (or from a one-product tick): every product shows it
+  if (!n) return l.startsWith(`${product}#`) || l.startsWith(`${product}: `) || !(view.products || []).some((p) => l.startsWith(`${p.name}#`) || l.startsWith(`${p.name}: `));
+  return l.startsWith(`${product}#${n} `) || l.startsWith(`${product}: #${n}:`) || l.startsWith(`${product}: #${n} `)
+    || (!many(view) && (l.startsWith(`#${n} `) || l.includes(`#${n}:`)));
 }
 
 function renderLog(v) {
@@ -285,14 +347,14 @@ function renderLog(v) {
   let rows;
   if (tab === "events") {
     rows = v.events
-      .filter((e) => !issueFilter || String(e.issue) === issueFilter)
+      .filter((e) => !issueFilter || issueKey(e.product, e.issue) === issueFilter)
       .map((e) => el("div", { class: "ev" },
         el("span", { class: "ts" }, hhmm(e.ts)),
-        el("span", { class: /crash|needs_human|fail|stopped/.test(e.outcome) ? "what bad" : "what" }, e.issue ? `#${e.issue} ` : "", e.text || `${e.stage} ${e.outcome}`),
+        el("span", { class: /crash|needs_human|fail|stopped/.test(e.outcome) ? "what bad" : "what" }, tag(v, e.product), e.issue ? `#${e.issue} ` : "", e.text || `${e.stage} ${e.outcome}`),
         (e.detail || e.langfuse_url) ? el("span", { class: "detail" }, e.detail || "", " ", link(e.langfuse_url, "trace ↗")) : null));
   } else {
     rows = [...v.tick_log].reverse()
-      .filter((l) => !issueFilter || l.startsWith(`#${issueFilter} `) || l.includes(`#${issueFilter}:`) || l.includes(`#${issueFilter} `))
+      .filter(tickLineMatches)
       .map((l) => el("div", { class: /error|failed|crash/i.test(l) ? "tl bad" : "tl" }, l));
   }
   $("log").replaceChildren(...(rows.length ? rows : [el("div", { class: "empty" }, "nothing")]));
@@ -333,17 +395,18 @@ function render(v) {
   // the page is rebuilt every two seconds: a box Daniel scrolled keeps its place
   const scrolled = new Map([...document.querySelectorAll("[data-scroll]")].map((n) => [n.dataset.scroll, n.scrollTop]));
   renderStatus(v);
-  renderYou(v);
-  renderAgents(v);
-  renderBoard(v);
-  // the log is most of the page: rebuild it only when its events or tick lines changed
-  const logKey = JSON.stringify([v.events, v.tick_log]);
-  if (logKey !== lastLogKey) { lastLogKey = logKey; renderLog(v); }
+  const n = narrowed(v);   // the chosen product only, or all of them (ADR-060)
+  renderYou(n);
+  renderAgents(n);
+  renderBoard(n);
+  // the log is most of the page: rebuild it only when its events or tick lines, or the products shown, changed
+  const logKey = JSON.stringify([n.events, v.tick_log, productFilter]);
+  if (logKey !== lastLogKey) { lastLogKey = logKey; renderLog(n); }
   renderHealth(v);
   if (chatIssue) {
     // a chat opened from the address (#chat-N) before the first update gets its title and link now
-    if (!$("chat-name").textContent) $("chat-name").textContent = (v.pipeline.find((r) => r.issue === chatIssue) || {}).title || "";
-    if (!$("chat-issue").querySelector("a")) $("chat-issue").replaceChildren(link(issueUrl(v, chatIssue), `#${chatIssue}`));
+    if (!$("chat-name").textContent) $("chat-name").textContent = (v.pipeline.find((r) => r.product === chatProduct && r.issue === chatIssue) || {}).title || "";
+    if (!$("chat-issue").querySelector("a")) $("chat-issue").replaceChildren(link(issueUrl(v, chatProduct, chatIssue), `${many(v) ? chatProduct : ""}#${chatIssue}`));
     const reads = $("chat-facts").textContent.split(" · the agent reads ")[1];
     $("chat-facts").textContent = chatFacts() + (reads ? ` · the agent reads ${reads}` : "");
   }
@@ -354,12 +417,18 @@ for (const b of document.querySelectorAll(".tab")) {
   b.addEventListener("click", () => {
     tab = b.dataset.tab;
     document.querySelectorAll(".tab").forEach((t) => { t.classList.toggle("active", t === b); t.setAttribute("aria-selected", String(t === b)); });
-    if (view) renderLog(view);
+    if (view) renderLog(narrowed(view));
   });
 }
 document.querySelector('.tab[data-tab="events"]').classList.add("active");
-$("issue-filter").addEventListener("change", (e) => { issueFilter = e.target.value; if (view) renderLog(view); });
-$("logs-box").addEventListener("toggle", () => { if (view) renderLog(view); });
+$("issue-filter").addEventListener("change", (e) => { issueFilter = e.target.value; if (view) renderLog(narrowed(view)); });
+$("product-filter").addEventListener("change", (e) => {
+  productFilter = e.target.value;
+  issueFilter = "";
+  localStorage.setItem("factory-product", productFilter);
+  if (view) render(view);
+});
+$("logs-box").addEventListener("toggle", () => { if (view) renderLog(narrowed(view)); });
 
 const stream_ = new EventSource("/api/stream");
 stream_.onmessage = (m) => {
@@ -378,6 +447,8 @@ stream_.onerror = () => {
 // Everything in it is model or GitHub text too: textContent only, never HTML.
 
 let chatIssue = 0;
+let chatProduct = "";   // the chat is one product's issue (ADR-060)
+const chatPath = (product, issue) => `${pp(product)}/issues/${issue}/chat`;
 let chatFollow = null;   // the EventSource of a running turn
 
 async function post(path, body) {
@@ -402,15 +473,15 @@ function rich(text) {
         : document.createTextNode(part));
 }
 
-function talkButton(issue, title, cls) {
-  return el("button", { type: "button", class: `talk ${cls || ""}`, title: "talk this issue through with an agent and decide together", onclick: () => openChat(issue, title) }, "💬 Talk it through");
+function talkButton(product, issue, title, cls) {
+  return el("button", { type: "button", class: `talk ${cls || ""}`, title: "talk this issue through with an agent and decide together", onclick: () => openChat(product, issue, title) }, "💬 Talk it through");
 }
 
 function chatFacts() {
   const v = view;
   if (!v || !chatIssue) return "";
-  const row = v.pipeline.find((r) => r.issue === chatIssue);
-  const wait = v.waits_for_you.find((w) => w.issue === chatIssue);
+  const row = v.pipeline.find((r) => r.product === chatProduct && r.issue === chatIssue);
+  const wait = v.waits_for_you.find((w) => w.product === chatProduct && w.issue === chatIssue);
   const parts = [];
   if (row) parts.push(`status:${row.status}`);
   if (wait && wait.hint.includes("/")) parts.push(`takes ${wait.hint.replace(/ \(.*?\)/g, "")}`);
@@ -418,19 +489,22 @@ function chatFacts() {
   return parts.join(" · ");
 }
 
-function openChat(issue, title) {
+function openChat(product, issue, title) {
   chatIssue = issue;
-  $("chat-issue").replaceChildren(view ? link(issueUrl(view, issue), `#${issue}`) || `#${issue}` : `#${issue}`);
+  chatProduct = product;
+  const name = `${view && many(view) ? product : ""}#${issue}`;
+  $("chat-issue").replaceChildren(view ? link(issueUrl(view, product, issue), name) || name : name);
   $("chat-name").textContent = title || "";
   $("chat-facts").textContent = chatFacts();
   $("chat").hidden = false;
-  if (location.hash !== `#chat-${issue}`) history.replaceState(null, "", `#chat-${issue}`);
+  if (location.hash !== `#chat-${product}-${issue}`) history.replaceState(null, "", `#chat-${product}-${issue}`);
   loadChat();
   setTimeout(() => $("chat-input").focus(), 50);
 }
 
 function closeChat() {
   chatIssue = 0;
+  chatProduct = "";
   if (chatFollow) { chatFollow.close(); chatFollow = null; }
   $("chat").hidden = true;
   history.replaceState(null, "", location.pathname);
@@ -438,19 +512,20 @@ function closeChat() {
 
 async function loadChat() {
   const issue = chatIssue;
+  const product = chatProduct;
   if (!issue) return;
   try {
-    const res = await fetch(`/api/issues/${issue}/chat`);
+    const res = await fetch(chatPath(product, issue));
     const chat = await res.json();
-    if (issue !== chatIssue) return;
+    if (issue !== chatIssue || product !== chatProduct) return;
     renderChat(chat);
-    if (chat.running) follow(issue);
+    if (chat.running) follow(product, issue);
   } catch (e) {
     $("chat-log").replaceChildren(el("div", { class: "empty" }, `could not load the chat: ${e}`));
   }
 }
 
-function proposalCard(issue, m, running) {
+function proposalCard(product, issue, m, running) {
   const p = m.proposal;
   const applied = m.applied;
   return el("div", { class: applied ? "proposal done" : "proposal" },
@@ -462,7 +537,7 @@ function proposalCard(issue, m, running) {
       : p.open
         ? el("div", { class: "actions" },
           el("button", { type: "button", class: "primary big", disabled: !!running, title: running ? "the agent is still answering: apply when it has" : "",
-            onclick: (e) => applyProposal(issue, p, e.currentTarget) }, "✓ Apply"),
+            onclick: (e) => applyProposal(product, issue, p, e.currentTarget) }, "✓ Apply"),
           el("button", { type: "button", onclick: () => { $("chat-input").value = "Not quite: "; $("chat-input").focus(); } }, "Change it"))
         : null);
 }
@@ -485,7 +560,7 @@ function renderChat(chat) {
       m.text ? rich(m.text) : (m.error ? "" : "…"),
       m.error ? el("span", { class: "err" }, m.error) : null,
       el("span", { class: "meta" }, `${hhmm(m.ts)}${m.cost_usd ? " · " + usd(m.cost_usd) : ""}`)));
-    if (m.proposal) nodes.push(proposalCard(chat.issue, m, chat.running));
+    if (m.proposal) nodes.push(proposalCard(chatProduct, chat.issue, m, chat.running));
   }
   if (chat.running) nodes.push(el("div", { id: "chat-live", class: "msg agent live" }, el("span", { class: "meta" }, "the agent is reading…")));
   $("chat-log").replaceChildren(...nodes);
@@ -494,13 +569,13 @@ function renderChat(chat) {
 }
 
 /** Follows a running turn: what the agent has said so far, and the file it reads now. */
-function follow(issue) {
+function follow(product, issue) {
   if (chatFollow) chatFollow.close();
   $("chat-send").disabled = true;
-  const source = new EventSource(`/api/issues/${issue}/chat/stream`);
+  const source = new EventSource(`${chatPath(product, issue)}/stream`);
   chatFollow = source;
   source.onmessage = (m) => {
-    if (issue !== chatIssue) { source.close(); return; }
+    if (issue !== chatIssue || product !== chatProduct) { source.close(); return; }
     const s = JSON.parse(m.data);
     let live = $("chat-live");
     if (!live) {
@@ -526,25 +601,26 @@ function follow(issue) {
 async function sendChat(e) {
   e.preventDefault();
   const issue = chatIssue;
+  const product = chatProduct;
   const text = $("chat-input").value.trim();
   if (!issue || !text) return;
   $("chat-send").disabled = true;
   try {
-    await post(`/api/issues/${issue}/chat`, { message: text });
+    await post(chatPath(product, issue), { message: text });
     $("chat-input").value = "";
     await loadChat();
-    follow(issue);
+    follow(product, issue);
   } catch (err) {
     alert(`not sent: ${err.message}`);
     $("chat-send").disabled = false;
   }
 }
 
-async function applyProposal(issue, p, button) {
+async function applyProposal(product, issue, p, button) {
   // the button is the decision: no dialog (the proposal and its command are on screen); one press only
   if (button) button.disabled = true;
   try {
-    const r = await post(`/api/issues/${issue}/chat/apply`, { proposal: p.id });
+    const r = await post(`${chatPath(product, issue)}/apply`, { proposal: p.id });
     toast(r.to ? `applied: status:${r.from} → status:${r.to}` : `applied ${r.done}`);
   } catch (err) {
     alert(err.message);
@@ -563,7 +639,7 @@ $("chat-input").addEventListener("keydown", (e) => {
 $("chat-close").addEventListener("click", closeChat);
 $("chat-new").addEventListener("click", async () => {
   if (!chatIssue || !confirm(`Start #${chatIssue}'s chat over? The old one is kept on the server.`)) return;
-  try { await post(`/api/issues/${chatIssue}/chat/new`); } catch (err) { alert(err.message); }
+  try { await post(`${chatPath(chatProduct, chatIssue)}/new`); } catch (err) { alert(err.message); }
   loadChat();
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("chat").hidden) closeChat(); });
@@ -576,6 +652,6 @@ document.addEventListener("click", (e) => {
   closeChat();
 });
 {
-  const m = /^#chat-(\d+)$/.exec(location.hash);
-  if (m) openChat(Number(m[1]), "");
+  const m = /^#chat-([a-z][a-z0-9-]{1,30})-(\d+)$/.exec(location.hash);
+  if (m) openChat(m[1], Number(m[2]), "");
 }
