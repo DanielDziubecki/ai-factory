@@ -372,7 +372,7 @@ public sealed class FrictionFilerTests : IDisposable
 
     public void Dispose() => Directory.Delete(_tmp, recursive: true);
 
-    private sealed class FakeGh : IGh
+    private sealed class FakeGh(int labelExit = 0) : IGh
     {
         public List<(IReadOnlyList<string> Args, string? Stdin)> Calls { get; } = [];
 
@@ -381,7 +381,8 @@ public sealed class FrictionFilerTests : IDisposable
             Calls.Add((args, stdin));
             var result = args[1] switch
             {
-                "create" => new AgentResult(0, "https://github.com/o/factory/issues/41\n", "", false, TimeSpan.Zero),
+                "create" when args.Contains("--label") => new AgentResult(labelExit, labelExit == 0 ? "https://github.com/o/factory/issues/41\n" : "", "could not add label", false, TimeSpan.Zero),
+                "create" => new AgentResult(0, "https://github.com/o/factory/issues/42\n", "", false, TimeSpan.Zero),
                 _ => new AgentResult(0, "", "", false, TimeSpan.Zero),
             };
             return Task.FromResult(result);
@@ -398,7 +399,7 @@ public sealed class FrictionFilerTests : IDisposable
     }
 
     [Fact]
-    public async Task A_new_finding_opens_an_unlabelled_issue_with_its_body_on_stdin_and_an_event()
+    public async Task A_new_finding_opens_a_labelled_issue_with_its_body_on_stdin_and_an_event()
     {
         var gh = new FakeGh();
         var (filer, events) = Filer(gh);
@@ -408,11 +409,24 @@ public sealed class FrictionFilerTests : IDisposable
         Assert.Equal([41], opened);
         var (args, stdin) = Assert.Single(gh.Calls);
         Assert.Equal(["issue", "create", "--repo", "DanielDziubecki/ai-factory"], args.Take(4));
-        Assert.DoesNotContain("--label", args);   // the factory's account has no role in its own repo to label with (ADR-057)
+        Assert.Contains("friction", args);
         Assert.DoesNotContain(args, a => a.Contains("factory-friction", StringComparison.Ordinal));   // the body never goes as an argument
         Assert.Contains("fingerprint=\"rounds-out:reviewer\"", stdin, StringComparison.Ordinal);
         var e = Assert.Single(new Notify.EventReader(events.Path).All());
         Assert.Equal((FrictionIssues.OpenedOutcome, Detectors.JudgeStage, 41), (e["outcome"]!.ToString(), e["stage"]!.ToString(), e["issue"]!.GetValue<int>()));
+    }
+
+    [Fact]
+    public async Task Without_the_right_to_label_the_issue_still_opens()
+    {
+        var gh = new FakeGh(labelExit: 1);
+        var (filer, _) = Filer(gh);
+
+        var opened = await filer.ApplyAsync([new FrictionStep(Finding("a"), FrictionAction.Open, null, 1, null)], FrictionDetectorTests.Now, CancellationToken.None);
+
+        Assert.Equal([42], opened);
+        Assert.Equal(2, gh.Calls.Count);
+        Assert.DoesNotContain("--label", gh.Calls[1].Args);
     }
 
     [Fact]
@@ -446,19 +460,18 @@ public sealed class FrictionConfigTests
     {
         var c = FrictionConfig.Parse(Shipped());
         Assert.Equal("DanielDziubecki/ai-factory", c.Repo);
-        Assert.Equal("ddagents-ai/ai-factory", c.Ops.HeadRepo);   // a fork: the factory's account gets no role in its own repo
+        Assert.Contains("risk:high", c.Ops.Labels);
+        Assert.Equal("", c.Ops.HeadRepo);   // write access for now; the fork path below is the fallback
         Assert.All(c.Detectors.All().Values, d => Assert.True(d!.MinCount >= 1));
     }
 
     [Theory]
-    [InlineData("  head_repo: ddagents-ai/ai-factory", "  head_repo: DanielDziubecki/ai-factory")]
-    [InlineData("  head_repo: ddagents-ai/ai-factory", "  head_repo: \"\"")]
-    [InlineData("  branch_prefix: factory-ops/", "  branch_prefix: factory-ops/\n  labels: [risk:high]")]
+    [InlineData("  labels: [risk:high, factory-ops]", "  labels: [factory-ops]")]
     [InlineData("  stage_failure: {min_count: 3}", "  stage_failure: {min_count: 0}")]
     [InlineData("window_days: 7", "window_days: 0")]
     [InlineData("repo: DanielDziubecki/ai-factory", "repo: ai-factory")]
     [InlineData("  eval_k: 3", "  eval_k: 0")]
-    [InlineData("  head_repo: ddagents-ai/ai-factory", "  head_repo: \"not a repo\"")]
+    [InlineData("  head_repo: \"\"", "  head_repo: \"not a repo\"")]
     [InlineData("evidence_max: 12", "evidence_max: 12\nsurprise: true")]
     public void A_config_that_asks_for_less_fails_loading(string from, string to)
     {
@@ -466,6 +479,10 @@ public sealed class FrictionConfigTests
         Assert.Contains(from, yaml, StringComparison.Ordinal);
         Assert.ThrowsAny<Exception>(() => FrictionConfig.Parse(yaml.Replace(from, to, StringComparison.Ordinal)));
     }
+
+    [Fact]
+    public void A_fork_for_the_branches_loads_too() =>
+        Assert.Equal("ddagents-ai/ai-factory", FrictionConfig.Parse(Shipped().Replace("  head_repo: \"\"", "  head_repo: ddagents-ai/ai-factory", StringComparison.Ordinal)).Ops.HeadRepo);
 
     [Fact]
     public void The_shipped_budgets_cap_the_judge_and_factory_ops()
@@ -787,7 +804,7 @@ public sealed class OpsMarkdownTests
     {
         var body = OpsMarkdown.PrBody(Proposal(), "o/factory", 12, "stage-failure:refiner:timeout", new GuardVerdict([], []), [], "t1");
 
-        Assert.StartsWith("**[risk:high]**", body, StringComparison.Ordinal);
+        Assert.StartsWith("**[risk:high]**", body, StringComparison.Ordinal);   // labels are extra: the title and the top say it
         Assert.Equal("[risk:high] factory-ops: Fix the refiner", OpsMarkdown.PrTitle(Proposal(), new GuardVerdict([], [])));
 
         Assert.Contains("risk:high", body, StringComparison.Ordinal);
@@ -802,7 +819,7 @@ public sealed class OpsMarkdownTests
         var refused = new GuardVerdict([], [new RefusedEdit(new("factory/config/budgets.yml", "a", "b"), "a brake")]);
         var body = OpsMarkdown.PrBody(Proposal(new BrakeQuestion("factory/config/budgets.yml", "Raise it?", "```` loosens a timeout")), "o/factory", 12, "x", refused, [], null);
 
-        Assert.StartsWith("**[risk:high][touches-brake]**", body, StringComparison.Ordinal);   // no labels: the title and the top say it
+        Assert.StartsWith("**[risk:high][touches-brake]**", body, StringComparison.Ordinal);
         Assert.InRange(body.IndexOf(OpsMarkdown.Warning, StringComparison.Ordinal), 1, body.IndexOf("Proposed by", StringComparison.Ordinal));
         Assert.StartsWith("[risk:high][touches-brake] factory-ops: ", OpsMarkdown.PrTitle(Proposal(), refused), StringComparison.Ordinal);
         Assert.StartsWith("[risk:high][touches-brake] ", OpsMarkdown.PrTitle(Proposal(new BrakeQuestion("a", "b", "c")), new GuardVerdict([], [])), StringComparison.Ordinal);

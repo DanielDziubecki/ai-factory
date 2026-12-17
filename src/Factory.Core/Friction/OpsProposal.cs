@@ -205,7 +205,7 @@ public static class OpsMarkdown
         ArgumentNullException.ThrowIfNull(guard);
         ArgumentNullException.ThrowIfNull(needs);
         var sb = new StringBuilder();
-        sb.AppendLine(CultureInfo.InvariantCulture, $"**{Tags(p, guard)}** (no labels: the factory's account sets none here; Daniel may add them by hand)").AppendLine();
+        sb.AppendLine(CultureInfo.InvariantCulture, $"**{Tags(p, guard)}** (also as labels where the account may set them; nothing depends on those)").AppendLine();
         if (TouchesBrake(p, guard))
         {
             sb.AppendLine(Warning).AppendLine();
