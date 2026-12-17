@@ -44,3 +44,15 @@ refuses "it needs a product" t_no_product
 
 t_unknown_product() { bash "$ROOT/scripts/setup-railway.sh" no-such-product --check >/dev/null 2>&1 </dev/null; }
 refuses "a product without deploy.yml is refused" t_unknown_product
+
+t_clean_paste() { [ "$(sr clean_token $'\e[200~'"  $FAKE_TOKEN"$'\r '$'\e[201~')" = "$FAKE_TOKEN" ]; }
+check "a pasted token loses the terminal's paste markers, CR and spaces" t_clean_paste
+t_clean_keeps_inner() { ! sr valid_token "$(sr clean_token "${FAKE_TOKEN} x")"; }
+check "cleaning keeps a space inside the token, so it is still refused" t_clean_keeps_inner
+t_problem_hides_token() {
+    local p; p="$(sr token_problem "${FAKE_TOKEN}_x")"
+    [[ "$p" == *"38 characters"* && "$p" == *"symbols other than '-': _"* && "$p" != *"$FAKE_TOKEN"* && "$p" != *0000* ]]
+}
+check "the reason names the length and the stray symbol, never the token" t_problem_hides_token
+t_problem_short() { [[ "$(sr token_problem abc)" == "3 characters (a token has 20 to 100)" ]]; }
+check "a short value is described by its length" t_problem_short
