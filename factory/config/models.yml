@@ -57,12 +57,38 @@ roles:
   reviewer:      {provider: codex,  prompt: reviewer.md,    schema: review.schema.json,       budget: review, input: pr, tools: read_only, tick: true}    # must differ from developer (ADR-030)
   prod_triage:   {provider: claude, prompt: prod-triage.md, schema: triage.schema.json,       budget: triage, input: issue}
   issue_chat:    {provider: claude, prompt: issue-chat.md,  schema: chat-proposal.schema.json, budget: chat, input: issue, tools: read_only}   # `factory ui`'s issue chat: talks an issue through with Daniel, proposes one command (ADR-054)
+  ux_designer:   {provider: claude, prompt: ux-designer.md, schema: design.schema.json, budget: design, input: issue, tools: designer, workspace: design, mcp: [awwwards], tick: true, tick_max: 1}   # drafts the screens of an area:ui ticket for Daniel's approval (ADR-063)
 
 # Tool sets per stage, in Pi's tool names. A role names one with `tools:`; without it Pi runs with
 # --no-tools. With the claude-code provider Pi runs the tools itself, inside the sandbox.
 tools:
   read_only: [read, grep, find, ls]
   developer: [read, grep, find, ls, edit, write, bash]   # bash: inside the sandbox (allowlisted network, no credentials)
+  designer: [read, grep, find, ls, write, edit]           # writes the mockup's HTML and CSS; runs nothing (ADR-063)
+
+# MCP servers (ADR-063): only a role with `workspace: design` may name one in `mcp:`. Before each run of
+# such a role the executor installs factory/design/package-lock.json into the sandbox (`npm ci`, exact
+# versions, no install scripts) and writes these servers into the agent's ~/.pi/agent/mcp.json; Pi loads
+# its MCP support for that role only (`--extension builtin:mcp`; every other role gets `--no-mcp`), and
+# the model sees only the `tools` listed here. Everything a server returns is untrusted web content.
+# awwwards: awwwards-mcp (MIT), its lookup tools only: they read www.awwwards.com and
+# assets.awwwards.com (products/<p>/allowlist.txt). Its browser and URL tools (capture_live_site,
+# analyze_stack, audit_url, …) take any URL with no private-network block, so they are never listed.
+mcp_servers:
+  awwwards:
+    command: /usr/bin/node
+    args: [/home/agent/design-tools/node_modules/awwwards-mcp/dist/cli.js]
+    description: "Awwwards: award-winning websites, their palettes, type and techniques, for design inspiration"
+    env:
+      AWWWARDS_CACHE_DIR: /home/agent/.cache/awwwards-mcp
+      AWWWARDS_MCP_MAX_RESPONSE_BYTES: "1500000"
+      # no pictures: the server labels every thumbnail image/jpeg, PNGs too, and Claude refuses a
+      # mislabelled image (the first designer run, 2026-12-17); a 1-byte cap makes each download fail,
+      # which the server turns into a text-only site card (palette, type, tags, techniques)
+      AWWWARDS_MCP_IMAGE_MAX_BYTES: "1"
+      NODE_NO_WARNINGS: "1"
+    tools: [search_sites, get_site_details, get_site_elements, search_elements, get_element, list_categories]
+    fresh: [/home/agent/.cache/awwwards-mcp/images]   # cached pictures would skip the cap
 
 # How the executor checks a developer's work before it leaves the sandbox (ADR-026). A change that
 # touches a protected path is never pushed: a workflow on a pushed branch runs on GitHub, and could

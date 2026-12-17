@@ -70,6 +70,45 @@ public sealed class EventReader(string path)
     }
 
     /// <summary>
+    /// The design decision of an issue (ADR-063), from the factory's own moves: Daniel approved a design
+    /// when the issue left needs-human for <c>ready</c> while the escalation had come from <c>design</c>,
+    /// and the design he approved is the commit recorded with that move into needs-human (null when the
+    /// designer had asked a question instead, and Daniel approved going on without one). A later move
+    /// into <c>design</c> (changes asked, or the scheduler again) undoes the approval.
+    /// </summary>
+    public DesignDecision? DesignOf(string repo, int issue)
+    {
+        DesignDecision? approved = null;
+        JsonObject? escalation = null;
+        foreach (var e in All().Where(e =>
+            e["repo"]?.ToString() == repo
+            && e["issue"] is JsonValue n && n.TryGetValue<int>(out var number) && number == issue
+            && e["to_status"] is JsonValue))
+        {
+            var from = e["from_status"]?.ToString();
+            var to = e["to_status"]?.ToString();
+            if (to == DesignStatus)
+            {
+                approved = null;
+            }
+
+            if (to == "needs-human")
+            {
+                escalation = e;
+            }
+            else if (from == "needs-human" && to == "ready" && escalation?["from_status"]?.ToString() == DesignStatus)
+            {
+                approved = new DesignDecision(escalation["head_sha"]?.ToString() is { Length: 40 } sha ? sha : null);
+            }
+        }
+
+        return approved;
+    }
+
+    /// <summary>The status a ticket's design is drafted in (labels.yml, ADR-063).</summary>
+    public const string DesignStatus = "design";
+
+    /// <summary>
     /// How often the issue made the move <paramref name="from"/> → <paramref name="to"/> since a
     /// human last took it out of needs-human: the rounds a loop has used. A human's answer starts
     /// the count again; the loop's earlier rounds were already shown to them.
@@ -109,3 +148,6 @@ public sealed class EventReader(string path)
         limit <= 0 || Since(new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero))
             .Count(e => e["model"] is JsonValue && e["outcome"]?.ToString() != "budget_exceeded" && !IsWait(e)) < limit;
 }
+
+/// <summary>Daniel approved the ticket's design (ADR-063); <c>Commit</c> is the design he saw, or null when he went on without one.</summary>
+public sealed record DesignDecision(string? Commit);
