@@ -5,7 +5,7 @@
 | Component | Runs where | Responsibility |
 | --- | --- | --- |
 | GitHub (public repos, ADR-014; private evals repo) | GitHub | System of record: issues = tickets, labels = state, PRs = deliverables, Projects = board |
-| Factory runner | VPS, self-hosted GitHub Actions runner (label `factory`) | Runs `factory tick` from cron every two minutes (stages, ADR-023, ADR-034), `factory-tick.yml` by hand, and `factory-commands.yml` on comments |
+| Factory runner | VPS, self-hosted GitHub Actions runner (label `factory`) | Runs `factory tick --all` from cron every two minutes for every registered product (stages, ADR-023, ADR-034, ADR-060), `factory-tick.yml` by hand, and `factory-commands.yml` on comments |
 | Stage executor (`factory stage`, Phase 2 step 1) | VPS, outside every sandbox, as the factory's user (ADR-017) | Loads role prompt, schema and config; runs the model work inside the product's sandbox (`incus exec … pi -p`); validates the output; writes the event log and the Langfuse trace; moves the label |
 | Agent harness | VPS, inside the product's Incus sandbox (ADR-011) | Pi headless (`pi -p --mode json`) with the `claude-code` and `openai-codex` providers on Daniel's subscriptions (ADR-010); Locus for develop/review/iterate (O-5) |
 | Network allowlist | VPS (tinyproxy + Incus ACL) | Sandboxes reach only allowlisted hosts (ADR-011) |
@@ -96,7 +96,10 @@ Cap: `budgets.yml: proposals_per_day`.
   tickets and their dependencies come from the factory's plan records, never from issue text,
   so an issue the factory didn't create from a plan is never picked. Each move is an event
   (`stage: schedule`). Without `--apply` it only shows what it would do.
-* `factory tick` (ADR-023, ADR-032, ADR-034) drives the loop. From cron every two minutes it first moves the issues
+* `factory tick` (ADR-023, ADR-032, ADR-034) drives the loop. One tick runs every product registered in `products/` (ADR-060): each has its own
+  part of the loop, and one product's failure or pause leaves the others running, while
+  `tick_parallel`, `tick_max`, the daily run limit, the monthly budget and the failure-rate breaker count
+  across all of them. From cron every two minutes it first moves the issues
   whose factory PR a human merged to `merged`, then runs the scheduler, then the role that leaves
   each open issue's status (roles marked `tick: true` in `models.yml`): refiner on `refining`,
   spec critic on `critique`, reviewer on `in-review`, and developer on `in-dev`. The developer has
@@ -277,7 +280,7 @@ command posted while one runs and another waits cancels the waiting one.
 
 | Question | Where |
 | --- | --- |
-| All of it in one place, and pause, run now, stop | `factory ui` on the VPS through an SSH tunnel or the tailnet (ADR-043, ADR-049) |
+| All of it in one place, and pause, run now, stop | `factory ui` on the VPS through an SSH tunnel or the tailnet (ADR-043, ADR-049; every product, with a switcher, ADR-060) |
 | What does this issue need from me, and what do I decide? | `factory ui`: Talk it through, then Apply (ADR-054) |
 | What is happening right now? | GitHub Projects board grouped by `status:*` |
 | What is the agent doing this minute? | `factory watch` on the VPS (Pi's events per run, live) |

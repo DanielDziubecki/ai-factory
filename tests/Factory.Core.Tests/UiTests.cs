@@ -166,8 +166,58 @@ public sealed class FactoryControlTests : IDisposable
         Control.RequestStop(12);
         Control.RequestStop(9);
         Control.RequestStop(12);
-        Assert.Equal([9, 12], Control.TakeStops());
+        Assert.Equal([new StopRequest("", 9), new StopRequest("", 12)], Control.TakeStops());
         Assert.Empty(Control.TakeStops());
+    }
+
+    [Fact]
+    public void A_stop_names_its_product_and_products_with_dashes_keep_them()
+    {
+        Control.RequestStop("job-radar", 12);
+        Control.RequestStop("shop", 12);
+        Control.RequestStop(3);
+        Assert.Equal([new StopRequest("", 3), new StopRequest("job-radar", 12), new StopRequest("shop", 12)], Control.TakeStops());
+        Assert.Throws<ArgumentException>(() => Control.RequestStop("../x", 1));
+    }
+
+    [Fact]
+    public void A_stop_file_with_a_bad_product_name_is_dropped()
+    {
+        Directory.CreateDirectory(Control.Directory);
+        File.WriteAllText(Path.Combine(Control.Directory, "stop-Shop-4"), "");
+        File.WriteAllText(Path.Combine(Control.Directory, "stop-x-4"), "");   // one letter: no product name
+        Assert.Empty(Control.TakeStops());
+    }
+
+    [Fact]
+    public void A_product_pause_holds_that_product_only_and_the_factory_pause_holds_all()
+    {
+        Assert.False(Control.PausedFor("job-radar"));
+        Control.Pause("job-radar");
+        Assert.True(Control.ProductPaused("job-radar"));
+        Assert.True(Control.PausedFor("job-radar"));
+        Assert.False(Control.PausedFor("shop"));
+        Assert.False(Control.Paused);
+
+        Control.Pause();
+        Assert.True(Control.PausedFor("shop"));
+        Assert.False(Control.ProductPaused("shop"));
+
+        Control.Resume();
+        Control.Resume("job-radar");
+        Assert.False(Control.PausedFor("job-radar"));
+        Assert.Throws<ArgumentException>(() => Control.Pause("../etc"));
+    }
+
+    [Fact]
+    public void The_running_list_carries_each_stages_product_and_an_old_file_reads_as_none()
+    {
+        var since = new DateTimeOffset(2026, 12, 14, 10, 0, 0, TimeSpan.Zero);
+        Control.WriteRunning([new RunningStage(9, "developer", since, "job-radar"), new RunningStage(9, "refiner", since, "shop")]);
+        Assert.Equal([new RunningStage(9, "developer", since, "job-radar"), new RunningStage(9, "refiner", since, "shop")], Control.ReadRunning());
+
+        File.WriteAllText(Path.Combine(Control.Directory, "running.json"), """[{"issue":4,"role":"reviewer","since":"2026-12-14T10:00:00+00:00"}]""");
+        Assert.Equal([new RunningStage(4, "reviewer", since)], Control.ReadRunning());
     }
 
     [Fact]

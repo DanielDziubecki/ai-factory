@@ -9,26 +9,30 @@ using Factory.Core.Ui;
 namespace Factory.Cli;
 
 /// <summary>
-/// factory tick --product NAME [--repo OWNER/NAME] [--apply] [--started-by tick|command] [--root DIR]
+/// factory tick [--all | --product NAME [--repo OWNER/NAME]] [--apply] [--started-by tick|command] [--root DIR]
 ///
-/// The pipeline for every open issue of the product (ADR-023), as a loop (ADR-034): first the
-/// issues whose factory PR a human merged move to merged (ADR-032), then the scheduler
-/// (planned → refining, ready → in-dev), then each role models.yml marks `tick: true` on the issues
-/// in a status it moves from (src/Factory.Core/Stages/Tick), each run as
-/// `factory stage ROLE --issue N --post`. Stages on different issues run at once, up to
-/// budgets.yml rate_limits.tick_parallel; when one ends, and every minute while any runs, the tick
-/// looks at GitHub again and starts what is next, so an issue goes on to its next stage at once.
-/// It ends when nothing runs and nothing can start. One tick at a time (a lock file); it stops at
-/// the daily run limit without a notification per issue. Without --apply it only shows what it
-/// would do, once. Cron on the VPS calls it every two minutes; a call while a tick runs does nothing.
+/// The pipeline for every open issue of every registered product (ADR-023, ADR-060), as a loop
+/// (ADR-034): for each product, first the issues whose factory PR a human merged move to merged
+/// (ADR-032), then the scheduler (planned → refining, ready → in-dev), then each role models.yml
+/// marks `tick: true` on the issues in a status it moves from (src/Factory.Core/Stages/Tick), each
+/// run as `factory stage ROLE --product P --issue N --post`. Stages on different issues run at once,
+/// up to budgets.yml rate_limits.tick_parallel across all products; when one ends, and every minute
+/// while any runs, the tick looks at GitHub again and starts what is next, so an issue goes on to its
+/// next stage at once. It ends when nothing runs and nothing can start. One tick at a time (a lock
+/// file), whichever products it runs; it stops at the daily run limit without a notification per
+/// issue. Without --apply it only shows what it would do, once. Cron on the VPS calls it every two
+/// minutes; a call while a tick runs does nothing.
+/// Without --product (or with --all) it runs every product in products/; --product runs one. Each
+/// product has its own state in the loop: a product whose GitHub can't be read, or that Daniel paused
+/// from `factory ui`, waits, and the others go on (ADR-060). The global brakes hold across all of
+/// them: the daily run limit, the monthly budget and the failure-rate breaker (ADR-040).
 /// Each round, for a product attention.yml lets merge without Daniel, Jev's merge gate runs on the
-/// approved PRs (`factory merge-gate`, ADR-035). The monthly budget and the failure-rate breaker
-/// hold new stages, and an issue stuck in one status pushes once (ADR-040, src/Factory.Core/Stages/Brakes).
+/// approved PRs (`factory merge-gate`, ADR-035). An issue stuck in one status pushes once.
 /// When issues wait in merged and the product has an enabled deploy.yml, the deploy step (ADR-062,
-/// `factory deploy`) runs beside the stages, one at a time: staging, smoke tests, production, health.
+/// `factory deploy`) runs beside the stages, one at a time per product: staging, smoke tests, production, health.
 /// With --apply, each lasting wait the plan gives goes into the event log once per reason (ADR-041);
 /// each stage it starts gets its own job id, shared by all that stage's events.
-/// Exit 0, or 1 when a stage failed (the stage itself notified).
+/// Exit 0, or 1 when a stage, a product's round or a registration failed (a stage notifies itself).
 /// </summary>
 public static class TickCommand
 {
@@ -44,14 +48,43 @@ public static class TickCommand
     /// <summary>A stage the tick runs: its role, start, the token that stops it alone, and its exit code.</summary>
     private sealed record Running(string Role, DateTimeOffset Since, CancellationTokenSource Stop, Task<int> Run);
 
+    /// <summary>One product's own part of the loop (ADR-060): what it ran, what waits, whether its board needs a sync.</summary>
+    private sealed class Lane(ProductRegistration product, CrashLog crashes)
+    {
+        public ProductRegistration Product { get; } = product;
+        public string Name => Product.Name;
+        public string Repo => Product.MainRepo;
+        public CrashLog Crashes { get; } = crashes;
+        public HashSet<int> Waiting { get; } = [];
+        public Dictionary<int, string> RanAt { get; } = [];
+        public bool Changed { get; set; } = true;
+        public bool First { get; set; } = true;
+        public bool AnyRan { get; set; }
+        public bool PauseSaid { get; set; }
+        public bool Failed { get; set; }
+
+        /// <summary>The product's deploy step running beside the stages (ADR-062), one at a time.</summary>
+        public Task<bool>? Deploying { get; set; }
+    }
+
+    /// <summary>What every product's round shares: the config, the clients, the brakes and the stages running on any product.</summary>
+    private sealed record Shared(
+        FactoryPaths Paths, string Root, TransitionRules Rules, ModelsConfig Models, BudgetsConfig Budgets, GhCli Gh, string Login,
+        BoardSync Board, EventLog Events, string StartedBy, IssueLines Output, FactoryControl Control, TickBrakes Brakes,
+        bool Apply, bool NameProducts, int Parallel, TimeSpan RetryAfter, Dictionary<(string Product, int Issue), Running> Running)
+    {
+        public bool LimitReached { get; set; }
+    }
+
     public static async Task<int> RunAsync(Dictionary<string, string> o, CancellationToken cancellationToken)
     {
         var root = Path.GetFullPath(o.GetValueOrDefault("root", Directory.GetCurrentDirectory()));
         var paths = FactoryPaths.Discover(root);
-        var product = ProductRegistration.Load(paths, Program.Require(o, "product"));
-        if (o.TryGetValue("repo", out var given) && !product.IsMainRepo(given))
+        var (products, broken) = Products(paths, o);
+        if (products.Count == 0)
         {
-            throw new ArgumentException($"--repo isn't the main repo in products/{product.Name}/sandbox.env");
+            Console.WriteLine("no product is registered (products/README.md); this tick does nothing");
+            return broken == 0 ? 0 : 1;
         }
 
         var apply = o.ContainsKey("apply");
@@ -71,18 +104,9 @@ public static class TickCommand
         // ADR-041: the tick's own events say who started it; a tick a command woke says so
         var startedBy = EventLog.Starter(o.GetValueOrDefault("started-by"), EventLog.ByTick);
         var events = new EventLog(FactoryState.EventsPath()).For(null, startedBy);
-        var repo = product.MainRepo;
-        var board = new BoardSync(gh, tokens.Login);
-        var parallel = Math.Max(1, budgets.RateLimits.TickParallel);
-        var retryAfter = TimeSpan.FromMinutes(budgets.RateLimits.RetryAfterMinutes > 0 ? budgets.RateLimits.RetryAfterMinutes : 30);
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         var notifier = FactoryState.Notifier(http, Console.Error);
-        var crashes = new CrashLog(events, notifier, repo);
-        var brakes = new TickBrakes(budgets, new BrakeLedger(FactoryState.BrakesPath()), notifier, Console.Error);
-        string? holding = null;
-
-        // stages that run at once write to one log: each line names its issue
-        var output = IssueLines.Install();
+        var retryAfter = TimeSpan.FromMinutes(budgets.RateLimits.RetryAfterMinutes > 0 ? budgets.RateLimits.RetryAfterMinutes : 30);
 
         // Daniel's pause from `factory ui` (ADR-043): nothing new starts, not even the scheduler's moves
         var control = new FactoryControl(FactoryState.ControlPath());
@@ -92,16 +116,16 @@ public static class TickCommand
             return 0;
         }
 
-        var running = new Dictionary<int, Running>();
-        var waiting = new HashSet<int>();
-        var ranAt = new Dictionary<int, string>();
-        var failed = 0;
-        var first = true;
-        var changed = true;
-        var anyRan = false;
-        Task<bool>? deploying = null;
-        var limitReached = false;
+        // stages that run at once write to one log: each line names its issue, and its product when the tick runs them all
+        var s = new Shared(paths, root, rules, models, budgets, gh, tokens.Login, new BoardSync(gh, tokens.Login), events, startedBy,
+            IssueLines.Install(), control, new TickBrakes(budgets, new BrakeLedger(FactoryState.BrakesPath()), notifier, Console.Error),
+            apply, NameProducts: !o.ContainsKey("product"), Math.Max(1, budgets.RateLimits.TickParallel), retryAfter, []);
+        var lanes = products.Select(p => new Lane(p, new CrashLog(events, notifier, p.MainRepo))).ToList();
+        var stageStatuses = Tick.StageStatuses(rules, models);
+        string? holding = null;
+        var failed = broken;
         var pauseSaid = false;
+        var round = 0;
         while (true)
         {
             if (apply && control.Paused)
@@ -112,145 +136,72 @@ public static class TickCommand
                     pauseSaid = true;
                 }
 
-                if (running.Count == 0)
+                if (s.Running.Count == 0)
                 {
                     break;
                 }
 
-                await WaitAsync(running, control, events, repo, cancellationToken);
-                failed += Collect(running, waiting, ref changed);
+                await WaitAsync(s, lanes, cancellationToken);
+                failed += Collect(s.Running, lanes);
                 continue;
             }
 
             pauseSaid = false;
-            // ADR-047: an issue a stage started outside this tick runs on is as busy as one of the tick's own
-            var elsewhere = IssueLock.Held(FactoryState.IssueLocksPath(), repo, running.Keys.ToHashSet());
-            changed |= await MoveAsync(gh, rules, events, budgets, repo, apply, running.Keys.Concat(elsewhere).ToHashSet(), tokens.Login, cancellationToken);
-            changed |= await MergeGateAsync(paths, product, apply, cancellationToken);
-            // ADR-062: the deploy step runs beside the stages, one at a time; its moves reach the board next round
-            if (deploying is { IsCompleted: true })
+            // the spending and failure-rate brakes (ADR-040) count every product's events: one answer per round
+            var hold = await HoldAsync(s.Brakes, new EventReader(events.Path).All(), apply, cancellationToken);
+            var due = false;
+            // a different product goes first each round, so a busy one doesn't always take the free slots
+            for (var i = 0; i < lanes.Count; i++)
             {
-                changed |= await deploying;
-                deploying = null;
+                var lane = lanes[(i + round) % lanes.Count];
+                using var mark = s.NameProducts ? s.Output.ForProduct(lane.Name) : null;
+                try
+                {
+                    due |= await RoundAsync(s, lane, stageStatuses, hold, cancellationToken);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or IOException or FormatException
+                    or ArgumentException or KeyNotFoundException or System.Text.Json.JsonException or System.ComponentModel.Win32Exception)
+                {
+                    // one product's failure is its own: the others go on, and this one tries again next round (ADR-060)
+                    Console.Error.WriteLine($"this round failed, the other products go on: {SecretMasker.Mask(ex.Message)}");
+                    lane.Failed = true;
+                }
             }
 
-            if (apply)
-            {
-                deploying ??= Task.Run(() => DeployCommand.TickAsync(paths, product, apply, cancellationToken), cancellationToken);
-            }
-            else if (first)
-            {
-                await DeployCommand.TickAsync(paths, product, apply, cancellationToken);
-            }
-
-            if (changed)
-            {
-                // the board shows the moves before a long stage runs, and every move after it (ADR-033)
-                await SyncBoardAsync(board, product, rules, apply, cancellationToken);
-                changed = false;
-            }
-
-            var issues = await OpenIssuesAsync(gh, repo, cancellationToken);
-            if (await RepairAsync(gh, rules, events, repo, [.. issues.Where(i => !running.ContainsKey(i.Number) && !elsewhere.Contains(i.Number))], apply, cancellationToken) && apply)
-            {
-                issues = await OpenIssuesAsync(gh, repo, cancellationToken);
-                changed = true;
-            }
-
-            var state = new TickState(running.ToDictionary(r => r.Key, r => r.Value.Role), ranAt, apply ? parallel : int.MaxValue) { RetryAfter = retryAfter, Elsewhere = elsewhere };
-            var steps = Tick.Plan(repo, issues, rules, models, new EventReader(events.Path), state);
-            var hold = await BrakesAsync(brakes, repo, issues, Tick.StageStatuses(rules, models), new EventReader(events.Path).All(), first, apply, cancellationToken);
-            if (hold is not null && hold != holding && steps.Any(s => s.Role is not null))
+            if (hold is not null && hold != holding && due)
             {
                 Console.WriteLine($"nothing new starts: {hold}");
                 holding = hold;
             }
 
-            if (apply)
-            {
-                // ADR-041: a lasting wait goes into the event log once per reason, not every round
-                Tick.Journal(events, repo, steps);
-            }
-
-            if (first)
-            {
-                if (steps.Count == 0)
-                {
-                    Console.WriteLine("no open issue waits for a stage");
-                }
-
-                foreach (var wait in steps.Where(s => s.Role is null))
-                {
-                    Console.WriteLine($"#{Num(wait.Issue)}: waits, {wait.Reason}");
-                }
-            }
-
-            if (!apply)
-            {
-                foreach (var step in steps.Where(s => s.Role is not null))
-                {
-                    Console.WriteLine($"#{Num(step.Issue)}: would run {step.Role} ({step.Reason})");
-                }
-
-                if (steps.Any(s => s.Role is not null))
-                {
-                    Console.Error.WriteLine("nothing ran; --apply runs them");
-                }
-
-                break;
-            }
-
-            // a held brake (ADR-040) starts nothing new; the stages already running finish
-            foreach (var step in steps.Where(s => s.Role is not null && hold is null))
-            {
-                // checked here as well as in the stage: at the limit the stage would notify once per issue, every tick;
-                // the running stages count as runs already, so starting them all at once can't pass the limit
-                var limit = budgets.RateLimits.StageRunsPerDay;
-                if (limit > 0 && !new EventReader(events.Path).WithinDailyRuns(limit - running.Count, DateTimeOffset.UtcNow))
-                {
-                    if (!limitReached)
-                    {
-                        Console.WriteLine($"the daily limit of {Num(limit)} stage runs (budgets.yml rate_limits.stage_runs_per_day) is reached; the rest waits for tomorrow");
-                        limitReached = true;
-                    }
-
-                    break;
-                }
-
-                var role = step.Role!;
-                Console.WriteLine($"#{Num(step.Issue)}: running {role} ({step.Reason})");
-                ranAt[step.Issue] = issues.First(i => i.Number == step.Issue).Statuses.Single();
-                var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                running[step.Issue] = new Running(role, DateTimeOffset.UtcNow, stop,
-                    RunStageAsync(output, crashes, events, repo, root, product.Name, step.Issue, role, startedBy, stop.Token));
-                anyRan = true;
-            }
-
-            if (running.Count == 0)
+            if (!apply || s.Running.Count == 0)
             {
                 break;
             }
 
-            control.WriteRunning(running.Select(r => new RunningStage(r.Key, r.Value.Role, r.Value.Since)));
-            if (await WaitAsync(running, control, events, repo, cancellationToken))
+            control.WriteRunning(s.Running.Select(r => new RunningStage(r.Key.Issue, r.Value.Role, r.Value.Since, r.Key.Product)));
+            if (await WaitAsync(s, lanes, cancellationToken))
             {
                 // a stage that asked to wait (a review waiting for CI, ADR-036) may run again a minute later
-                foreach (var issue in waiting)
+                foreach (var lane in lanes)
                 {
-                    ranAt.Remove(issue);
-                }
+                    foreach (var issue in lane.Waiting)
+                    {
+                        lane.RanAt.Remove(issue);
+                    }
 
-                waiting.Clear();
+                    lane.Waiting.Clear();
+                }
             }
 
-            failed += Collect(running, waiting, ref changed);
-            first = false;
+            failed += Collect(s.Running, lanes);
+            round++;
         }
 
         // a deploy still running holds this tick, and so the next one, until it ends: one deploy at a time
-        if (deploying is not null && await deploying)
+        foreach (var lane in lanes.Where(l => l.Deploying is not null))
         {
-            anyRan = true;
+            lane.AnyRan |= await lane.Deploying!;
         }
 
         if (apply)
@@ -258,36 +209,215 @@ public static class TickCommand
             control.WriteRunning([]);
         }
 
-        if (anyRan)
+        foreach (var lane in lanes.Where(l => l.AnyRan))
         {
-            await SyncBoardAsync(board, product, rules, apply, cancellationToken);
+            using var mark = s.NameProducts ? s.Output.ForProduct(lane.Name) : null;
+            await SyncBoardAsync(s.Board, lane.Product, rules, apply, cancellationToken);
         }
 
+        failed += lanes.Count(l => l.Failed);
         return failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// The products this tick runs: the one --product names, or every registered one (ADR-060), and how
+    /// many registrations it had to leave out (each said on stderr).
+    /// </summary>
+    private static (IReadOnlyList<ProductRegistration> Products, int Broken) Products(FactoryPaths paths, Dictionary<string, string> o)
+    {
+        if (o.TryGetValue("product", out var name))
+        {
+            if (o.ContainsKey("all"))
+            {
+                throw new ArgumentException("--all and --product exclude each other");
+            }
+
+            var product = ProductRegistration.Load(paths, name);
+            if (o.TryGetValue("repo", out var given) && !product.IsMainRepo(given))
+            {
+                throw new ArgumentException($"--repo isn't the main repo in products/{product.Name}/sandbox.env");
+            }
+
+            return ([product], 0);
+        }
+
+        if (o.ContainsKey("repo"))
+        {
+            throw new ArgumentException("--repo goes with --product");
+        }
+
+        var broken = 0;
+        var all = ProductRegistration.All(paths, error =>
+        {
+            Console.Error.WriteLine("tick: " + error);
+            broken++;
+        });
+        return (all, broken);
+    }
+
+    /// <summary>
+    /// One product's round: its merges and scheduler, its merge gate and board, its status repairs, then
+    /// its plan, and with --apply the stages it may start now. True when any of its issues has a stage due.
+    /// </summary>
+    private static async Task<bool> RoundAsync(Shared s, Lane lane, IReadOnlySet<string> stageStatuses, string? hold, CancellationToken cancellationToken)
+    {
+        // Daniel's pause of this product alone (ADR-060): as the factory's pause, for its issues only
+        if (s.Apply && s.Control.ProductPaused(lane.Name))
+        {
+            if (!lane.PauseSaid)
+            {
+                Console.WriteLine($"{lane.Name} is paused (factory ui): nothing new starts on it; its running stages finish");
+                lane.PauseSaid = true;
+            }
+
+            return false;
+        }
+
+        lane.PauseSaid = false;
+        var repo = lane.Repo;
+        var mine = s.Running.Where(r => r.Key.Product == lane.Name).ToDictionary(r => r.Key.Issue, r => r.Value);
+        // ADR-047: an issue a stage started outside this tick runs on is as busy as one of the tick's own
+        var elsewhere = IssueLock.Held(FactoryState.IssueLocksPath(), repo, mine.Keys.ToHashSet());
+        lane.Changed |= await MoveAsync(s.Gh, s.Rules, s.Events, s.Budgets, repo, s.Apply, mine.Keys.Concat(elsewhere).ToHashSet(), s.Login, cancellationToken);
+        lane.Changed |= await MergeGateAsync(s.Paths, lane.Product, s.Apply, cancellationToken);
+        // ADR-062: the deploy step runs beside the stages, one at a time per product; its moves reach the board next round
+        if (lane.Deploying is { IsCompleted: true })
+        {
+            lane.Changed |= await lane.Deploying;
+            lane.Deploying = null;
+        }
+
+        if (s.Apply)
+        {
+            lane.Deploying ??= Task.Run(() => DeployCommand.TickAsync(s.Paths, lane.Product, s.Apply, cancellationToken), cancellationToken);
+        }
+        else if (lane.First)
+        {
+            await DeployCommand.TickAsync(s.Paths, lane.Product, s.Apply, cancellationToken);
+        }
+
+        if (lane.Changed)
+        {
+            // the board shows the moves before a long stage runs, and every move after it (ADR-033)
+            await SyncBoardAsync(s.Board, lane.Product, s.Rules, s.Apply, cancellationToken);
+            lane.Changed = false;
+        }
+
+        var issues = await OpenIssuesAsync(s.Gh, repo, cancellationToken);
+        if (await RepairAsync(s.Gh, s.Rules, s.Events, repo, [.. issues.Where(i => !mine.ContainsKey(i.Number) && !elsewhere.Contains(i.Number))], s.Apply, cancellationToken) && s.Apply)
+        {
+            issues = await OpenIssuesAsync(s.Gh, repo, cancellationToken);
+            lane.Changed = true;
+        }
+
+        var state = new TickState(mine.ToDictionary(r => r.Key, r => r.Value.Role), lane.RanAt, s.Apply ? s.Parallel : int.MaxValue)
+        {
+            RetryAfter = s.RetryAfter,
+            Elsewhere = elsewhere,
+            // tick_parallel and tick_max hold across every product (ADR-060)
+            Others = [.. s.Running.Where(r => r.Key.Product != lane.Name).Select(r => r.Value.Role)],
+        };
+        var steps = Tick.Plan(repo, issues, s.Rules, s.Models, new EventReader(s.Events.Path), state);
+        if (lane.First)
+        {
+            await StallsAsync(s.Brakes, repo, issues, stageStatuses, new EventReader(s.Events.Path).All(), s.Apply, cancellationToken);
+        }
+
+        if (s.Apply)
+        {
+            // ADR-041: a lasting wait goes into the event log once per reason, not every round
+            Tick.Journal(s.Events, repo, steps);
+        }
+
+        if (lane.First)
+        {
+            if (steps.Count == 0)
+            {
+                Console.WriteLine("no open issue waits for a stage");
+            }
+
+            foreach (var wait in steps.Where(w => w.Role is null))
+            {
+                Console.WriteLine($"#{Num(wait.Issue)}: waits, {wait.Reason}");
+            }
+        }
+
+        lane.First = false;
+        var due = steps.Any(w => w.Role is not null);
+        if (!s.Apply)
+        {
+            foreach (var step in steps.Where(w => w.Role is not null))
+            {
+                Console.WriteLine($"#{Num(step.Issue)}: would run {step.Role} ({step.Reason})");
+            }
+
+            if (due)
+            {
+                Console.Error.WriteLine("nothing ran; --apply runs them");
+            }
+
+            return due;
+        }
+
+        // a held brake (ADR-040) starts nothing new; the stages already running finish
+        foreach (var step in steps.Where(w => w.Role is not null && hold is null))
+        {
+            // checked here as well as in the stage: at the limit the stage would notify once per issue, every tick;
+            // the running stages (of every product) count as runs already, so starting them all at once can't pass the limit
+            var limit = s.Budgets.RateLimits.StageRunsPerDay;
+            if (limit > 0 && !new EventReader(s.Events.Path).WithinDailyRuns(limit - s.Running.Count, DateTimeOffset.UtcNow))
+            {
+                if (!s.LimitReached)
+                {
+                    Console.WriteLine($"the daily limit of {Num(limit)} stage runs (budgets.yml rate_limits.stage_runs_per_day) is reached; the rest waits for tomorrow");
+                    s.LimitReached = true;
+                }
+
+                break;
+            }
+
+            var role = step.Role!;
+            Console.WriteLine($"#{Num(step.Issue)}: running {role} ({step.Reason})");
+            lane.RanAt[step.Issue] = issues.First(i => i.Number == step.Issue).Statuses.Single();
+            var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            s.Running[(lane.Name, step.Issue)] = new Running(role, DateTimeOffset.UtcNow, stop,
+                RunStageAsync(s, lane, step.Issue, role, stop.Token));
+            lane.AnyRan = true;
+        }
+
+        return due;
     }
 
     /// <summary>
     /// Waits until a stage ends or <see cref="Poll"/> passes, stopping meanwhile each stage a stop was
     /// asked for (ADR-043); true when the time passed. A stop for an issue nothing runs on is dropped,
-    /// so an old request can't stop a later run.
+    /// so an old request can't stop a later run; one that names no product stops the run on that issue
+    /// number only when a single product has one.
     /// </summary>
-    private static async Task<bool> WaitAsync(Dictionary<int, Running> running, FactoryControl control, EventLog events, string repo, CancellationToken cancellationToken)
+    private static async Task<bool> WaitAsync(Shared s, IReadOnlyList<Lane> lanes, CancellationToken cancellationToken)
     {
         var until = DateTimeOffset.UtcNow + Poll;
         while (true)
         {
             var nap = Task.Delay(StopCheck, cancellationToken);
-            var done = await Task.WhenAny(running.Values.Select(r => (Task)r.Run).Append(nap));
-            foreach (var issue in control.TakeStops())
+            var done = await Task.WhenAny(s.Running.Values.Select(r => (Task)r.Run).Append(nap));
+            foreach (var asked in s.Control.TakeStops())
             {
-                if (running.TryGetValue(issue, out var run))
+                var matches = s.Running.Where(r => r.Key.Issue == asked.Issue && (asked.Product.Length == 0 || r.Key.Product == asked.Product)).ToList();
+                var where = (asked.Product.Length > 0 ? asked.Product : lanes.Count == 1 ? "" : "?") + "#" + Num(asked.Issue);
+                if (matches.Count == 1)
                 {
-                    Console.WriteLine($"#{Num(issue)}: stopping {run.Role}, asked from the UI");
+                    var (key, run) = (matches[0].Key, matches[0].Value);
+                    Console.WriteLine($"{(s.NameProducts ? key.Product : "")}#{Num(key.Issue)}: stopping {run.Role}, asked from the UI");
                     await run.Stop.CancelAsync();
+                }
+                else if (matches.Count == 0)
+                {
+                    Console.WriteLine($"{where}: a stop from the UI, but nothing runs on it");
                 }
                 else
                 {
-                    Console.WriteLine($"#{Num(issue)}: a stop from the UI, but nothing runs on it");
+                    Console.WriteLine($"{where}: a stop from the UI that names no product, and {Num(matches.Count)} products run a stage on that issue number; nothing stopped");
                 }
             }
 
@@ -304,26 +434,27 @@ public static class TickCommand
     }
 
     /// <summary>Takes the stages that ended out of <paramref name="running"/>; the number that failed.</summary>
-    private static int Collect(Dictionary<int, Running> running, HashSet<int> waiting, ref bool changed)
+    private static int Collect(Dictionary<(string Product, int Issue), Running> running, IReadOnlyList<Lane> lanes)
     {
         var failed = 0;
-        foreach (var (issue, run) in running.Where(r => r.Value.Run.IsCompleted).ToList())
+        foreach (var (key, run) in running.Where(r => r.Value.Run.IsCompleted).ToList())
         {
-            running.Remove(issue);
+            running.Remove(key);
             run.Stop.Dispose();
+            var lane = lanes.First(l => l.Name == key.Product);
             // cancelled before it started: stopped; a stage that threw what the tick doesn't catch still ends the tick, as before
             var code = run.Run.IsCanceled ? Stopped : run.Run.GetAwaiter().GetResult();
             switch (code)
             {
                 case 0:
                 case Stopped:
-                    changed = true;
+                    lane.Changed = true;
                     break;
                 case StageCommand.Waits:
-                    waiting.Add(issue);
+                    lane.Waiting.Add(key.Issue);
                     break;
                 default:
-                    changed = true;
+                    lane.Changed = true;
                     failed++;
                     break;
             }
@@ -348,30 +479,37 @@ public static class TickCommand
             return false;
         }
     }
-
     /// <summary>
-    /// The spending, failure-rate and stall brakes (ADR-040): the stalls once per tick, then why no new
-    /// stage may start, or null. A failure is a line in the log: a broken brake file never stops the tick.
+    /// Why no new stage may start on any product (the spending and failure-rate brakes, ADR-040), or
+    /// null. A failure is a line in the log: a broken brake file never stops the tick.
     /// </summary>
-    private static async Task<string?> BrakesAsync(TickBrakes brakes, string repo, IReadOnlyList<OpenIssue> issues, IReadOnlySet<string> stageStatuses,
-        IReadOnlyList<System.Text.Json.Nodes.JsonObject> history, bool first, bool apply, CancellationToken cancellationToken)
+    private static async Task<string?> HoldAsync(TickBrakes brakes, IReadOnlyList<System.Text.Json.Nodes.JsonObject> history, bool apply, CancellationToken cancellationToken)
     {
         try
         {
-            if (first)
-            {
-                foreach (var stall in await brakes.StallsAsync(repo, issues, history, stageStatuses, apply, cancellationToken))
-                {
-                    Console.WriteLine($"#{Num(stall.Issue)}: stuck in status:{stall.Status} since {stall.Since.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC");
-                }
-            }
-
             return await brakes.HoldAsync(history, apply, cancellationToken);
         }
         catch (IOException ex)
         {
             Console.Error.WriteLine($"brakes: {ex.Message}");
             return null;
+        }
+    }
+
+    /// <summary>The stall brake (ADR-040) on one product's issues, once per tick; a failure is a line in the log.</summary>
+    private static async Task StallsAsync(TickBrakes brakes, string repo, IReadOnlyList<OpenIssue> issues, IReadOnlySet<string> stageStatuses,
+        IReadOnlyList<System.Text.Json.Nodes.JsonObject> history, bool apply, CancellationToken cancellationToken)
+    {
+        try
+        {
+            foreach (var stall in await brakes.StallsAsync(repo, issues, history, stageStatuses, apply, cancellationToken))
+            {
+                Console.WriteLine($"#{Num(stall.Issue)}: stuck in status:{stall.Status} since {stall.Since.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC");
+            }
+        }
+        catch (IOException ex)
+        {
+            Console.Error.WriteLine($"brakes: {ex.Message}");
         }
     }
 
@@ -435,11 +573,12 @@ public static class TickCommand
     }
 
     /// <summary>One stage on its own thread, its lines marked with the issue; its exit code, 1 when it threw.</summary>
-    private static Task<int> RunStageAsync(IssueLines output, CrashLog crashes, EventLog events, string repo, string root, string product, int issue, string role, string startedBy,
-        CancellationToken cancellationToken) =>
-        Task.Run(async () =>
+    private static Task<int> RunStageAsync(Shared s, Lane lane, int issue, string role, CancellationToken cancellationToken)
+    {
+        var (crashes, events, repo, root, product, startedBy) = (lane.Crashes, s.Events, lane.Repo, s.Root, lane.Name, s.StartedBy);
+        return Task.Run(async () =>
         {
-            using var mark = output.For(issue);
+            using var mark = s.Output.For(issue, s.NameProducts ? product : null);
             // one job id for the stage's events and, if it throws, its crash record (ADR-041)
             var job = EventLog.NewJobId();
             var stage = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -479,6 +618,7 @@ public static class TickCommand
                 return 1;
             }
         }, cancellationToken);
+    }
 
     /// <summary>The board only mirrors the labels: a failure is a line in the log, never a stopped tick.</summary>
     private static async Task SyncBoardAsync(BoardSync board, ProductRegistration product, TransitionRules rules, bool apply, CancellationToken cancellationToken)

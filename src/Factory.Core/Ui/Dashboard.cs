@@ -67,6 +67,12 @@ public sealed record DashboardLimits(int StageRunsPerDay, int TickParallel, doub
 public sealed record DashboardInput
 {
     public required string Repo { get; init; }
+
+    /// <summary>The product's name (ADR-060): every row, wait, run and event of the view carries it; "" when unnamed.</summary>
+    public string Product { get; init; } = "";
+
+    /// <summary>Daniel paused this product alone from the page (ADR-060).</summary>
+    public bool ProductPaused { get; init; }
     public required DateTimeOffset Now { get; init; }
     public required IReadOnlyList<StatusIssue> Issues { get; init; }
     public IReadOnlyList<OpenPr> Prs { get; init; } = [];
@@ -95,7 +101,7 @@ public sealed record DashboardInput
 /// Something that waits for Daniel. <see cref="Summary"/> is the crux in two or three sentences, why it
 /// stopped and what Daniel decides (ADR-052); <see cref="Why"/> is the short reason the work rows show.
 /// </summary>
-public sealed record WaitItem(int Issue, string Title, string Kind, string Why, string Hint, string IssueUrl, int? Pr, string? PrUrl, string Summary = "");
+public sealed record WaitItem(int Issue, string Title, string Kind, string Why, string Hint, string IssueUrl, int? Pr, string? PrUrl, string Summary = "", string Product = "");
 
 /// <summary>
 /// One open issue as a work row: <c>running</c> (a stage runs on it), <c>due</c> (the tick starts it
@@ -104,13 +110,13 @@ public sealed record WaitItem(int Issue, string Title, string Kind, string Why, 
 public sealed record PipelineRow(
     int Issue, string Title, string Status, string State, string Why, DateTimeOffset? Since, string? Role,
     string IssueUrl, int? Pr, string? PrUrl, string? LangfuseUrl, double CostUsd, bool CanRun, bool CanStop,
-    string? Last = null, DateTimeOffset? LastAt = null);
+    string? Last = null, DateTimeOffset? LastAt = null, string Product = "");
 
 public sealed record LiveRunView(
     int? Issue, string Role, string Model, int Attempt, DateTimeOffset? Started, double Minutes, string? LastTool,
-    long TokensIn, long TokensOut, double CostUsd, bool Running, bool Ended, IReadOnlyList<string> Tail);
+    long TokensIn, long TokensOut, double CostUsd, bool Running, bool Ended, IReadOnlyList<string> Tail, string Product = "");
 
-public sealed record EventRow(DateTimeOffset? Ts, int? Issue, string Stage, string Outcome, string Actor, string? Move, string? Detail, string? LangfuseUrl, string Text = "");
+public sealed record EventRow(DateTimeOffset? Ts, int? Issue, string Stage, string Outcome, string Actor, string? Move, string? Detail, string? LangfuseUrl, string Text = "", string Product = "");
 
 /// <summary>
 /// The factory at a glance, the page's first line: <c>paused</c> (Daniel paused it), <c>blocked</c>
@@ -130,6 +136,9 @@ public sealed record DashboardView(
 {
     /// <summary>The product's last deploy (ADR-062), or null when it has none.</summary>
     public DeployView? Deploy { get; init; }
+
+    /// <summary>The products the view shows (ADR-060), for the page's switcher.</summary>
+    public IReadOnlyList<ProductView> Products { get; init; } = [];
 }
 
 /// <summary>
@@ -137,6 +146,9 @@ public sealed record DashboardView(
 /// before), <c>error</c> (Railway or the sandbox failed) or <c>rollback_failed</c> (production may be broken; Daniel's).
 /// </summary>
 public sealed record DeployView(string Sha, string State, string Phase, DateTimeOffset? At, IReadOnlyList<int> Issues, int? BugIssue, string? BugUrl, string Text);
+
+/// <summary>One product on the page (ADR-060): its repo, whether Daniel paused it, what of it waits for him, its tickets, and what went wrong reading its GitHub.</summary>
+public sealed record ProductView(string Name, string Repo, bool Paused, int WaitsForYou, int Tickets, string? GitHubError);
 
 /// <summary>
 /// What `factory ui` shows (ADR-043), from GitHub's open issues and PRs, the event log, the tick's
@@ -193,7 +205,7 @@ public static class Dashboard
             var last = events.LastOrDefault(e => !IsNoise(e));
             var (state, why) = run is not null ? ("running", $"{run.Role} runs, for {StatusReport.Span(input.Now - run.Since)}")
                 : you is not null ? ("you", you.Why)
-                : step?.Role is { } role ? ("due", input.Paused ? $"{role} starts once the factory is resumed" : $"{role} starts at the next round ({step.Reason})")
+                : step?.Role is { } role ? ("due", input.Paused ? $"{role} starts once the factory is resumed" : input.ProductPaused ? $"{role} starts once {input.Product} is resumed" : $"{role} starts at the next round ({step.Reason})")
                 : ("waiting", step is not null ? Clean(step.Reason, TextMax) : Idle(status));
             rows.Add(new PipelineRow(
                 issue.Number, title, status, state, why,
@@ -206,7 +218,8 @@ public static class Dashboard
                 CanRun: run is null && step is not null && issue.Statuses.Count == 1,
                 CanStop: run is not null,
                 Last: last is null ? null : Say(last),
-                LastAt: last is null ? null : Ts(last)));
+                LastAt: last is null ? null : Ts(last),
+                Product: input.Product));
         }
 
         // a closed issue still in a status the work goes on from: the tick reads open issues only, so
@@ -241,7 +254,7 @@ public static class Dashboard
                 var live = !r.Ended && (r.Issue is { } n && running.ContainsKey(n) || input.Now - r.LastWrite < Quiet);
                 return new LiveRunView(r.Issue, r.Role, r.Model, r.Attempt, r.Started,
                     Math.Round(((live ? input.Now : r.LastWrite) - r.Started!.Value).TotalMinutes, 1),
-                    r.LastTool, r.TokensIn, r.TokensOut, Math.Round(r.CostUsd, 4), live, r.Ended, r.Tail);
+                    r.LastTool, r.TokensIn, r.TokensOut, Math.Round(r.CostUsd, 4), live, r.Ended, r.Tail, input.Product);
             })
             .ToList();
 
@@ -263,11 +276,7 @@ public static class Dashboard
             MonthlyUsd: input.Limits.MonthlyUsd,
             PerTicketUsd: input.Limits.PerTicketUsd);
 
-        var shown = mine.TakeLast(EventsShown).Select(e => new EventRow(
-            Ts(e), IssueOf(e), Clean(e["stage"]?.ToString() ?? "?", 40), Clean(e["outcome"]?.ToString() ?? "?", 40),
-            Clean(e["actor"]?.ToString() ?? "?", 40),
-            e["from_status"] is JsonValue && e["to_status"] is JsonValue ? Clean($"{e["from_status"]} → {e["to_status"]}", 80) : null,
-            Detail(e), SafeLink(e["langfuse_url"]?.ToString()), Say(e))).Reverse().ToList();
+        var shown = mine.TakeLast(EventsShown).Select(e => EventRowOf(e, input.Product)).Reverse().ToList();
 
         var githubError = input.GitHubError is null ? null : Clean(input.GitHubError, TextMax);
         var deploy = LastDeploy(mine, repo);
@@ -278,10 +287,11 @@ public static class Dashboard
         }
 
         return new DashboardView(repo, input.Now, input.TickRunning, input.Paused, input.GitHubRead, githubError,
-            [.. waits.OrderBy(w => w.Issue)], rows, agents, shown,
+            [.. waits.OrderBy(w => w.Issue).Select(w => w with { Product = input.Product })], rows, agents, shown,
             [.. input.TickLog.TakeLast(LogLines).Select(l => Clean(l, 400))], health, overall)
         {
             Deploy = deploy,
+            Products = [new ProductView(input.Product, repo, input.ProductPaused, waits.Count, rows.Count, githubError)],
         };
     }
 
@@ -311,6 +321,80 @@ public static class Dashboard
         return new DeployView(Clean(short7, 12), state, Clean(last["deploy"]?["phase"]?.ToString() ?? "?", 20), Ts(last),
             [.. same.Select(IssueOf).OfType<int>().Distinct().Order()], bug, bug is { } i ? IssueUrl(repo, i) : null, text);
     }
+
+    /// <summary>The repo of an event that is about the whole factory, not one product: a pause or resume of all of it (ADR-060).</summary>
+    public const string FactoryWide = "";
+
+    /// <summary>
+    /// Every product on one page (ADR-060): each product's view as <see cref="Build"/> makes it, every
+    /// row, wait, run and event marked with its product, put together. What waits for Daniel lists every
+    /// product's; the tickets keep the board's status order; the events and runs are newest first, with
+    /// the factory-wide events (<see cref="FactoryWide"/>) among them. The health counts every product's
+    /// runs and spend, and the overall state judges the brakes as the tick does, across all of them; a
+    /// paused product is a warning. The inputs share the events, the tick's state and log, and the limits.
+    /// </summary>
+    public static DashboardView BuildAll(IReadOnlyList<DashboardInput> products)
+    {
+        ArgumentNullException.ThrowIfNull(products);
+        if (products.Count == 0)
+        {
+            throw new ArgumentException("the page needs at least one product", nameof(products));
+        }
+
+        var views = products.Select(p => (Input: p, View: Build(p))).ToList();
+        var first = products[0];
+        var waits = views.SelectMany(x => x.View.WaitsForYou).ToList();
+        // a stable sort: within a status, the products keep their order and each its issue order
+        var rows = views.SelectMany(x => x.View.Pipeline).OrderBy(r => Rank(first.StatusOrder, r.Status)).ToList();
+        var agents = views.SelectMany(x => x.View.Agents).OrderByDescending(a => a.Started).ToList();
+        var events = views.SelectMany(x => x.View.Events)
+            .Concat(first.Events.Where(e => e["repo"]?.ToString() == FactoryWide).TakeLast(EventsShown).Select(e => EventRowOf(e, "")))
+            .OrderByDescending(e => e.Ts ?? DateTimeOffset.MinValue)
+            .Take(EventsShown)
+            .ToList();
+        var hs = views.Select(x => x.View.Health).ToList();
+        var health = hs[0] with
+        {
+            RunsToday = hs.Sum(h => h.RunsToday),
+            Running = hs.Sum(h => h.Running),
+            LastEvent = hs.Max(h => h.LastEvent),
+            Crashes24h = hs.Sum(h => h.Crashes24h),
+            Throttled24h = hs.Sum(h => h.Throttled24h),
+            Failed24h = hs.Sum(h => h.Failed24h),
+            CostToday = Math.Round(hs.Sum(h => h.CostToday), 4),
+            CostMonth = Math.Round(hs.Sum(h => h.CostMonth), 4),
+        };
+        var errors = views.Where(x => x.View.GitHubError is not null).Select(x => $"{x.Input.Product}: {x.View.GitHubError}").ToList();
+        var githubError = errors.Count == 0 ? null : Clean(string.Join("; ", errors), TextMax);
+        var overall = Summarize(first, rows, waits.Count, githubError);
+        var paused = products.Where(p => p.ProductPaused && !first.Paused).Select(p => $"{p.Product} is paused: nothing new starts on it until you resume it").ToList();
+        if (paused.Count > 0)
+        {
+            overall = overall with { Warnings = [.. paused, .. overall.Warnings] };
+        }
+
+        // ADR-062: each product's failed deploy stays a warning, named; the page shows the newest deploy
+        var deploys = views.Where(x => x.View.Deploy is { State: "failed" or "rollback_failed" })
+            .Select(x => products.Count == 1 ? "last deploy: " + x.View.Deploy!.Text : $"{x.Input.Product}: last deploy: {x.View.Deploy!.Text}").ToList();
+        if (deploys.Count > 0)
+        {
+            overall = overall with { Warnings = [.. overall.Warnings, .. deploys] };
+        }
+
+        return new DashboardView(products.Count == 1 ? first.Repo : "", first.Now, first.TickRunning, first.Paused,
+            products.Any(p => p.GitHubRead is null) ? null : products.Min(p => p.GitHubRead), githubError,
+            waits, rows, agents, events, views[0].View.TickLog, health, overall)
+        {
+            Deploy = views.Select(x => x.View.Deploy).OfType<DeployView>().OrderByDescending(d => d.At ?? DateTimeOffset.MinValue).FirstOrDefault(),
+            Products = [.. views.SelectMany(x => x.View.Products)],
+        };
+    }
+
+    private static EventRow EventRowOf(JsonObject e, string product) => new(
+        Ts(e), IssueOf(e), Clean(e["stage"]?.ToString() ?? "?", 40), Clean(e["outcome"]?.ToString() ?? "?", 40),
+        Clean(e["actor"]?.ToString() ?? "?", 40),
+        e["from_status"] is JsonValue && e["to_status"] is JsonValue ? Clean($"{e["from_status"]} → {e["to_status"]}", 80) : null,
+        Detail(e), SafeLink(e["langfuse_url"]?.ToString()), Say(e), product);
 
     /// <summary>A tick log older than this means the tick isn't running: its cron line runs it every two minutes.</summary>
     public static readonly TimeSpan TickSilent = TimeSpan.FromMinutes(10);
@@ -408,6 +492,8 @@ public static class Dashboard
             (Tick.Ui, "stop_requested") => "you asked to stop its run (UI)",
             (Tick.Ui, "paused") => "you paused the factory (UI)",
             (Tick.Ui, "resumed") => "you resumed the factory (UI)",
+            (Tick.Ui, "product_paused") => "you paused this product (UI)",
+            (Tick.Ui, "product_resumed") => "you resumed this product (UI)",
             (_, Tick.Stopped) => $"{who} was stopped from the UI",
             ("injection_gate", "clean") => "the injection gate found nothing",
             ("injection_gate", _) => $"the injection gate: {outcome}",
