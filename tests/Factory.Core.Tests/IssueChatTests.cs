@@ -352,7 +352,7 @@ public sealed class IssueChatTests : IDisposable
             Assert.DoesNotContain(sink, js, StringComparison.Ordinal);
         }
 
-        Assert.Contains("/chat/apply", js, StringComparison.Ordinal);
+        Assert.Contains("chatPath(product, issue)}/apply", js, StringComparison.Ordinal);   // each product's chat routes (ADR-060)
         Assert.Equal(2, js.Split("\"X-Factory-Token\": token").Length - 1);   // act() and post(), the page's only two POSTs
         Assert.Contains("id=\"chat\"", File.ReadAllText(Path.Combine(Paths.Root, "src", "Factory.Cli", "ui", "index.html")), StringComparison.Ordinal);
     }

@@ -48,7 +48,8 @@ providers:
 # that label. Pi keeps --no-skills: the model never picks or loads a skill itself.
 roles:
   planner:       {provider: claude, prompt: planner.md,     schema: plan.schema.json,         budget: plan,          input: plan}
-  plan_critic:   {provider: codex,  prompt: plan-critic.md, schema: critique.schema.json,     budget: plan_critique, input: issue}
+  idea_planner:  {provider: claude, prompt: idea-planner.md, schema: plan.schema.json,        budget: plan,          input: issue, tools: read_only, tick: true}   # plans an idea Daniel opened, reading main (ADR-061)
+  plan_critic:   {provider: codex,  prompt: plan-critic.md, schema: critique.schema.json,     budget: plan_critique, input: issue, tools: read_only, tick: true}   # reviews an idea's plan (ADR-061)
   triage:        {provider: codex,  prompt: triage.md,      schema: triage.schema.json,       budget: triage, input: issue}
   refiner:       {provider: claude, prompt: refiner.md,     schema: refined-spec.schema.json, budget: refine, input: issue, tools: read_only, tick: true, skills: [{name: to-spec}]}   # reads main (ADR-042)
   spec_critic:   {provider: codex,  prompt: spec-critic.md, schema: critique.schema.json,     budget: critique, input: issue, tools: read_only, tick: true}                                # reads main (ADR-042)

@@ -3,6 +3,8 @@
 labels:
   # status
   - {name: "status:proposed",       color: "d4c5f9", description: "Suggested by an agent or production intake, awaiting triage"}
+  - {name: "status:idea",           color: "fef2c0", description: "A new idea from Daniel: the planner turns it into a plan (ADR-061)"}
+  - {name: "status:plan-review",    color: "f9e79f", description: "The plan critic reviews the planner's plan of an idea (ADR-061)"}
   - {name: "status:planned",        color: "c5def5", description: "Accepted into backlog"}
   - {name: "status:refining",       color: "bfd4f2", description: "Refiner is writing the spec"}
   - {name: "status:critique",       color: "bfdadc", description: "Critic is reviewing the spec"}

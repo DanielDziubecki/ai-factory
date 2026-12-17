@@ -10,11 +10,11 @@ namespace Factory.Cli;
 ///
 /// factory stage &lt;role&gt; --product NAME [--issue N] [--post] [--dry-run] [--started-by WHO] [--root DIR]   (ADR-017, ADR-041)
 /// factory diagnose --trace ID | --last                                                (ADR-020)
-/// factory summary [--hours 24] [--notify]                                             (ADR-021)
+/// factory summary [--hours 24] [--notify] [--root DIR]                                            (ADR-021)
 /// factory transition --from S --to S --by ACTOR --on OUTCOME [--origin S] [--root DIR]  (transitions.yml)
 /// factory command --product NAME --issue N --author LOGIN [--repo R] [--body FILE|-] [--dry-run] [--no-wake]    (ARCHITECTURE §4)
 /// factory schedule --product NAME [--apply] [--root DIR]                              (planned → refining)
-/// factory tick --product NAME [--repo R] [--apply] [--started-by WHO] [--root DIR]    (ADR-023, ADR-041)
+/// factory tick [--all | --product NAME [--repo R]] [--apply] [--started-by WHO] [--root DIR]    (ADR-023, ADR-041)
 /// factory status --product NAME [--events N] [--root DIR]                          (where the pipeline stands)
 /// factory board --product NAME [--create] [--apply] [--root DIR]                  (the GitHub Projects board, ADR-033)
 /// factory watch [--once]                                                          (the agents at work, live)
@@ -23,7 +23,8 @@ namespace Factory.Cli;
 /// factory stage-eval --capture RUNFILE --commit SHA --accept V[,V] --why TEXT [--name NAME] [--must-mention W[,W]]
 /// factory merge-gate --product NAME [--issue N] [--apply] [--root DIR]              (ADR-013, ADR-035)
 /// factory deploy --product NAME [--apply] [--retry] [--check] [--root DIR]                    (ADR-062)
-/// factory ui --product NAME [--port 7700] [--tailnet-host NAME] [--root DIR]     (one page to see and steer it, ADR-043, ADR-049)
+/// factory ui [--product NAME] [--port 7700] [--tailnet-host NAME] [--root DIR]     (one page to see and steer it, ADR-043, ADR-049)
+/// factory product add NAME --repo OWNER/NAME [--memory 8GiB] [--disk 30GiB] [--apply] [--root DIR]   (ADR-060)
 /// factory revision [--role ROLE] [--labels L1,L2] [--root DIR]                       (ADR-041)
 /// factory judge [--apply] [--root DIR]                                               (the factory judges its own logs, ADR-057)
 /// factory ops --issue N [--apply] [--no-evals] [--root DIR]                         (factory-ops proposes a fix, ADR-057)
@@ -60,6 +61,7 @@ public static class Program
                 "merge-gate" => await MergeGateCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "deploy" => await DeployCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "ui" => await UiCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
+                "product" when args.Length > 2 => await ProductCommand.RunAsync(args[1], args[2], ParseOptions(args.Skip(3)), CancellationToken.None),
                 "revision" => RevisionCommand.Run(ParseOptions(args.Skip(1))),
                 "judge" => await JudgeCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "ops" => await OpsCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
@@ -130,7 +132,7 @@ public static class Program
               factory transition --from STATUS --to STATUS --by ACTOR --on OUTCOME [--origin STATUS] [--root DIR]
               factory command --product NAME --issue N --author LOGIN [--repo OWNER/NAME] [--body FILE|-] [--dry-run] [--no-wake] [--root DIR]
               factory schedule --product NAME [--apply] [--root DIR]
-              factory tick --product NAME [--repo OWNER/NAME] [--apply] [--started-by tick|command] [--root DIR]
+              factory tick [--all | --product NAME [--repo OWNER/NAME]] [--apply] [--started-by tick|command] [--root DIR]
               factory status --product NAME [--events N] [--root DIR]
               factory board --product NAME [--create] [--apply] [--root DIR]
               factory watch [--once]
@@ -139,7 +141,8 @@ public static class Program
               factory stage-eval --capture RUNFILE --commit SHA --accept V[,V] --why TEXT [--name NAME] [--must-mention W[,W]]
               factory merge-gate --product NAME [--issue N] [--apply] [--root DIR]
               factory deploy --product NAME [--apply] [--retry] [--check] [--root DIR]
-              factory ui --product NAME [--port 7700] [--tailnet-host NAME] [--root DIR]
+              factory ui [--product NAME] [--port 7700] [--tailnet-host NAME] [--root DIR]
+              factory product add NAME --repo OWNER/NAME [--memory 8GiB] [--disk 30GiB] [--apply] [--root DIR]
               factory revision [--role ROLE] [--labels L1,L2] [--root DIR]
               factory judge [--apply] [--root DIR]
               factory ops --issue N [--apply] [--no-evals] [--root DIR]
@@ -148,7 +151,7 @@ public static class Program
     }
 
     // options that take no value
-    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--post", "--dry-run", "--last", "--notify", "--apply", "--variants", "--create", "--once", "--pr", "--no-wake", "--no-evals" };
+    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--post", "--dry-run", "--last", "--notify", "--apply", "--variants", "--create", "--once", "--pr", "--no-wake", "--all", "--no-evals" };
 
     private static Dictionary<string, string> ParseOptions(IEnumerable<string> args)
     {

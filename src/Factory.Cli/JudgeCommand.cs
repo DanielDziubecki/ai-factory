@@ -3,6 +3,7 @@ using Factory.Core.GitHub;
 using Factory.Core.Notify;
 using Factory.Core.Stages;
 using Factory.Core.Transitions;
+using Factory.Core.Ui;
 
 namespace Factory.Cli;
 
@@ -10,7 +11,8 @@ namespace Factory.Cli;
 /// factory judge [--apply] [--root DIR]
 ///
 /// The factory's daily judge of its own behaviour (ADR-057): code, not a model. Reads events.jsonl
-/// over friction.yml's window, and each registered product's open issues, and finds recurring
+/// over friction.yml's window (every product's events, ADR-060), and the open issues of each
+/// registered product that isn't paused, and finds recurring
 /// friction (factory/config/friction.yml). Prints what it found and what it would do; with --apply
 /// it opens one issue per new finding in the factory's repo (at most budgets.yml
 /// rate_limits.friction_issues_per_day a day) and updates the count of one already open. Meant to
@@ -35,7 +37,9 @@ public static class JudgeCommand
             throw new InvalidOperationException($"the judge needs the factory's GitHub token in {FactoryState.GitHubEnvPath()} to file issues (bash scripts/setup-github.sh)");
         }
 
-        // the open issues of every registered product, for the stuck detector; without a token, none
+        // the open issues of every registered product, for the stuck detector; without a token, none.
+        // A paused product's issues wait because Daniel paused it, not friction; a product GitHub won't
+        // list is said and left out, and the others go on (as the tick does, ADR-060)
         var open = new Dictionary<string, IReadOnlyList<OpenIssue>>(StringComparer.Ordinal);
         GhCli? gh = tokens is null ? null : new GhCli(tokens);
         if (gh is null)
@@ -44,12 +48,23 @@ public static class JudgeCommand
         }
         else
         {
-            foreach (var product in Products(paths))
+            var control = new FactoryControl(FactoryState.ControlPath());
+            foreach (var product in ProductRegistration.All(paths, why => Console.Error.WriteLine($"warning: {why}")))
             {
+                if (control.PausedFor(product.Name))
+                {
+                    Console.Error.WriteLine($"{product.Name} is paused: its issues aren't judged stuck");
+                    continue;
+                }
+
                 var list = await gh.RunAsync(product.MainRepo, ["issue", "list", "--repo", product.MainRepo, "--state", "open", "--limit", "1000", "--json", "number,labels,createdAt"], null, cancellationToken);
-                open[product.MainRepo] = list.ExitCode == 0
-                    ? OpenIssue.ParseList(list.Stdout)
-                    : throw new InvalidOperationException($"gh issue list failed for {product.MainRepo}: {SecretMasker.Mask(list.Stderr.Trim())}");
+                if (list.ExitCode != 0)
+                {
+                    Console.Error.WriteLine($"warning: gh issue list failed for {product.MainRepo} ({SecretMasker.Mask(list.Stderr.Trim())}); its issues aren't judged stuck");
+                    continue;
+                }
+
+                open[product.MainRepo] = OpenIssue.ParseList(list.Stdout);
             }
         }
 
@@ -74,14 +89,4 @@ public static class JudgeCommand
         await filer!.ApplyAsync(steps, now, cancellationToken);
         return 0;
     }
-
-    /// <summary>Every product registered in products/ (a folder with a sandbox.env).</summary>
-    private static IEnumerable<ProductRegistration> Products(FactoryPaths paths) =>
-        Directory.Exists(paths.Products)
-            ? Directory.GetDirectories(paths.Products)
-                .Where(d => File.Exists(Path.Combine(d, "sandbox.env")))
-                .Select(d => Path.GetFileName(d))
-                .Order(StringComparer.Ordinal)
-                .Select(name => ProductRegistration.Load(paths, name))
-            : [];
 }
