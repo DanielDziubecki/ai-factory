@@ -190,6 +190,11 @@
           "minimum": 0,
           "maximum": 1
         },
+        "p_needs_human": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
         "confidence": {
           "type": "number",
           "minimum": 0,

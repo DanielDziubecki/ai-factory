@@ -19,7 +19,7 @@ public sealed record MergeGateStep(int Issue, int? Pr, GateKind Kind, string Rea
 /// The merge gate on one product's open issues (ADR-035), after the review stage: an approved
 /// issue in <c>in-review</c> moves to <c>ready-to-merge</c> when every check passed, and an issue
 /// in <c>ready-to-merge</c> is merged by the factory only when every deterministic brake holds and
-/// Jev answers a clear <c>no_attention</c>. Otherwise it waits there for Daniel, with
+/// Jev finds nothing that needs Daniel (ADR-055). Otherwise it waits there for Daniel, with
 /// <c>attention:needs-human</c>, a comment that says why and a push. An issue carrying that label
 /// is Daniel's: the gate leaves it alone until he removes the label. Merging uses
 /// <c>--match-head-commit</c>, so a push after the gate read the PR makes the merge fail instead
