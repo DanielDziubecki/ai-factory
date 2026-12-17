@@ -726,3 +726,82 @@ have the gate ask again. A check that failed after the approval moves the issue 
 `status:needs-human`; `/answer` sends it back to development. The daily summary lists what the
 gate merged, with Jev's answer, and what it held. If it merged something it shouldn't have, revert
 the merge and add the PR as a case.
+
+## 17. You: the factory judges itself (Phase 2 step 5, ADR-057)
+
+`factory judge` reads the event log and finds recurring friction; `factory ops` asks the
+factory-ops role for a fix and opens it as a draft PR to this repository. Both act as the factory's
+account (`ddagents-ai`). Merging stays yours: the merge gate never merges this repository.
+
+Checked on 2026-12-17: the account has read access to `DanielDziubecki/ai-factory` only (public
+repo, token scopes `public_repo`, `project`). It can open issues, but not label them or push a
+branch. The repository has none of the labels yet. Until the steps below are done, `factory judge
+--apply` opens its issues without the `friction` label (the judge finds them by its marker), and
+`factory ops --apply` stops before any model runs.
+
+1. On your computer, as yourself, create the labels:
+
+```bash
+gh label create friction --repo DanielDziubecki/ai-factory --color 5319e7 --description "Recurring friction the judge found in the factory's own logs (ADR-057)"
+```
+
+```bash
+gh label create factory-ops --repo DanielDziubecki/ai-factory --color 1d76db --description "A fix proposed by the factory-ops role (ADR-057)"
+```
+
+```bash
+gh label create touches-brake --repo DanielDziubecki/ai-factory --color b60205 --description "factory-ops wanted to change a brake: read the warning (ADR-057)"
+```
+
+```bash
+gh label create risk:high --repo DanielDziubecki/ai-factory --color e99695 --description "Human approval required"
+```
+
+2. Give the account the **Triage** role (labels issues and PRs; it can't push), as yourself:
+
+```bash
+gh api -X PUT repos/DanielDziubecki/ai-factory/collaborators/ddagents-ai -f permission=triage
+```
+
+   Then accept the invitation signed in as `ddagents-ai` on github.com (Settings → Repositories, or
+   the e-mail).
+
+3. Give it a fork to push its branches to, signed in as `ddagents-ai` on github.com: fork
+   `DanielDziubecki/ai-factory` (Fork → owner `ddagents-ai`). A fork keeps the account without write
+   access to its own guard; the first PR from the fork waits for you to approve its CI run.
+   Then set `ops.head_repo: ddagents-ai/ai-factory` in `factory/config/friction.yml` (a PR,
+   risk:high). Write access instead of a fork also works (`head_repo: ""`), but lets the account push
+   any branch here.
+
+4. On the VPS, read a dry run (it changes nothing):
+
+```bash
+ssh -t ai-factory-dev
+```
+
+```bash
+cd ~/src/ai-factory && git pull && dotnet run --project src/Factory.Cli -- judge
+```
+
+5. When the findings look right, add the daily run to cron (`crontab -e`), after the summary:
+
+```
+17 6 * * * cd $HOME/src/ai-factory && bash -lc 'dotnet run --project src/Factory.Cli -- judge --apply' >> $HOME/.local/state/factory/judge.log 2>&1
+```
+
+6. To have a fix proposed for friction issue N, see it first, then open the PR:
+
+```bash
+dotnet run --project src/Factory.Cli -- ops --issue N
+```
+
+```bash
+dotnet run --project src/Factory.Cli -- ops --issue N --apply
+```
+
+   The first runs the role and applies its edits to `~/.local/state/factory/ops/ai-factory`, and
+   prints the diff and the PR it would open. The second opens the draft PR, comments on the issue,
+   runs the answer key of every judging stage it changes from `~/evalcases` (`--no-evals` skips
+   them; the PR then stays a draft), and marks the PR ready only when they all passed. A PR labelled
+   `touches-brake` starts with a warning: the role wanted to change a brake, and the executor
+   applied none of it.
