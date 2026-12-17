@@ -38,12 +38,14 @@ public sealed class MergeGateTests
     // --- config ---
 
     [Fact]
-    public void The_shipped_config_merges_nothing_without_Daniel_and_reads_the_gate()
+    public void The_shipped_config_merges_only_for_the_products_listed_and_reads_the_gate()
     {
         var a = Config.AutoMerge;
 
-        Assert.False(a.Enabled);            // the kill switch ships off (ADR-013)
-        Assert.Empty(a.Products);           // and no product is listed
+        // ADR-055: on for the products whose key passed, each listed on purpose; never the factory
+        Assert.True(a.Enabled);
+        Assert.Equal(["job-radar"], a.Products);
+        Assert.False(a.EnabledFor("ai-factory"));
         Assert.True(a.IsFactoryRepo("DanielDziubecki/AI-Factory"));   // GitHub names ignore case
         Assert.Equal("squash", a.Method);
         Assert.True(a.PassK >= 5);
@@ -63,8 +65,8 @@ public sealed class MergeGateTests
         Assert.True(Switch(true, "[shop]").AutoMerge.EnabledFor("shop"));
 
         static AttentionConfig Switch(bool enabled, string products) => AttentionConfig.Parse(Yaml
-            .Replace("  enabled: false", $"  enabled: {(enabled ? "true" : "false")}", StringComparison.Ordinal)
-            .Replace("  products: []", $"  products: {products}", StringComparison.Ordinal));
+            .Replace("  enabled: true", $"  enabled: {(enabled ? "true" : "false")}", StringComparison.Ordinal)
+            .Replace("  products: [job-radar]", $"  products: {products}", StringComparison.Ordinal));
     }
 
     [Theory]
