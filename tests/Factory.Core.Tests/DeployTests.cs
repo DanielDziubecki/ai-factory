@@ -140,6 +140,24 @@ public sealed class RailwayTokenTests : IDisposable
         Assert.DoesNotContain(production, masked, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>A token in Railway's current shape (rlwy_proj_…, with '_' and '-'), made at run time.</summary>
+    internal static string NewPrefixedToken() => string.Concat("rl", "wy_proj_", Guid.NewGuid().ToString("N"), "_", Guid.NewGuid().ToString("N")[..8]);
+
+    [Fact]
+    public void A_token_in_the_rlwy_proj_format_is_loaded_and_masked()
+    {
+        var (staging, production) = (NewPrefixedToken(), NewPrefixedToken());
+        var tokens = RailwayTokens.Load(Write($"RAILWAY_TOKEN_SHOP_STAGING={staging}\nRAILWAY_TOKEN_SHOP_PRODUCTION={production}\n"), "shop")!;
+
+        Assert.Equal(staging, tokens.For("staging"));
+        Assert.DoesNotContain(staging, SecretMasker.Mask($"token {staging} and {production}"), StringComparison.Ordinal);
+        Assert.DoesNotContain(production, SecretMasker.Mask($"token {staging} and {production}"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_unknown_rlwy_token_is_masked_by_its_shape() =>
+        Assert.DoesNotContain("wy_proj_", SecretMasker.Mask($"leaked {NewPrefixedToken()} here"), StringComparison.Ordinal);
+
     [Fact]
     public void No_file_is_no_tokens() => Assert.Null(RailwayTokens.Load(Path.Combine(_tmp, "none.env"), "shop"));
 

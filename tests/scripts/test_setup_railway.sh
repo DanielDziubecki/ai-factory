@@ -50,9 +50,15 @@ check "a pasted token loses the terminal's paste markers, CR and spaces" t_clean
 t_clean_keeps_inner() { ! sr valid_token "$(sr clean_token "${FAKE_TOKEN} x")"; }
 check "cleaning keeps a space inside the token, so it is still refused" t_clean_keeps_inner
 t_problem_hides_token() {
-    local p; p="$(sr token_problem "${FAKE_TOKEN}_x")"
-    [[ "$p" == *"38 characters"* && "$p" == *"symbols other than '-': _"* && "$p" != *"$FAKE_TOKEN"* && "$p" != *0000* ]]
+    local p; p="$(sr token_problem "${FAKE_TOKEN}.x")"
+    [[ "$p" == *"38 characters"* && "$p" == *"symbols other than '-' and '_': ."* && "$p" != *"$FAKE_TOKEN"* && "$p" != *0000* ]]
 }
 check "the reason names the length and the stray symbol, never the token" t_problem_hides_token
 t_problem_short() { [[ "$(sr token_problem abc)" == "3 characters (a token has 20 to 100)" ]]; }
 check "a short value is described by its length" t_problem_short
+
+# Railway's current tokens: rlwy_proj_ and a body with '_' and '-' (built here, no literal)
+NEW_TOKEN="$(printf 'rl%s_proj_%s_%s' wy "$(printf '%016d' 7)" "$(printf '%012d' 9)")"
+check "a token in Railway's rlwy_proj_ format is recognised" sr valid_token "$NEW_TOKEN"
+t_clean_new() { [ "$(sr clean_token $'\e[200~'"$NEW_TOKEN"$'\r\e[201~')" = "$NEW_TOKEN" ]; }
+check "a pasted rlwy_proj_ token survives the cleaning" t_clean_new

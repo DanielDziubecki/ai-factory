@@ -119,7 +119,7 @@ public sealed partial class RailwayTokens
     public string For(string environmentKey) =>
         _tokens.TryGetValue(environmentKey, out var token) ? token : throw new InvalidOperationException($"no Railway token for {environmentKey}");
 
-    [GeneratedRegex("^[A-Za-z0-9-]{20,100}$")]
+    [GeneratedRegex("^[A-Za-z0-9_-]{20,100}$")]
     private static partial Regex TokenShape();
 }
 
