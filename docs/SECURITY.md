@@ -44,6 +44,13 @@ ignore malicious instructions.
 - Stage runs use Pi headless (`pi -p --mode json`) and load no extensions, skills, context
   files or MCP servers beyond what the stage passes explicitly, which is what `--bare` did
   (ADR-010).
+- One role has an MCP server (ADR-063): the UX designer, with Awwwards' lookup tools only (Pi's
+  `--tools` hides the rest, including every tool that opens a URL or a path). Every other role runs
+  with `--no-mcp`, and Pi ignores a checkout's own `.pi/` files (`--no-approve`). The server is pinned
+  by a lockfile in `factory/design` and installed with `npm ci --ignore-scripts` before each run, and
+  the MCP config is rewritten then, so nothing a developer's bash leaves in the sandbox carries over.
+  Its output is web content: untrusted, like issue text. Screenshots run in a pinned Playwright
+  image with `--network none` and JavaScript off.
 - Tool sets per stage use Pi's tool names. Budgets are rounds, timeouts and runs per day,
   enforced by the stage executor, because subscriptions have no per-run spend cap (ADR-010).
 

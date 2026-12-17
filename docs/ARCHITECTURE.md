@@ -38,6 +38,9 @@ proposed ─► planned ─► refining ─► critique ─► ready ─► in-d
 * `planned`: accepted into the backlog, not started.
 * `refining` / `critique`: spec loop, bounded by `budgets.yml: loops.spec_rounds` (§3.3).
 * `ready`: spec approved, dependencies met.
+* `design` (ADR-063): a ticket labelled `area:ui` goes `ready → design` first; the UX designer's
+  mockup waits in `needs-human` for Daniel's `/approve` (back to `ready`, then `in-dev`) or `/answer`
+  (back to `design`). See §3.4a.
 * `in-dev` / `in-review`: implementation loop, bounded by `review_rounds`.
 * `ready-to-merge`: all required checks green, review approved.
 * `merged` / `deployed`: the deploy step (ADR-062) moves `merged` to `deployed` once main's head is live and healthy in production; a failed rollback moves it to `needs-human`.
@@ -51,7 +54,7 @@ rejected, 2 config error). Loading fails closed: every status must be a `status:
 `labels.yml` and every actor a role in `models.yml`, `human` or `system`.
 
 Other label families: `risk:low|medium|high`, `source:plan|agent|production|human`,
-`type:feature|bug|chore|spike`.
+`type:feature|bug|chore|spike`, `area:ui` (ADR-063).
 
 ## 3. Stage details
 
@@ -172,6 +175,21 @@ Cap: `budgets.yml: proposals_per_day`.
   pushes the branch as `ddagents-ai` and opens the PR (`Closes #N`): `pr_opened` → `in-review`.
   A failed check → `needs-human` by `system` on `checks_failed`, with what failed; nothing is
   pushed. Without `--post` it runs and checks, and pushes and moves nothing.
+
+### 3.4a Design (ADR-063)
+* The refiner's spec says `touches_ui`; true labels the issue `area:ui`. In the development lane a
+  `ready` ticket with that label goes to `design` (by `system` on `picked_for_design`) until Daniel
+  approves its design; `design` counts in `wip_in_dev`.
+* `factory stage ux_designer --issue N [--post]` works on an issue in `design`, in a worktree on
+  `factory/N-design` from main. It is the only role with an MCP server: Awwwards' lookup tools
+  (`models.yml mcp_servers`), pinned in `factory/design` and installed with `npm ci` before each run.
+  Its own tools only read and write files. It returns a brief, the references, the tokens and the
+  screens, and writes a flat HTML/CSS mockup under `design/issue-N/mockup/`.
+* The executor checks the files, writes `brief.md`, `tokens.json` and `tokens.css`, takes full-page
+  screenshots at 1440 and 390 px in the pinned Playwright image with no network, commits, scans
+  and pushes the branch, and comments `## Design for review` with the screenshots. The move to
+  `needs-human` records the commit; `/approve` takes the ticket back to `ready`, and the developer's
+  worktree starts with that commit cherry-picked. `--as-status design` runs a trial without `--post`.
 
 ### 3.5 Review
 * Reviewer is always a different model than the author (`models.yml`): model B, codex (ADR-030).
