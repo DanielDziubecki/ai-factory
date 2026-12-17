@@ -47,6 +47,8 @@ public sealed class SchedulerTests : IDisposable
         public bool FailList { get; init; }
         /// <summary>Author login and whether source:agent is on, per issue number.</summary>
         public Dictionary<int, (string Author, bool Agent)> By { get; init; } = [];
+        /// <summary>Issues that carry source:human (ADR-064).</summary>
+        public HashSet<int> Human { get; init; } = [];
         public int FailEditOf { get; init; }
 
         public Task<AgentResult> RunAsync(string repo, IReadOnlyList<string> args, string? stdin, CancellationToken cancellationToken)
@@ -71,6 +73,11 @@ public sealed class SchedulerTests : IDisposable
                         if (by.Agent)
                         {
                             labels.Add(new JsonObject { ["name"] = "source:agent" });
+                        }
+
+                        if (Human.Contains(number))
+                        {
+                            labels.Add(new JsonObject { ["name"] = "source:human" });
                         }
                     }
 
@@ -115,6 +122,28 @@ public sealed class SchedulerTests : IDisposable
 
         Assert.Empty(await Run(gh, login: "factory-bot"));
         Assert.Empty(gh.Edits);
+    }
+
+    [Fact]
+    public async Task A_draft_daniel_accepted_is_picked_like_the_factorys_own_issues_within_the_wip_limit()
+    {
+        // ADR-064: the factory opened it with source:human; the author is GitHub's record, the label alone is not enough
+        var gh = new Gh("40:planned", "41:planned", "42:planned") { By = { [40] = ("factory-bot", false), [41] = ("factory-bot", false), [42] = ("someone-else", false) }, Human = [40, 41, 42] };
+
+        var d = await Run(gh, wip: 1, login: "factory-bot");
+
+        Assert.Equal([(40, true), (41, false)], d.Select(x => (x.Issue, x.Picked)));
+        Assert.Equal(["40"], gh.Edits.Select(e => e[2]));
+    }
+
+    [Fact]
+    public async Task A_ready_draft_goes_into_development_too()
+    {
+        var gh = new Gh("40:ready") { By = { [40] = ("factory-bot", false) }, Human = [40] };
+
+        var d = await Run(gh, login: "factory-bot", lane: SchedulerLane.Development);
+
+        Assert.True(d.Single().Picked);
     }
 
     [Fact]

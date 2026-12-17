@@ -169,6 +169,8 @@ public static class UiCommand
             // a second parameter keeps it a route handler, whose IResult is written (a lone HttpContext makes it a RequestDelegate)
             app.MapPost(prefix + "/ideas", (HttpContext context, CancellationToken _) => source.IdeaAsync(product, context));
             new UiChat(paths, product, tokens, http, issue => source.WaitText(name, issue), source.Refresh, app.Lifetime.ApplicationStopping).Map(app);
+            // ADR-064: draft a new idea with an agent, then open it for the refiner (Accept) or the planner (Plan it)
+            new UiIdeaChat(paths, product, tokens, http, source.Refresh, app.Lifetime.ApplicationStopping).Map(app);
         }
 
         Console.WriteLine($"factory ui for {string.Join(", ", products.Select(x => x.MainRepo))} on http://localhost:{port.ToString(CultureInfo.InvariantCulture)} (127.0.0.1 only; Ctrl+C stops it)");

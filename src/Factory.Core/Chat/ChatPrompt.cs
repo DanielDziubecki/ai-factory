@@ -17,13 +17,14 @@ public static class ChatPrompt
     public const int HistoryChars = 40_000;
 
     public static string Build(string rolePrompt, string schemaJson, string facts, IReadOnlyList<StageInput> inputs,
-        IReadOnlyList<ChatMessage> history, string message, string? boundary = null)
+        IReadOnlyList<ChatMessage> history, string message, string? boundary = null, string block = "proposal")
     {
         ArgumentNullException.ThrowIfNull(rolePrompt);
         ArgumentNullException.ThrowIfNull(history);
         ArgumentNullException.ThrowIfNull(message);
         boundary ??= PromptBuilder.NewBoundary();
-        var head = rolePrompt.Trim() + "\n\n## Proposal schema\nThe JSON object in a ```proposal block must match this JSON Schema:\n```json\n" + schemaJson.Trim() + "\n```";
+        ArgumentNullException.ThrowIfNull(block);
+        var head = rolePrompt.Trim() + $"\n\n## {char.ToUpperInvariant(block[0])}{block[1..]} schema\nThe JSON object in a ```{block} block must match this JSON Schema:\n```json\n" + schemaJson.Trim() + "\n```";
         var sb = new StringBuilder(PromptBuilder.Build(head, "## Facts from the factory\n" + facts.Trim(), null, inputs, boundary));
 
         var kept = new List<string>();
@@ -76,6 +77,12 @@ public static class ChatPrompt
         if (m.Error is not null)
         {
             sb.Append(CultureInfo.InvariantCulture, $"(the factory: {m.Error})\n");
+        }
+
+        if (m.Draft is { } d)
+        {
+            sb.Append(CultureInfo.InvariantCulture, $"(your draft: {d.Title}, {d.Size}")
+                .Append(m.Applied is { } done ? $"; Daniel {done.Status} it)\n" : ")\n");
         }
 
         if (m.Proposal is { } p)

@@ -217,7 +217,7 @@ public static class Detectors
             .GroupBy(Stage)
             .Select(g => new Finding(
                 $"gate-refused:{g.Key}", GateRefused,
-                g.Key == Chat.IssueChat.Role ? "the injection gate refuses chat turns" : $"the injection gate stops work ({g.Key})",
+                g.Key == Chat.IssueChat.Role ? "the injection gate refuses chat turns" : g.Key == Chat.IdeaChat.Role ? "the injection gate refuses idea chat turns" : $"the injection gate stops work ({g.Key})",
                 "Jev suspected injected instructions and the work didn't run. When the text is Daniel's own or an ordinary ticket, the gate's threshold or its questions in attention.yml need a look; that file is a brake, so only Daniel changes it.",
                 minCount, Ordered(g)))
             .OrderBy(f => f.Fingerprint, StringComparer.Ordinal)];

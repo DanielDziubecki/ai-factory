@@ -17,6 +17,9 @@ public static class IdeaPlan
     public const string CriticRole = "plan_critic";
     public const string PlanSchema = "plan.schema.json";
 
+    /// <summary>The label of an issue Daniel decided on in the panel (ADR-061, ADR-064).</summary>
+    public const string HumanSource = "source:human";
+
     /// <summary>The event stage of an idea the panel opened.</summary>
     public const string IntakeStage = "idea_intake";
 
@@ -75,12 +78,24 @@ public static class IdeaPlan
     /// never through a shell.
     /// </summary>
     public static async Task<string> OpenAsync(IGh gh, EventLog events, ProductRegistration product, string title, string description,
-        TimeProvider? clock = null, CancellationToken cancellationToken = default)
+        string? summary = null, TimeProvider? clock = null, CancellationToken cancellationToken = default) =>
+        await OpenIssueAsync(gh, events, product, title, Body(description), IdeaStatus, [], summary, clock, cancellationToken);
+
+    /// <summary>
+    /// Opens an issue Daniel decided on in the panel in the product's repo, through the factory's account, in
+    /// <paramref name="status"/> with <c>source:human</c> and the extra labels, and records the intake (stage
+    /// <see cref="IntakeStage"/>, actor ui). Title and body are masked and go to gh as one argument and on stdin,
+    /// never through a shell. Returns the issue's URL. ADR-061's ideas open in idea, ADR-064's accepted drafts in planned.
+    /// </summary>
+    public static async Task<string> OpenIssueAsync(IGh gh, EventLog events, ProductRegistration product, string title, string body, string status,
+        IReadOnlyList<string> labels, string? summary, TimeProvider? clock, CancellationToken cancellationToken)
     {
-        var url = await IssuePublisher.CreateAsync(gh, product, SecretMasker.Mask(title), SecretMasker.Mask(Body(description)),
-            ["status:" + IdeaStatus, "source:human"], cancellationToken);
+        ArgumentNullException.ThrowIfNull(events);
+        ArgumentNullException.ThrowIfNull(product);
+        var url = await IssuePublisher.CreateAsync(gh, product, SecretMasker.Mask(title), SecretMasker.Mask(body),
+            ["status:" + status, HumanSource, .. labels], cancellationToken);
         var number = PlanApproval.IssueNumber(url)
-            ?? throw new InvalidOperationException("the idea was opened, but gh's answer had no issue number");
+            ?? throw new InvalidOperationException("the issue was opened, but gh's answer had no issue number");
         events.Append(new StageEvent
         {
             Ts = (clock ?? TimeProvider.System).GetUtcNow(),
@@ -89,7 +104,8 @@ public static class IdeaPlan
             Stage = IntakeStage,
             Actor = Tick.Ui,
             Outcome = "opened",
-            ToStatus = IdeaStatus,
+            ToStatus = status,
+            Summary = summary,
         });
         return url.Split('\n')[^1].Trim();
     }
