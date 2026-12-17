@@ -234,8 +234,8 @@ observable.
 Tasks
 - [ ] Auto-merge for `risk:low|medium` when all required checks pass, review approved and Jev's
       gate agrees (ADR-013, on since Phase 2 step 4); then deploys follow it.
-- [ ] Deploy target decided (see DECISIONS.md open items). Staging + production.
-- [ ] Smoke tests after staging deploy; promotion to production.
+- [x] Deploy target decided: Railway, staging + production (ADR-062).
+- [x] Smoke tests after staging deploy; promotion to production; rollback and a bug issue on failure (ADR-062).
 - [ ] Medium risk: canary or feature flag; automatic rollback on SLO breach.
 - [ ] High risk: `/approve` required, never defaults.
 - [ ] Observability stack up (Grafana LGTM + Langfuse); events and spans exported.
