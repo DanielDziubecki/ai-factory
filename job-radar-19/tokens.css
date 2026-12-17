@@ -1,0 +1,40 @@
+/* Design tokens for #19, written by the factory from the design (ADR-063). Use these; don't add raw values. */
+:root {
+  --color-paper: #F4F1EA;
+  --color-sheet: #FFFFFF;
+  --color-ink: #1F1B16;
+  --color-muted: #5B5F66;
+  --color-line: #E7E2D8;
+  --color-line-strong: #B9B2A6;
+  --color-accent: #C2410C;
+  --color-accent-ink: #9A3412;
+  --color-accent-wash: #FDF1EA;
+  --color-link: #1E40AF;
+  --color-good: #15803D;
+  --color-good-wash: #ECF7EF;
+  --font-serif: Georgia, "Times New Roman", serif;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  --font-mono: ui-monospace, Menlo, Consolas, monospace;
+  --font-size-display: 40px;
+  --font-size-display-sm: 30px;
+  --font-size-numeral: 32px;
+  --font-size-title: 22px;
+  --font-size-title-sm: 19px;
+  --font-size-body: 16px;
+  --font-size-meta: 14px;
+  --font-size-small: 12px;
+  --font-weight-regular: 400;
+  --font-weight-bold: 700;
+  --line-height-tight: 1.2;
+  --line-height-body: 1.55;
+  --space-xxs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 28px;
+  --space-xl: 40px;
+  --space-xxl: 56px;
+  --radius-sm: 6px;
+  --radius-pill: 999px;
+  --shadow-sheet: 0 1px 2px rgba(31,27,22,0.06), 0 8px 24px rgba(31,27,22,0.06);
+}
