@@ -35,6 +35,9 @@ public static class UiCommand
     public const int DefaultPort = 7700;
     private static readonly TimeSpan GitHubEvery = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan PushEvery = TimeSpan.FromSeconds(2);
+
+    // an unchanged view isn't sent again, but at least this often, so the page's "ago" times move on
+    private static readonly TimeSpan PushAnyway = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan LockEvery = TimeSpan.FromSeconds(10);
     private const int RunsShown = 8;
     private const int LogBytes = 256 * 1024;
@@ -106,10 +109,16 @@ public static class UiCommand
             var ct = context.RequestAborted;
             try
             {
+                var push = new StreamPush(PushAnyway);
                 while (!ct.IsCancellationRequested)
                 {
-                    await context.Response.WriteAsync("data: " + Serialize(await source.ViewAsync(ct)) + "\n\n", ct);
-                    await context.Response.Body.FlushAsync(ct);
+                    var view = await source.ViewAsync(ct);
+                    if (push.Due(Serialize(view with { Now = default }), DateTimeOffset.UtcNow))
+                    {
+                        await context.Response.WriteAsync("data: " + Serialize(view) + "\n\n", ct);
+                        await context.Response.Body.FlushAsync(ct);
+                    }
+
                     await Task.Delay(PushEvery, ct);
                 }
             }
