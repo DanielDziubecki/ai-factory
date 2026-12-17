@@ -45,6 +45,8 @@ public sealed class SchedulerTests : IDisposable
     {
         public List<IReadOnlyList<string>> Calls { get; } = [];
         public bool FailList { get; init; }
+        /// <summary>Author login and whether source:agent is on, per issue number.</summary>
+        public Dictionary<int, (string Author, bool Agent)> By { get; init; } = [];
         public int FailEditOf { get; init; }
 
         public Task<AgentResult> RunAsync(string repo, IReadOnlyList<string> args, string? stdin, CancellationToken cancellationToken)
@@ -55,12 +57,24 @@ public sealed class SchedulerTests : IDisposable
                 var list = new JsonArray(issues.Select(i =>
                 {
                     var p = i.Split(':');
-                    return (JsonNode)new JsonObject
+                    var number = int.Parse(p[0], System.Globalization.CultureInfo.InvariantCulture);
+                    var labels = new JsonArray(new JsonObject { ["name"] = "status:" + p[1] }, new JsonObject { ["name"] = "type:feature" });
+                    var o = new JsonObject
                     {
-                        ["number"] = int.Parse(p[0], System.Globalization.CultureInfo.InvariantCulture),
+                        ["number"] = number,
                         ["state"] = p.Length > 2 ? "CLOSED" : "OPEN",
-                        ["labels"] = new JsonArray(new JsonObject { ["name"] = "status:" + p[1] }, new JsonObject { ["name"] = "type:feature" }),
+                        ["labels"] = labels,
                     };
+                    if (By.TryGetValue(number, out var by))
+                    {
+                        o["author"] = new JsonObject { ["login"] = by.Author };
+                        if (by.Agent)
+                        {
+                            labels.Add(new JsonObject { ["name"] = "source:agent" });
+                        }
+                    }
+
+                    return (JsonNode)o;
                 }).ToArray());
                 return Task.FromResult(FailList
                     ? new AgentResult(1, "", "HTTP 401 ghp_0123456789abcdefghijABCDEFGHIJ012345", false, TimeSpan.Zero)
@@ -74,8 +88,65 @@ public sealed class SchedulerTests : IDisposable
         public List<IReadOnlyList<string>> Edits => Calls.Where(c => c[1] == "edit").ToList();
     }
 
-    private async Task<IReadOnlyList<ScheduleDecision>> Run(Gh gh, int wip = 3, bool apply = true) =>
-        await new Scheduler(Rules, Store, gh, Events, wip).RunAsync("o/shop", apply, CancellationToken.None);
+    private async Task<IReadOnlyList<ScheduleDecision>> Run(Gh gh, int wip = 3, bool apply = true, string? login = null, SchedulerLane? lane = null) =>
+        await new Scheduler(Rules, Store, gh, Events, wip, lane: lane, factoryLogin: login).RunAsync("o/shop", apply, CancellationToken.None);
+
+    [Fact]
+    public async Task An_issue_the_factory_opened_itself_is_picked_after_the_plan_s_tickets()
+    {
+        Approved();
+        var gh = new Gh("100:planned", "101:planned", "40:planned", "41:planned") { By = { [40] = ("factory-bot", true), [41] = ("factory-bot", true) } };
+
+        var d = await Run(gh, wip: 2, login: "factory-bot");
+
+        Assert.Equal([(100, true), (101, false), (40, true), (41, false)], d.Select(x => (x.Issue, x.Picked)));
+        Assert.Equal(Scheduler.FactoryTicketKey, d[2].Key);
+        Assert.StartsWith("critique and refining are full", d[3].Reason, StringComparison.Ordinal);
+        Assert.Equal(["100", "40"], gh.Edits.Select(e => e[2]));
+        Assert.Equal("picked", Logged().Last()["outcome"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData("someone-else", true)]    // source:agent is just a label anyone with triage can add
+    [InlineData("factory-bot", false)]    // the factory's own issue without source:agent: not one it opened as a ticket
+    public async Task Only_an_issue_the_factory_authored_with_source_agent_is_its_own(string author, bool agent)
+    {
+        var gh = new Gh("40:planned") { By = { [40] = (author, agent) } };
+
+        Assert.Empty(await Run(gh, login: "factory-bot"));
+        Assert.Empty(gh.Edits);
+    }
+
+    [Fact]
+    public async Task A_plan_ticket_the_factory_authored_is_picked_once_by_the_plan()
+    {
+        Approved();
+        var gh = new Gh("100:planned") { By = { [100] = ("factory-bot", true) } };
+
+        var d = await Run(gh, login: "factory-bot");
+
+        Assert.Equal("M1-T1", d.Single().Key);
+        Assert.Single(gh.Edits);
+    }
+
+    [Fact]
+    public async Task Without_the_factory_s_login_only_plan_tickets_move()
+    {
+        var gh = new Gh("40:planned") { By = { [40] = ("factory-bot", true) } };
+
+        Assert.Empty(await Run(gh));
+    }
+
+    [Fact]
+    public async Task The_factory_s_own_ready_issue_goes_into_development()
+    {
+        var gh = new Gh("40:ready", "41:planned") { By = { [40] = ("Factory-Bot", true), [41] = ("factory-bot", true) } };
+
+        var d = await Run(gh, login: "factory-bot", lane: SchedulerLane.Development);
+
+        Assert.Equal(40, d.Single().Issue);
+        Assert.Equal(["issue", "edit", "40", "--repo", "o/shop", "--remove-label", "status:ready", "--add-label", "status:in-dev"], gh.Edits.Single());
+    }
 
     private List<JsonObject> Logged() =>
         File.Exists(Events.Path) ? File.ReadAllLines(Events.Path).Select(l => JsonNode.Parse(l)!.AsObject()).ToList() : [];

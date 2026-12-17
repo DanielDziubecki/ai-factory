@@ -122,7 +122,7 @@ public static class TickCommand
             pauseSaid = false;
             // ADR-047: an issue a stage started outside this tick runs on is as busy as one of the tick's own
             var elsewhere = IssueLock.Held(FactoryState.IssueLocksPath(), repo, running.Keys.ToHashSet());
-            changed |= await MoveAsync(gh, rules, events, budgets, repo, apply, running.Keys.Concat(elsewhere).ToHashSet(), cancellationToken);
+            changed |= await MoveAsync(gh, rules, events, budgets, repo, apply, running.Keys.Concat(elsewhere).ToHashSet(), tokens.Login, cancellationToken);
             changed |= await MergeGateAsync(paths, product, apply, cancellationToken);
             if (changed)
             {
@@ -351,7 +351,7 @@ public static class TickCommand
     }
 
     /// <summary>Merges humans made, then the scheduler's lanes; true when anything moved.</summary>
-    private static async Task<bool> MoveAsync(GhCli gh, TransitionRules rules, EventLog events, BudgetsConfig budgets, string repo, bool apply, IReadOnlySet<int> busy, CancellationToken cancellationToken)
+    private static async Task<bool> MoveAsync(GhCli gh, TransitionRules rules, EventLog events, BudgetsConfig budgets, string repo, bool apply, IReadOnlySet<int> busy, string factoryLogin, CancellationToken cancellationToken)
     {
         var moved = false;
 
@@ -364,7 +364,7 @@ public static class TickCommand
 
         foreach (var (lane, limit) in ScheduleCommand.Lanes(budgets))
         {
-            foreach (var d in await new Scheduler(rules, new PlanStore(FactoryState.PlansPath()), gh, events, limit, lane: lane)
+            foreach (var d in await new Scheduler(rules, new PlanStore(FactoryState.PlansPath()), gh, events, limit, lane: lane, factoryLogin: factoryLogin)
                          .RunAsync(repo, apply, cancellationToken))
             {
                 if (d.Picked)
