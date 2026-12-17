@@ -741,6 +741,7 @@ $("idea-product").addEventListener("change", () => view && ideaNote(view));
 let draftProduct = "";
 let draftFollow = null;   // the EventSource of a running turn
 let draftOpened = null;   // what the last Accept or Plan it opened, shown until the pane closes
+let draftPending = "";   // the message just sent, shown until the server's file has it (the turn saves it as it starts)
 const draftPath = (product) => `${pp(product)}/draft`;
 
 function renderDraftEntry(v) {
@@ -824,7 +825,7 @@ function renderDraft(d) {
       link(draftOpened.url, draftOpened.url) || draftOpened.url,
       el("div", { class: "meta" }, `status:${draftOpened.to}`)));
   }
-  if (!d.messages.length && !draftOpened) {
+  if (!d.messages.length && !draftOpened && !draftPending) {
     nodes.push(el("div", { class: "empty" },
       "Describe the idea: who it is for and what should change. The agent knows the product's code, plan and issues; "
       + "it asks what the refiner would need and keeps a draft below. Accept opens it as a ticket that goes straight to refinement; "
@@ -840,6 +841,9 @@ function renderDraft(d) {
       m.error ? el("span", { class: "err" }, m.error) : null,
       el("span", { class: "meta" }, `${hhmm(m.ts)}${m.drafted ? " · draft updated" : ""}${m.cost_usd ? " · " + usd(m.cost_usd) : ""}`)));
   }
+  const last = d.messages.filter((m) => m.from === "daniel").pop();
+  if (!d.running) draftPending = "";
+  else if (draftPending && (!last || last.text !== draftPending)) nodes.push(el("div", { class: "msg daniel" }, draftPending, el("span", { class: "meta" }, "sent")));
   if (d.draft) nodes.push(draftCard(d, d.running));
   if (d.running) nodes.push(el("div", { id: "draft-live", class: "msg agent live" }, el("span", { class: "meta" }, "the agent is reading…")));
   $("draft-log").replaceChildren(...nodes);
@@ -886,11 +890,13 @@ async function sendDraft(e) {
   $("draft-send").disabled = true;
   draftOpened = null;
   try {
+    draftPending = text;
     await post(draftPath(product), { message: text });
     $("draft-input").value = "";
     await loadDraft();
     followDraft(product);
   } catch (err) {
+    draftPending = "";
     alert(`not sent: ${err.message}`);
     $("draft-send").disabled = false;
   }
