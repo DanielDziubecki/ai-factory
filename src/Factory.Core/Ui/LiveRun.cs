@@ -17,6 +17,8 @@ public sealed record LiveRun
 
     private static readonly string[] WhatKeys = ["command", "path", "file_path", "pattern", "url"];
 
+    /// <summary>The product the run is for, from its header; "" for a run file that names none.</summary>
+    public string Product { get; init; } = "";
     public int? Issue { get; init; }
     public string Role { get; init; } = "";
     public string Model { get; init; } = "";
@@ -99,6 +101,7 @@ public sealed record LiveRun
                 case RunFiles.HeaderType:
                     return run with
                     {
+                        Product = Str(e, "product") is { } p && ProductRegistration.IsValidName(p) ? p : "",
                         Issue = e.TryGetProperty("issue", out var i) && i.ValueKind == JsonValueKind.Number ? i.GetInt32() : null,
                         Role = RunView.Line(Str(e, "role") ?? ""),
                         Model = RunView.Line(Str(e, "model") ?? ""),

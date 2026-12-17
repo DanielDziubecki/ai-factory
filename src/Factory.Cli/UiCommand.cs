@@ -18,16 +18,17 @@ using Microsoft.Extensions.Logging;
 namespace Factory.Cli;
 
 /// <summary>
-/// factory ui --product NAME [--port 7700] [--root DIR]
+/// factory ui [--product NAME] [--port 7700] [--tailnet-host NAME] [--root DIR]
 ///
 /// One local page to see and steer the factory (ADR-043): what waits for Daniel, a row per open
 /// issue with why it waits, the agents at work, the tick's log and the events, and the factory's
-/// health; and four actions, each an event with actor `ui`: pause and resume the tick, run an
-/// issue's stage now (past ADR-038's pause or a failed run), and stop a running stage. The tick
-/// does the work; the page only leaves it files in the control directory and events
-/// (src/Factory.Core/Ui/FactoryControl). Listens on 127.0.0.1 only, for an SSH tunnel or `tailscale serve`
-/// (ADR-049); refuses a Host that isn't localhost on its port or the `--tailnet-host` name; an
-/// action needs the token the page got at start.
+/// health; and actions, each an event with actor `ui`: pause and resume the tick, pause and resume
+/// one product (ADR-060), run an issue's stage now (past ADR-038's pause or a failed run), and stop a
+/// running stage. Without --product it shows every registered product, each row marked with its
+/// product, and the page filters by product; --product shows one. The tick does the work; the page
+/// only leaves it files in the control directory and events (src/Factory.Core/Ui/FactoryControl).
+/// Listens on 127.0.0.1 only, for an SSH tunnel or `tailscale serve` (ADR-049); refuses a Host that
+/// isn't localhost on its port or the `--tailnet-host` name; an action needs the token the page got at start.
 /// Reads GitHub with the factory's token every 30 seconds. Runs until Ctrl+C.
 /// </summary>
 public static class UiCommand
@@ -48,11 +49,22 @@ public static class UiCommand
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower) },
     };
 
+    /// <summary>Where one product's routes live: its pause, its issues' run and stop, its chats (ADR-060). Product names are [a-z0-9-] only.</summary>
+    public static string ProductPrefix(string product) =>
+        ProductRegistration.IsValidName(product) ? "/api/p/" + product : throw new ArgumentException($"not a product name: {product}", nameof(product));
+
     public static async Task<int> RunAsync(Dictionary<string, string> o, CancellationToken cancellationToken)
     {
         var root = Path.GetFullPath(o.GetValueOrDefault("root", Directory.GetCurrentDirectory()));
         var paths = FactoryPaths.Discover(root);
-        var product = ProductRegistration.Load(paths, Program.Require(o, "product"));
+        IReadOnlyList<ProductRegistration> products = o.TryGetValue("product", out var only)
+            ? [ProductRegistration.Load(paths, only)]
+            : ProductRegistration.All(paths, error => Console.Error.WriteLine("ui: " + error));
+        if (products.Count == 0)
+        {
+            throw new ArgumentException("no product is registered (products/README.md)");
+        }
+
         var port = o.TryGetValue("port", out var p) ? int.Parse(p, NumberStyles.None, CultureInfo.InvariantCulture) : DefaultPort;
         if (port is < 1024 or > 65535)
         {
@@ -64,7 +76,7 @@ public static class UiCommand
 
         var tokens = FactoryState.GitHub()
             ?? throw new InvalidOperationException($"the UI reads the issues with the factory's GitHub token in {FactoryState.GitHubEnvPath()} (bash scripts/setup-github.sh)");
-        using var source = new Source(paths, product.MainRepo, new GhCli(tokens));
+        using var source = new Source(paths, products, new GhCli(tokens));
         var csrf = UiGuard.NewToken();
 
         var builder = WebApplication.CreateSlimBuilder();
@@ -128,23 +140,33 @@ public static class UiCommand
             }
         });
 
-        app.MapPost("/api/pause", () => source.Act(0, "paused", c => c.Pause()));
-        app.MapPost("/api/resume", () => source.Act(0, "resumed", c => c.Resume()));
-        app.MapPost("/api/issues/{issue:int}/run", async (int issue, CancellationToken ct) =>
-            (await source.ViewAsync(ct)).Pipeline.Any(r => r.Issue == issue && r.CanRun)
-                ? source.Act(issue, Tick.RunRequested, _ => { })
-                : Results.Conflict(new { error = "no stage the tick runs leaves this issue's status, or one runs now" }));
-        app.MapPost("/api/issues/{issue:int}/stop", async (int issue, CancellationToken ct) =>
-            (await source.ViewAsync(ct)).Pipeline.Any(r => r.Issue == issue && r.CanStop)
-                ? source.Act(issue, "stop_requested", c => c.RequestStop(issue))
-                : Results.Conflict(new { error = "no stage runs on this issue now" }));
+        // the whole factory (ADR-043): its event names no product
+        app.MapPost("/api/pause", () => source.Act(Dashboard.FactoryWide, 0, "paused", c => c.Pause()));
+        app.MapPost("/api/resume", () => source.Act(Dashboard.FactoryWide, 0, "resumed", c => c.Resume()));
 
         // ADR-054: talk an issue through with an agent, and apply the command it proposes
         using var http = new HttpClient();
         http.DefaultRequestHeaders.UserAgent.ParseAdd("ai-factory-ui");
-        new UiChat(paths, product, tokens, http, source.WaitText, source.Refresh, app.Lifetime.ApplicationStopping).Map(app);
+        foreach (var product in products)
+        {
+            var name = product.Name;
+            var repo = product.MainRepo;
+            var prefix = ProductPrefix(name);
+            // one product (ADR-060): its pause, and its issues' run and stop
+            app.MapPost(prefix + "/pause", () => source.Act(repo, 0, "product_paused", c => c.Pause(name)));
+            app.MapPost(prefix + "/resume", () => source.Act(repo, 0, "product_resumed", c => c.Resume(name)));
+            app.MapPost(prefix + "/issues/{issue:int}/run", async (int issue, CancellationToken ct) =>
+                (await source.ViewAsync(ct)).Pipeline.Any(r => r.Product == name && r.Issue == issue && r.CanRun)
+                    ? source.Act(repo, issue, Tick.RunRequested, _ => { })
+                    : Results.Conflict(new { error = "no stage the tick runs leaves this issue's status, or one runs now" }));
+            app.MapPost(prefix + "/issues/{issue:int}/stop", async (int issue, CancellationToken ct) =>
+                (await source.ViewAsync(ct)).Pipeline.Any(r => r.Product == name && r.Issue == issue && r.CanStop)
+                    ? source.Act(repo, issue, "stop_requested", c => c.RequestStop(name, issue))
+                    : Results.Conflict(new { error = "no stage runs on this issue now" }));
+            new UiChat(paths, product, tokens, http, issue => source.WaitText(name, issue), source.Refresh, app.Lifetime.ApplicationStopping).Map(app);
+        }
 
-        Console.WriteLine($"factory ui for {product.MainRepo} on http://localhost:{port.ToString(CultureInfo.InvariantCulture)} (127.0.0.1 only; Ctrl+C stops it)");
+        Console.WriteLine($"factory ui for {string.Join(", ", products.Select(x => x.MainRepo))} on http://localhost:{port.ToString(CultureInfo.InvariantCulture)} (127.0.0.1 only; Ctrl+C stops it)");
         await app.StartAsync(cancellationToken);
         await app.WaitForShutdownAsync(cancellationToken);
         return 0;
@@ -160,8 +182,19 @@ public static class UiCommand
         return reader.ReadToEnd();
     }
 
-    /// <summary>What the page shows, gathered: GitHub at most every 30 seconds, the local files at every view.</summary>
-    private sealed class Source(FactoryPaths paths, string repo, GhCli gh) : IDisposable
+    /// <summary>One product's GitHub, as last read: its open and recently closed issues, its open PRs.</summary>
+    private sealed class ProductSource(ProductRegistration product)
+    {
+        public ProductRegistration Product { get; } = product;
+        public IReadOnlyList<StatusIssue> Issues { get; set; } = [];
+        public IReadOnlyList<OpenPr> Prs { get; set; } = [];
+        public IReadOnlyList<StatusIssue> Closed { get; set; } = [];
+        public DateTimeOffset? Read { get; set; }
+        public string? Error { get; set; }
+    }
+
+    /// <summary>What the page shows, gathered: each product's GitHub at most every 30 seconds, the local files at every view.</summary>
+    private sealed class Source(FactoryPaths paths, IReadOnlyList<ProductRegistration> products, GhCli gh) : IDisposable
     {
         private readonly SemaphoreSlim _gate = new(1, 1);
         private readonly TransitionRules _rules = TransitionRules.Load(paths);
@@ -170,22 +203,19 @@ public static class UiCommand
         private readonly FactoryControl _control = new(FactoryState.ControlPath());
         private readonly EventLog _events = new(FactoryState.EventsPath());
         private readonly Dictionary<string, (DateTime Written, long Length, LiveRun Run)> _runs = new(StringComparer.Ordinal);
-        private IReadOnlyList<StatusIssue> _issues = [];
-        private IReadOnlyList<OpenPr> _prs = [];
-        private IReadOnlyList<StatusIssue> _closed = [];
-        private DateTimeOffset? _read;
-        private string? _error;
+        private readonly List<ProductSource> _products = [.. products.Select(p => new ProductSource(p))];
         private DateTimeOffset _lockAt = DateTimeOffset.MinValue;
         private bool _tickRunning;
+        private bool _refresh = true;
         private DashboardView? _last;
 
         /// <summary>What the page says on why the issue waits: the wait's summary, else its row's reason (ADR-052), for the issue chat (ADR-054).</summary>
-        public string? WaitText(int issue) =>
-            _last?.WaitsForYou.FirstOrDefault(w => w.Issue == issue) is { } w ? (w.Summary.Length > 0 ? w.Summary : w.Why)
-            : _last?.Pipeline.FirstOrDefault(r => r.Issue == issue)?.Why;
+        public string? WaitText(string product, int issue) =>
+            _last?.WaitsForYou.FirstOrDefault(w => w.Product == product && w.Issue == issue) is { } w ? (w.Summary.Length > 0 ? w.Summary : w.Why)
+            : _last?.Pipeline.FirstOrDefault(r => r.Product == product && r.Issue == issue)?.Why;
 
         /// <summary>Reads GitHub again at the next view: after an Apply moved a label.</summary>
-        public void Refresh() => _read = null;
+        public void Refresh() => _refresh = true;
 
         public void Dispose() => _gate.Dispose();
 
@@ -195,12 +225,13 @@ public static class UiCommand
             try
             {
                 var now = DateTimeOffset.UtcNow;
-                if (_read is null || now - _read > GitHubEvery)
+                foreach (var p in _products.Where(p => _refresh || p.Read is null || now - p.Read > GitHubEvery))
                 {
-                    await ReadGitHubAsync(cancellationToken);
-                    _read = now;
+                    await ReadGitHubAsync(p, cancellationToken);
+                    p.Read = now;
                 }
 
+                _refresh = false;
                 if (now - _lockAt > LockEvery)
                 {
                     // the lock is held while a tick runs; taking it for a moment is how to ask (as `factory status` does)
@@ -214,29 +245,50 @@ public static class UiCommand
 
                 var events = new EventReader(_events.Path).All();
                 var running = _tickRunning ? _control.ReadRunning() : [];
-                var state = new TickState(running.ToDictionary(r => r.Issue, r => r.Role), new Dictionary<int, string>(), _limits.TickParallel) { Now = now };
-                var plan = Tick.Plan(repo, [.. _issues.Select(i => new OpenIssue(i.Number, i.Labels))], _rules, _models, new EventReader(_events.Path), state);
+                var runs = Runs();
                 var log = FactoryState.TickLogPath();
-                return _last = Dashboard.Build(new DashboardInput
+                var logWritten = File.Exists(log) ? new DateTimeOffset(File.GetLastWriteTimeUtc(log), TimeSpan.Zero) : (DateTimeOffset?)null;
+                var tail = Tail(log);
+                var one = _products.Count == 1;
+                var inputs = new List<DashboardInput>();
+                foreach (var p in _products)
                 {
-                    Repo = repo,
-                    Now = now,
-                    Issues = _issues,
-                    Prs = _prs,
-                    Closed = _closed,
-                    Events = events,
-                    Plan = plan,
-                    Running = running,
-                    Runs = Runs(),
-                    StatusOrder = StatusCommand.Order(_rules),
-                    TickRunning = _tickRunning,
-                    Paused = _control.Paused,
-                    TickLogWritten = File.Exists(log) ? new DateTimeOffset(File.GetLastWriteTimeUtc(log), TimeSpan.Zero) : null,
-                    TickLog = Tail(log),
-                    Limits = _limits,
-                    GitHubRead = _read,
-                    GitHubError = _error,
-                });
+                    var name = p.Product.Name;
+                    var repo = p.Product.MainRepo;
+                    // a stage the tick wrote without a product (before ADR-060) is the only product's
+                    bool Mine(string of) => of == name || (of.Length == 0 && one);
+                    var mine = running.Where(r => Mine(r.Product)).ToList();
+                    var state = new TickState(mine.ToDictionary(r => r.Issue, r => r.Role), new Dictionary<int, string>(), _limits.TickParallel)
+                    {
+                        Now = now,
+                        Others = [.. running.Where(r => !Mine(r.Product)).Select(r => r.Role)],
+                    };
+                    var plan = Tick.Plan(repo, [.. p.Issues.Select(i => new OpenIssue(i.Number, i.Labels))], _rules, _models, new EventReader(_events.Path), state);
+                    inputs.Add(new DashboardInput
+                    {
+                        Repo = repo,
+                        Product = name,
+                        ProductPaused = _control.ProductPaused(name),
+                        Now = now,
+                        Issues = p.Issues,
+                        Prs = p.Prs,
+                        Closed = p.Closed,
+                        Events = events,
+                        Plan = plan,
+                        Running = mine,
+                        Runs = [.. runs.Where(r => Mine(r.Product))],
+                        StatusOrder = StatusCommand.Order(_rules),
+                        TickRunning = _tickRunning,
+                        Paused = _control.Paused,
+                        TickLogWritten = logWritten,
+                        TickLog = tail,
+                        Limits = _limits,
+                        GitHubRead = p.Read,
+                        GitHubError = p.Error,
+                    });
+                }
+
+                return _last = Dashboard.BuildAll(inputs);
             }
             finally
             {
@@ -244,8 +296,8 @@ public static class UiCommand
             }
         }
 
-        /// <summary>One action from the page: the control file and an event with actor `ui` (issue 0 for the whole factory).</summary>
-        public IResult Act(int issue, string outcome, Action<FactoryControl> apply)
+        /// <summary>One action from the page: the control file and an event with actor `ui` (issue 0 for a whole product, repo "" for the whole factory).</summary>
+        public IResult Act(string repo, int issue, string outcome, Action<FactoryControl> apply)
         {
             apply(_control);
             _events.Append(new StageEvent
@@ -260,8 +312,9 @@ public static class UiCommand
             return Results.Ok(new { done = outcome });
         }
 
-        private async Task ReadGitHubAsync(CancellationToken cancellationToken)
+        private async Task ReadGitHubAsync(ProductSource p, CancellationToken cancellationToken)
         {
+            var repo = p.Product.MainRepo;
             try
             {
                 var issues = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "open", "--limit", "1000", "--json", "number,title,labels"], null, cancellationToken);
@@ -269,20 +322,20 @@ public static class UiCommand
                 var prs = await gh.RunAsync(repo, ["pr", "list", "--repo", repo, "--state", "open", "--limit", "200", "--json", "number,headRefName"], null, cancellationToken);
                 if (issues.ExitCode != 0 || prs.ExitCode != 0 || closed.ExitCode != 0)
                 {
-                    _error = "gh failed: " + SecretMasker.Mask((issues.ExitCode != 0 ? issues.Stderr : prs.ExitCode != 0 ? prs.Stderr : closed.Stderr).Trim());
+                    p.Error = "gh failed: " + SecretMasker.Mask((issues.ExitCode != 0 ? issues.Stderr : prs.ExitCode != 0 ? prs.Stderr : closed.Stderr).Trim());
                     return;
                 }
 
-                _issues = StatusCommand.Parse(issues.Stdout);
-                _closed = StatusCommand.Parse(closed.Stdout);
+                p.Issues = StatusCommand.Parse(issues.Stdout);
+                p.Closed = StatusCommand.Parse(closed.Stdout);
                 using var doc = JsonDocument.Parse(prs.Stdout);
-                _prs = [.. doc.RootElement.EnumerateArray().Select(e => new OpenPr(e.GetProperty("number").GetInt32(), e.GetProperty("headRefName").GetString() ?? ""))];
-                _error = null;
+                p.Prs = [.. doc.RootElement.EnumerateArray().Select(e => new OpenPr(e.GetProperty("number").GetInt32(), e.GetProperty("headRefName").GetString() ?? ""))];
+                p.Error = null;
             }
             catch (Exception ex) when (ex is InvalidOperationException or JsonException or KeyNotFoundException or IOException or System.ComponentModel.Win32Exception)
             {
                 // the page keeps showing the last read, and says what failed
-                _error = "GitHub not read: " + SecretMasker.Mask(ex.Message);
+                p.Error = "GitHub not read: " + SecretMasker.Mask(ex.Message);
             }
         }
 

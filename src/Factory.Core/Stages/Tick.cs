@@ -56,6 +56,12 @@ public sealed record TickState(IReadOnlyDictionary<int, string> Running, IReadOn
     /// <summary>Issues a stage started outside this tick runs on: their lock is held (ADR-047).</summary>
     public IReadOnlySet<int> Elsewhere { get; init; } = new HashSet<int>();
 
+    /// <summary>
+    /// The roles running now on other products' issues (ADR-060): one tick runs every product, and
+    /// <c>tick_parallel</c> and each role's <c>tick_max</c> count across all of them.
+    /// </summary>
+    public IReadOnlyList<string> Others { get; init; } = [];
+
     /// <summary>A tick that runs nothing yet, with no cap but the roles' own <c>tick_max</c>.</summary>
     public static TickState Idle { get; } = new(new Dictionary<int, string>(), new Dictionary<int, string>(), int.MaxValue);
 }
@@ -287,13 +293,14 @@ public static class Tick
     /// <summary>
     /// Roles with <c>tick_max</c> (ADR-032) come after every role without one and run at most that
     /// many at once, counting the ones already running (ADR-034); all roles together run at most
-    /// <see cref="TickState.Parallel"/> at once. The rest wait, in issue order, for a run to end.
+    /// <see cref="TickState.Parallel"/> at once. Runs on other products (<see cref="TickState.Others"/>)
+    /// count toward both (ADR-060). The rest wait, in issue order, for a run to end.
     /// </summary>
     private static List<TickStep> Limit(List<TickStep> steps, ModelsConfig models, TickState state)
     {
         int? MaxOf(string? role) => role is null ? null : models.Roles[role].TickMax;
-        var perRole = state.Running.Values.GroupBy(r => r, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
-        var free = Math.Max(0, state.Parallel - state.Running.Count);
+        var perRole = state.Running.Values.Concat(state.Others).GroupBy(r => r, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        var free = Math.Max(0, state.Parallel - state.Running.Count - state.Others.Count);
         var ordered = steps.Where(s => s.Role is not null && MaxOf(s.Role) is null)
             .Concat(steps.Where(s => MaxOf(s.Role) is not null))
             .ToList();
