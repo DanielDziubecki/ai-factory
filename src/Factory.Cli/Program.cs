@@ -24,6 +24,8 @@ namespace Factory.Cli;
 /// factory merge-gate --product NAME [--issue N] [--apply] [--root DIR]              (ADR-013, ADR-035)
 /// factory ui --product NAME [--port 7700] [--tailnet-host NAME] [--root DIR]     (one page to see and steer it, ADR-043, ADR-049)
 /// factory revision [--role ROLE] [--labels L1,L2] [--root DIR]                       (ADR-041)
+/// factory judge [--apply] [--root DIR]                                               (the factory judges its own logs, ADR-057)
+/// factory ops --issue N [--apply] [--no-evals] [--root DIR]                         (factory-ops proposes a fix, ADR-057)
 /// </summary>
 public static class Program
 {
@@ -57,6 +59,8 @@ public static class Program
                 "merge-gate" => await MergeGateCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "ui" => await UiCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "revision" => RevisionCommand.Run(ParseOptions(args.Skip(1))),
+                "judge" => await JudgeCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
+                "ops" => await OpsCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 _ => Usage(),
             };
         }
@@ -134,12 +138,14 @@ public static class Program
               factory merge-gate --product NAME [--issue N] [--apply] [--root DIR]
               factory ui --product NAME [--port 7700] [--tailnet-host NAME] [--root DIR]
               factory revision [--role ROLE] [--labels L1,L2] [--root DIR]
+              factory judge [--apply] [--root DIR]
+              factory ops --issue N [--apply] [--no-evals] [--root DIR]
             """);
         return 2;
     }
 
     // options that take no value
-    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--post", "--dry-run", "--last", "--notify", "--apply", "--variants", "--create", "--once", "--pr", "--no-wake" };
+    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--post", "--dry-run", "--last", "--notify", "--apply", "--variants", "--create", "--once", "--pr", "--no-wake", "--no-evals" };
 
     private static Dictionary<string, string> ParseOptions(IEnumerable<string> args)
     {

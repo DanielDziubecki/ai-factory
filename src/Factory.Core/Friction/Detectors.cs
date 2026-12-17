@@ -1,0 +1,291 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Factory.Core.Attention;
+using Factory.Core.Stages;
+
+namespace Factory.Core.Friction;
+
+/// <summary>
+/// One event behind a finding: the factory's own record (ADR-041 id, time, where, what), with the
+/// event's error, summary or reason masked, on one line and cut. That text can come from a model
+/// or an issue: it is data wherever it is shown.
+/// </summary>
+public sealed record Evidence(string Id, DateTimeOffset Ts, string Repo, int? Issue, string Stage, string Outcome, string? TraceId, string? Detail);
+
+/// <summary>
+/// Recurring friction one detector found (ADR-057): a stable fingerprint that names the kind and
+/// never the counts, a title, what it means, the least count that makes it a finding
+/// (friction.yml), and every event behind it in the window, oldest first.
+/// </summary>
+public sealed record Finding(string Fingerprint, string Detector, string Title, string Explanation, int MinCount, IReadOnlyList<Evidence> Evidence)
+{
+    public int Count => Evidence.Count;
+
+    /// <summary>Whether the count reached the detector's threshold.</summary>
+    public bool Over => Count >= MinCount;
+
+    /// <summary>How many of its events came after <paramref name="time"/>: friction that came back after its issue was closed.</summary>
+    public int CountSince(DateTimeOffset time) => Evidence.Count(e => e.Ts > time);
+}
+
+/// <summary>What the judge reads besides the event log: the open issues of each product repo, and the statuses a stage works on.</summary>
+public sealed record JudgeWorld(IReadOnlyDictionary<string, IReadOnlyList<OpenIssue>> OpenIssues, IReadOnlySet<string> StageStatuses)
+{
+    public static readonly JudgeWorld Empty = new(new Dictionary<string, IReadOnlyList<OpenIssue>>(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal));
+}
+
+/// <summary>
+/// The judge's detectors (ADR-057): deterministic, over the factory's own event log, no model and
+/// no network. Each returns every candidate with its count, under its threshold too, so a
+/// finding whose issue is open gets its count updated as it falls; <see cref="Find"/> runs them all.
+/// </summary>
+public static class Detectors
+{
+    public const string StageFailure = "stage_failure";
+    public const string Escalation = "escalation";
+    public const string RoundsOut = "rounds_out";
+    public const string Breaker = "breaker";
+    public const string CostOutlier = "cost_outlier";
+    public const string Stuck = "stuck";
+    public const string GateRefused = "gate_refused";
+
+    /// <summary>Stages whose lines are the judge's and factory-ops' own bookkeeping, never friction.</summary>
+    public const string JudgeStage = "judge";
+
+    public const int DetailMax = 160;
+
+    /// <summary>Every detector over the window that ends at <paramref name="now"/>, sorted by fingerprint.</summary>
+    public static IReadOnlyList<Finding> Find(IReadOnlyList<JsonObject> events, FrictionConfig config, BudgetsConfig budgets, JudgeWorld world, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(events);
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(budgets);
+        ArgumentNullException.ThrowIfNull(world);
+        var from = now - TimeSpan.FromDays(config.WindowDays);
+        var all = events.Where(e => !Notify.EventReader.IsWait(e) && e["stage"]?.ToString() != JudgeStage).ToList();
+        var window = all.Where(e => Spend.Ts(e) is { } ts && ts > from && ts <= now).ToList();
+        var d = config.Detectors;
+        return
+        [
+            .. StageFailures(window, d.StageFailure.MinCount),
+            .. Escalations(window, d.Escalation.MinCount),
+            .. RoundsOuts(window, d.RoundsOut.MinCount),
+            .. BreakerTrips(all, budgets.CircuitBreakers, from, now, d.Breaker.MinCount),
+            .. CostOutliers(window, d.CostOutlier),
+            .. StuckIssues(all, world, budgets.Stalls, now, d.Stuck.MinCount),
+            .. GateRefusals(window, d.GateRefused.MinCount),
+        ];
+    }
+
+    /// <summary>
+    /// Runs of one stage with no valid output, by the cause the executor wrote (it writes these
+    /// errors itself, so the cause is stable), and crashes of the stage. A throttled run is its own
+    /// cause: it retries by itself (ADR-038), but a stage throttled every day is still friction.
+    /// </summary>
+    public static IReadOnlyList<Finding> StageFailures(IEnumerable<JsonObject> window, int minCount) =>
+        [.. window
+            .Where(e => IsFailedRun(e) || Outcome(e) == Tick.Crashed)
+            .GroupBy(e => (Stage: Stage(e), Cause: Outcome(e) == Tick.Crashed ? "crashed" : Cause(e["error"]?.ToString())))
+            .Select(g => new Finding(
+                $"stage-failure:{g.Key.Stage}:{g.Key.Cause}", StageFailure,
+                $"the {g.Key.Stage} fails: {CauseText(g.Key.Cause)}",
+                $"Runs of the {g.Key.Stage} ended without a valid output, or crashed, with the cause `{g.Key.Cause}`. Each one cost a run and, after the retry, a wait for Daniel.",
+                minCount, Ordered(g)))
+            .OrderBy(f => f.Fingerprint, StringComparer.Ordinal)];
+
+    /// <summary>Moves to needs-human of one kind (stage and outcome). A no-output move counts under <see cref="StageFailures"/>.</summary>
+    public static IReadOnlyList<Finding> Escalations(IEnumerable<JsonObject> window, int minCount) =>
+        [.. window
+            .Where(e => e["to_status"]?.ToString() == Transitions.TransitionRules.NeedsHuman && Outcome(e) != IssueStage.NoOutputOutcome)
+            .GroupBy(e => (Stage: Stage(e), Outcome: Outcome(e)))
+            .Select(g => new Finding(
+                $"escalation:{g.Key.Stage}:{g.Key.Outcome}", Escalation,
+                $"the {g.Key.Stage} sends work to Daniel ({g.Key.Outcome})",
+                $"Issues moved to needs-human from the {g.Key.Stage} with the outcome `{g.Key.Outcome}`. Repeated, it may be a prompt that asks too readily, a missing rule, or a real gap in the product's docs.",
+                minCount, Ordered(g)))
+            .OrderBy(f => f.Fingerprint, StringComparer.Ordinal)];
+
+    /// <summary>Loops that ran out without a blocker and went on (ADR-053), per stage.</summary>
+    public static IReadOnlyList<Finding> RoundsOuts(IEnumerable<JsonObject> window, int minCount) =>
+        [.. window
+            .Where(e => Outcome(e) == IssueStage.RoundsOutOutcome)
+            .GroupBy(Stage)
+            .Select(g => new Finding(
+                $"rounds-out:{g.Key}", RoundsOut,
+                $"the {g.Key}'s loop runs out of rounds",
+                $"The {g.Key} still asked for changes when budgets.yml `loops` ran out, so the work went on with open findings (ADR-053). Often it means the judge and the author disagree on the same point every round.",
+                minCount, Ordered(g)))
+            .OrderBy(f => f.Fingerprint, StringComparer.Ordinal)];
+
+    /// <summary>
+    /// Episodes of the failure-rate breaker (ADR-040), replayed from the log: at each stage run in
+    /// the window, the rule the tick applies to the hour before it. An episode starts at the first
+    /// run that trips it and ends at the first that doesn't; each episode is one count.
+    /// </summary>
+    public static IReadOnlyList<Finding> BreakerTrips(IReadOnlyList<JsonObject> all, CircuitBreakersConfig breaker, DateTimeOffset from, DateTimeOffset now, int minCount)
+    {
+        ArgumentNullException.ThrowIfNull(all);
+        ArgumentNullException.ThrowIfNull(breaker);
+        if (breaker.StageFailureRate1h <= 0)
+        {
+            return [];
+        }
+
+        var runs = all.Where(e => Spend.Ts(e) is { } ts && ts > from && ts <= now && (IsRun(e) || Outcome(e) == Tick.Crashed)).OrderBy(e => Spend.Ts(e)).ToList();
+        var episodes = new List<JsonObject>();
+        var tripped = false;
+        foreach (var run in runs)
+        {
+            var rate = Spend.LastHour(all, Spend.Ts(run)!.Value);
+            var trips = rate.Runs >= Math.Max(1, breaker.MinRuns1h) && rate.Rate > breaker.StageFailureRate1h;
+            if (trips && !tripped)
+            {
+                episodes.Add(run);
+            }
+
+            tripped = trips;
+        }
+
+        return
+        [
+            new Finding("breaker:stage-failure-rate", Breaker,
+                "the failure-rate breaker trips",
+                $"More than {Percent(breaker.StageFailureRate1h)} of an hour's stage runs failed or crashed (budgets.yml circuit_breakers), so the tick paused. Each episode starts at the run listed.",
+                minCount, [.. episodes.Select(ToEvidence)]),
+        ];
+    }
+
+    /// <summary>
+    /// Runs that cost more than <c>factor</c> times the median of their stage's runs in the window,
+    /// judged only for a stage with at least <c>min_runs</c> costed runs.
+    /// </summary>
+    public static IReadOnlyList<Finding> CostOutliers(IEnumerable<JsonObject> window, CostOutlierConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var findings = new List<Finding>();
+        foreach (var stage in window.Where(e => IsRun(e) && Spend.Cost(e) > 0).GroupBy(Stage).OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            var costs = stage.Select(Spend.Cost).Order().ToList();
+            if (costs.Count < config.MinRuns)
+            {
+                continue;
+            }
+
+            var median = costs.Count % 2 == 1 ? costs[costs.Count / 2] : (costs[(costs.Count / 2) - 1] + costs[costs.Count / 2]) / 2;
+            var outliers = stage.Where(e => Spend.Cost(e) > config.Factor * median).ToList();
+            findings.Add(new Finding($"cost-outlier:{stage.Key}", CostOutlier,
+                $"some {stage.Key} runs cost far more than usual",
+                $"These runs cost more than {config.Factor.ToString("0.#", CultureInfo.InvariantCulture)} × the {stage.Key}'s median of ${median.ToString("0.000", CultureInfo.InvariantCulture)} over {costs.Count} runs: a prompt that reads too much, a loop of tool calls, or an input that grew.",
+                config.MinCount, Ordered(outliers)));
+        }
+
+        return findings;
+    }
+
+    /// <summary>
+    /// Open issues sitting in a status a stage works on past budgets.yml <c>stalls.status_hours</c>
+    /// (<see cref="TickBrakes.Find"/>, the tick's own rule). An issue waiting for Daniel isn't
+    /// friction of the factory: the tick pushes those already. Each issue and status is its own finding.
+    /// </summary>
+    public static IReadOnlyList<Finding> StuckIssues(IReadOnlyList<JsonObject> all, JudgeWorld world, StallsConfig stalls, DateTimeOffset now, int minCount)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        var findings = new List<Finding>();
+        foreach (var (repo, issues) in world.OpenIssues.OrderBy(r => r.Key, StringComparer.Ordinal))
+        {
+            foreach (var stall in TickBrakes.Find(repo, issues, all, world.StageStatuses, stalls, now).Where(s => !s.WaitsForHuman))
+            {
+                var n = stall.Issue.ToString(CultureInfo.InvariantCulture);
+                var last = all.LastOrDefault(e => e["repo"]?.ToString() == repo && IssueOf(e) == stall.Issue);
+                var evidence = last is null
+                    ? new Evidence($"{repo}#{n}", stall.Since, repo, stall.Issue, "-", "-", null, $"in status:{stall.Status} since its creation")
+                    : ToEvidence(last) with { Detail = $"in status:{stall.Status} since {stall.Since.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC" };
+                findings.Add(new Finding($"stuck:{repo}#{n}:{stall.Status}", Stuck,
+                    $"{repo}#{n} is stuck in {stall.Status}",
+                    $"The issue sits in status:{stall.Status}, where a stage should move it, longer than budgets.yml stalls.status_hours; no stage moved it. The tick's plan (`factory tick` without --apply) says why it waits.",
+                    minCount, [evidence]));
+            }
+        }
+
+        return findings;
+    }
+
+    /// <summary>Inputs the injection gate stopped (ADR-024, ADR-054), per stage: an issue stage's gate or a chat turn in the panel.</summary>
+    public static IReadOnlyList<Finding> GateRefusals(IEnumerable<JsonObject> window, int minCount) =>
+        [.. window
+            .Where(e => (Stage(e) == InjectionGate.EventStage && Outcome(e) == "suspected") || Outcome(e) == "gate_suspected")
+            .GroupBy(Stage)
+            .Select(g => new Finding(
+                $"gate-refused:{g.Key}", GateRefused,
+                g.Key == Chat.IssueChat.Role ? "the injection gate refuses chat turns" : $"the injection gate stops work ({g.Key})",
+                "Jev suspected injected instructions and the work didn't run. When the text is Daniel's own or an ordinary ticket, the gate's threshold or its questions in attention.yml need a look; that file is a brake, so only Daniel changes it.",
+                minCount, Ordered(g)))
+            .OrderBy(f => f.Fingerprint, StringComparer.Ordinal)];
+
+    /// <summary>The cause of a failed run, from the error the executor itself wrote (StageRunner).</summary>
+    public static string Cause(string? error) => error switch
+    {
+        null or "" => "unknown",
+        _ when Tick.IsThrottledError(error) => "throttled",
+        _ when error.StartsWith("timed out", StringComparison.Ordinal) => "timeout",
+        _ when error.StartsWith("no valid output", StringComparison.Ordinal) || error.Contains("contains no JSON object", StringComparison.Ordinal) => "invalid_output",
+        _ when error.StartsWith("pi's provider stopped", StringComparison.Ordinal) => "provider_error",
+        _ when error.StartsWith("pi exited", StringComparison.Ordinal) => "pi_exit",
+        _ when error.StartsWith("couldn't start pi", StringComparison.Ordinal) => "pi_start",
+        _ when error.StartsWith("model ", StringComparison.Ordinal) && error.Contains("isn't listed", StringComparison.Ordinal) => "model_unlisted",
+        _ => "other",
+    };
+
+    private static string CauseText(string cause) => cause switch
+    {
+        "crashed" => "the stage crashed",
+        "throttled" => "the provider throttled it",
+        "timeout" => "it timed out",
+        "invalid_output" => "its answer broke the schema",
+        "provider_error" => "the provider failed",
+        "pi_exit" or "pi_start" => "Pi failed",
+        "model_unlisted" => "its model isn't listed in the sandbox",
+        _ => "no valid output",
+    };
+
+    /// <summary>A stage run's own event: it names its model, and the stage is its actor.</summary>
+    private static bool IsRun(JsonObject e) =>
+        e["model"] is JsonValue && e["actor"]?.ToString() == Stage(e) && Outcome(e) != "budget_exceeded";
+
+    private static bool IsFailedRun(JsonObject e) => IsRun(e) && Outcome(e) == Tick.FailedRun;
+
+    private static IReadOnlyList<Evidence> Ordered(IEnumerable<JsonObject> events) =>
+        [.. events.OrderBy(e => Spend.Ts(e)).Select(ToEvidence)];
+
+    public static Evidence ToEvidence(JsonObject e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        var ts = Spend.Ts(e) ?? DateTimeOffset.MinValue;
+        var detail = (e["error"] ?? e["summary"] ?? e["reason"])?.ToString();
+        return new Evidence(
+            e["id"]?.ToString() is { Length: > 0 } id ? id : $"{Stage(e)}@{ts.UtcDateTime.ToString("O", CultureInfo.InvariantCulture)}",
+            ts,
+            e["repo"]?.ToString() ?? "",
+            IssueOf(e),
+            Stage(e),
+            Outcome(e),
+            e["trace_id"]?.ToString(),
+            detail is null ? null : OneLine(SecretMasker.Mask(detail), DetailMax));
+    }
+
+    /// <summary>The text on one line, without control characters, cut to <paramref name="max"/>.</summary>
+    public static string OneLine(string text, int max)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        var line = new string([.. text.Select(c => char.IsControl(c) ? ' ' : c)]).Trim();
+        return line.Length <= max ? line : line[..(max - 1)] + "…";
+    }
+
+    private static string Stage(JsonObject e) => e["stage"]?.ToString() ?? "?";
+
+    private static string Outcome(JsonObject e) => e["outcome"]?.ToString() ?? "?";
+
+    private static int? IssueOf(JsonObject e) => e["issue"] is JsonValue n && n.TryGetValue<int>(out var number) ? number : null;
+
+    private static string Percent(double share) => (share * 100).ToString("0", CultureInfo.InvariantCulture) + "%";
+}

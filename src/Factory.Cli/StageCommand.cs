@@ -129,6 +129,8 @@ public static class StageCommand
                 }
 
                 break;
+            case RoleConfig.FrictionInput:
+                throw new ArgumentException($"the {role} works on a friction issue in the factory's repo: run `factory ops --issue N` (ADR-057)");
             default:
                 throw new FormatException($"models.yml: role {role} has unknown input '{roleConfig.Input}' (plan, issue or pr)");
         }

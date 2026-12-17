@@ -60,6 +60,12 @@ public sealed class RateLimitsConfig
     /// counts against <see cref="StageRunsPerDay"/> too. 0 or less: no chat turn runs (fails closed).
     /// </summary>
     public int ChatTurnsPerDay { get; init; }
+
+    /// <summary>New friction issues `factory judge` opens in one UTC day (ADR-057); updates of open ones don't count. 0 or less: it opens none (fails closed).</summary>
+    public int FrictionIssuesPerDay { get; init; }
+
+    /// <summary>Runs of the factory-ops role in one UTC day (ADR-057); each counts against <see cref="StageRunsPerDay"/> too. 0 or less: none runs.</summary>
+    public int OpsRunsPerDay { get; init; }
 }
 
 /// <summary>budgets.yml `circuit_breakers`: what stops the whole tick rather than one issue.</summary>

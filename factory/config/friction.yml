@@ -1,0 +1,35 @@
+# The factory's judge of its own behaviour (ADR-057). `factory judge` is code, not a model: it
+# reads events.jsonl over the window below, finds recurring friction with the detectors below, and
+# files each new finding as one issue in `repo`, labelled `label`. A finding already filed and
+# still open only gets its count updated. How many new issues a day: budgets.yml
+# rate_limits.friction_issues_per_day.
+#
+# Every threshold is the least count, in the window, that makes a finding. Raising one hides
+# friction; it never loosens a brake of the pipeline.
+
+repo: DanielDziubecki/ai-factory   # where friction issues and factory-ops PRs go (the factory's own repo)
+label: friction
+window_days: 7
+evidence_max: 12                  # events listed in an issue; the count covers them all
+
+detectors:
+  stage_failure: {min_count: 3}     # runs of one stage with no valid output (timeout, invalid output, Pi failed) or a crash, by cause
+  escalation:    {min_count: 4}     # moves to needs-human of one kind: the stage and its outcome (no_output counts under stage_failure)
+  rounds_out:    {min_count: 3}     # loops that ran out without a blocker (ADR-053), per stage
+  breaker:       {min_count: 1}     # episodes of the failure-rate breaker, replayed from the log with budgets.yml circuit_breakers
+  cost_outlier:  {min_count: 2, factor: 3.0, min_runs: 6}   # runs costing over factor × the median of their stage
+  stuck:         {min_count: 1}     # an open issue in a status a stage works on, past budgets.yml stalls.status_hours
+  gate_refused:  {min_count: 2}     # inputs the injection gate stopped, per stage (issue stages and the panel's chat)
+
+# The factory-ops role (models.yml `factory_ops`): it takes a friction issue and proposes a fix as
+# a draft PR to `repo`, always risk:high, never merged by the factory (ADR-013, ADR-035, ADR-057).
+ops:
+  sandbox: job-radar               # whose sandbox it borrows: ai-factory is public and cloned there read-only
+  head_repo: ""                    # where its branch is pushed: "" for `repo` itself (needs write access), or the factory account's fork
+  branch_prefix: factory-ops/
+  labels: [risk:high, factory-ops]
+  brake_label: touches-brake       # a proposal that wanted to change a brake: never applied, asked as a question
+  diagnoses: 3                     # runs of the finding diagnosed for the role (factory diagnose, ADR-020)
+  eval_product: job-radar          # the product a changed judging role's answer key runs against (ADR-051)
+  eval_cases_dir: ~/evalcases      # <role>-cases.jsonl, on the VPS only: private, never in a sandbox or this repo
+  eval_k: 3

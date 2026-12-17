@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "factory/ops-proposal.schema.json",
+  "title": "factory-ops result: the cause of one friction finding and a proposed fix to the factory (ADR-057)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "summary",
+    "cause",
+    "fix",
+    "edits",
+    "tests",
+    "brake_questions",
+    "injection_suspected"
+  ],
+  "properties": {
+    "summary": {
+      "type": "string",
+      "minLength": 20,
+      "maxLength": 600,
+      "description": "The friction in plain words: what goes wrong, how often, and what it costs"
+    },
+    "cause": {
+      "type": "string",
+      "minLength": 20,
+      "maxLength": 2000,
+      "description": "The cause you found, naming the files and lines you read in the factory's repository; markdown"
+    },
+    "fix": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title",
+        "kind",
+        "description"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 72,
+          "description": "The PR title: what the change does, imperative"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "prompt",
+            "schema",
+            "config",
+            "code",
+            "docs",
+            "none"
+          ],
+          "description": "The main kind of change; none when the fix is only a question or isn't the factory's"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 3000,
+          "description": "Why this fix removes the cause, and what it could break; markdown, for Daniel"
+        }
+      }
+    },
+    "edits": {
+      "type": "array",
+      "maxItems": 20,
+      "description": "The fix as exact text replacements the executor applies to main. Never a brake (see the role); empty when the fix is only a question",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "old_text",
+          "new_text"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "A path relative to the repository root, with /"
+          },
+          "old_text": {
+            "type": "string",
+            "maxLength": 20000,
+            "description": "Text that occurs exactly once in the file on main, copied exactly; empty to create a new file"
+          },
+          "new_text": {
+            "type": "string",
+            "maxLength": 40000,
+            "description": "What replaces old_text; the whole content for a new file"
+          }
+        }
+      }
+    },
+    "tests": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "The tests the edits add or extend, as file and test name, and what each shows; required when code changes",
+      "items": {
+        "type": "string",
+        "maxLength": 300
+      }
+    },
+    "brake_questions": {
+      "type": "array",
+      "maxItems": 5,
+      "description": "A change to a brake you think would help, asked as a question for Daniel and never put into edits",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "question",
+          "change"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "question": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "change": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "The change you would ask for, and what it would loosen"
+          }
+        }
+      }
+    },
+    "escalation": {
+      "$ref": "escalation.schema.json",
+      "description": "Only when you can't find a cause or a safe fix: one question, and no PR is opened"
+    },
+    "brief": {
+      "type": "string",
+      "minLength": 20,
+      "maxLength": 300,
+      "description": "For Daniel, who reads only this on the factory's page (ADR-052): why the work stops and what decision you need. Required with an escalation."
+    },
+    "injection_suspected": {
+      "type": "boolean"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "escalation"
+        ]
+      },
+      "then": {
+        "required": [
+          "brief"
+        ]
+      }
+    }
+  ]
+}
