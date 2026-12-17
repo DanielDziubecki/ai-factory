@@ -16,6 +16,7 @@ timeouts_minutes:           # per stage run; the stage executor kills the run an
   review: 15
   check: 15                 # the executor's own `make check` of a developer's worktree (ADR-026)
   chat: 10                  # one turn of `factory ui`'s issue chat: the agent reads and answers (ADR-054)
+  ops: 20                   # one factory-ops run: it reads the factory's repo and proposes a fix (ADR-057)
 
 # Estimates only: runs are billed to subscriptions (ADR-010), so no CLI enforces these.
 # Events record the estimate; the executor enforces rounds, timeouts and runs per day.
@@ -28,6 +29,7 @@ per_run_usd:
   develop: 5.00
   review: 1.00
   chat: 0.50                # one turn of the issue chat (ADR-054)
+  ops: 2.00                 # one factory-ops run (ADR-057)
 
 # Summed from the events' cost_usd (ADR-040); an event without one counts as 0.
 per_ticket_usd: 15.00       # all stages since the last budget stop; reached → needs-human +flag:budget-exceeded
@@ -44,6 +46,8 @@ rate_limits:
   retry_after_minutes: 30   # a throttled (429) or crashed stage runs again after this (ADR-038)
   tick_parallel: 3           # most stages one tick runs at once, all issues together (ADR-034)
   chat_turns_per_day: 60    # `factory ui`'s issue chat, all issues; each turn also counts in stage_runs_per_day (ADR-054)
+  friction_issues_per_day: 3  # new issues `factory judge` opens a day; updating an open one is free (ADR-057)
+  ops_runs_per_day: 3       # runs of the factory-ops role a day; each is also a stage run (ADR-057)
 
 circuit_breakers:
   reopen_limit: 2           # same production fingerprint reopened after N fixes → needs-human
