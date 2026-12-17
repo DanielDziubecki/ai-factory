@@ -817,6 +817,7 @@ function draftCard(d, running) {
 
 function renderDraft(d) {
   const nodes = [];
+  $("draft-repo").textContent = d.repo;
   $("draft-facts").textContent = `Opens in ${d.repo} through the factory's account`
     + (d.worktree ? ` · the agent reads ${d.worktree} and the product's issues` : " · the agent reads the product's code, docs and issues");
   if (draftOpened) {
