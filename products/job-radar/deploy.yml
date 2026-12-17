@@ -3,8 +3,8 @@
 # only by PR with Daniel's approval. No secrets here: the Railway project tokens are in
 # ~/.config/factory/railway.env on the VPS (bash scripts/setup-railway.sh job-radar).
 
-# The switch: false until the Railway project exists (docs/SETUP.md, "Railway"). false stops every deploy.
-enabled: false
+# The switch: true since the Railway project exists (docs/SETUP.md, "Railway"). false stops every deploy.
+enabled: true
 
 railway:
   # Railway service names in the project, deployed in this order from the merged commit of
