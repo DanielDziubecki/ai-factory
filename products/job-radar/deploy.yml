@@ -20,7 +20,8 @@ environments:
     url: https://job-radar-staging.up.railway.app
   production:
     railway_environment: production
-    url: https://job-radar.up.railway.app
+    # the name Railway generated: job-radar.up.railway.app was taken
+    url: https://api-production-bb034a09.up.railway.app
 
 # Checked from the VPS after the production deploy, and again after a rollback: healthy on a 2xx.
 health:
