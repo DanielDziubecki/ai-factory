@@ -33,6 +33,30 @@ valid_product() { [[ "$1" =~ ^[a-z][a-z0-9-]{1,30}$ ]]; }
 # A Railway project token: letters, digits and '-' only (it is written into a KEY=value file).
 valid_token() { [[ "$1" =~ ^[A-Za-z0-9-]{20,100}$ ]]; }
 
+# A pasted token without what a terminal adds around it: a carriage return, the bracketed-paste
+# markers (ESC[200~ … ESC[201~) and surrounding spaces. Whatever else is wrong stays wrong.
+clean_token() {
+    local t="$1"
+    t="${t//$'\r'/}"
+    t="${t//$'\e[200~'/}"
+    t="${t//$'\e[201~'/}"
+    t="${t#"${t%%[![:space:]]*}"}"
+    t="${t%"${t##*[![:space:]]}"}"
+    printf '%s' "$t"
+}
+
+# Why a value isn't a token, without showing it: its length and the kinds of characters that don't
+# belong. Symbols are named (one each); letters and digits never are.
+token_problem() {
+    local t="$1" why="${#1} characters" symbols
+    [ "${#t}" -ge 20 ] && [ "${#t}" -le 100 ] || why="$why (a token has 20 to 100)"
+    [[ "$t" =~ [[:space:]] ]] && why="$why; has whitespace inside"
+    [[ "$t" =~ [[:cntrl:]] ]] && why="$why; has control characters (a terminal escape?)"
+    symbols="$(LC_ALL=C tr -d 'A-Za-z0-9-' <<<"$t" | LC_ALL=C tr -d '[:space:][:cntrl:]' | fold -w1 | sort -u | tr -d '\n')"
+    [ -z "$symbols" ] || why="$why; has symbols other than '-': $symbols"
+    printf '%s' "$why"
+}
+
 # The key of a product's token for one environment: RAILWAY_TOKEN_JOB_RADAR_STAGING.
 token_key() {
     local product env
@@ -80,7 +104,8 @@ step_tokens() {
         [ "$CHECK" -eq 0 ] || { todo "no $key in $file"; continue; }
         [ -t 0 ] || fail "run it in a terminal: it asks for the tokens"
         read -r -s -p "  Railway project token for $PRODUCT's $env environment (hidden): " token; echo
-        valid_token "$token" || fail "that isn't a Railway project token; nothing was written"
+        token="$(clean_token "$token")"
+        valid_token "$token" || fail "that isn't a Railway project token ($(token_problem "$token")); nothing was written"
         [ "$token" != "$other" ] || fail "that is the other environment's token; make one for $env"
         printf '%s=%s\n' "$key" "$token" | append_private "$file"
         other="$token"
