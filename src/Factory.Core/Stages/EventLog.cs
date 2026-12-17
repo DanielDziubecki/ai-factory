@@ -52,6 +52,9 @@ public sealed record StageEvent
     /// <summary>Jev's answer to the merge gate's questions, for the daily summary (ADR-013).</summary>
     public JevMergeRecord? Jev { get; init; }
 
+    /// <summary>What the deploy step did with the commit in <see cref="HeadSha"/> (ADR-062).</summary>
+    public Deploy.DeployRecord? Deploy { get; init; }
+
     /// <summary>The run's Revision: one sha256 over everything that shaped the model's run (ADR-041, <see cref="Stages.Revision"/>).</summary>
     public string? Revision { get; init; }
 
