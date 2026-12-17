@@ -13,6 +13,7 @@
 | Merge gate (`factory merge-gate`) | VPS, the tick's last step, outside every sandbox | Approved factory PRs: deterministic brakes, then Jev; merges a clear `no_attention`, otherwise waits for Daniel (ADR-013, ADR-035) |
 | Deploy step (`factory deploy`) | VPS, beside the tick's stages, outside every sandbox; the smoke tests in the product's sandbox | After a merge: Railway staging, smoke tests, production, health; a failure opens a bug and rolls production back (ADR-062) |
 | Risk classifier | VPS, called from CI and the merge stage | Deterministic tier from the diff (`factory risk`, src/Factory.Core/Risk) |
+| Judge (`factory judge`) and factory-ops (`factory ops`) | VPS, outside every sandbox; the role in a borrowed sandbox with read-only tools | Daily, code finds recurring friction in events.jsonl and files one `friction` issue per finding in this repo (found by its marker, not the label); factory-ops proposes a fix as a draft `[risk:high]` PR, never a brake, answer keys before ready; only Daniel merges (ADR-057) |
 | Notifier (`INotifier`, ADR-021) | ntfy.sh, random topic | Push `needs-human`, escalations and budget stops to the phone with a short diagnosis and a link; a daily summary |
 | Observability stack | VPS, Docker Compose | OpenTelemetry Collector → Grafana (Tempo traces, Prometheus/Mimir metrics, Loki logs); Langfuse Cloud for LLM calls, through a collector that holds its keys (ADR-015) |
 | Error tracking | VPS (GlitchTip) or Sentry SaaS | Production errors with fingerprints → production intake |
@@ -325,6 +326,7 @@ command posted while one runs and another waits cancels the waiting one.
 | Which instructions and settings did a run have? | The event's `revision` and `factory revision --role R` (ADR-041) |
 | Why is an agent stuck? | herdr session on the VPS (`herdr --remote`) |
 | What needs me? | ntfy push + Projects view filtered to `status:needs-human` |
+| What keeps going wrong in the factory itself? | `friction` issues in this repo from `factory judge`, the panel's "The factory's own friction" and the daily summary (ADR-057) |
 
 ## 6. Data flow of one stage run
 

@@ -35,7 +35,8 @@ providers:
 # the key of its timeout in budgets.yml, and its input: `plan` (the product repo's
 # docs/PRODUCT_PLAN.md on main), `issue` (the issue given with --issue) or `pr` (that issue and the
 # open PR the developer stage opened for it: its diff, its comments, and a worktree at its head;
-# ADR-030). A `pr` role's tools must be read-only. Where a role works follows from its input and
+# ADR-030). `friction` (a friction issue `factory judge` filed in the factory's own repo, its evidence and a
+# read-only checkout of that repo's main; only `factory ops` runs it, ADR-057). A `pr` role's tools must be read-only. Where a role works follows from its input and
 # tools: an `issue` role whose tools only read gets a checkout of main (ADR-042), one with any other
 # tool a development worktree (ADR-026); a `plan` role gets no tools. The executor knows
 # no role by name beyond this. `tick: true`: `factory tick` runs the role on its own, on every open
@@ -57,6 +58,7 @@ roles:
   reviewer:      {provider: codex,  prompt: reviewer.md,    schema: review.schema.json,       budget: review, input: pr, tools: read_only, tick: true}    # must differ from developer (ADR-030)
   prod_triage:   {provider: claude, prompt: prod-triage.md, schema: triage.schema.json,       budget: triage, input: issue}
   issue_chat:    {provider: claude, prompt: issue-chat.md,  schema: chat-proposal.schema.json, budget: chat, input: issue, tools: read_only}   # `factory ui`'s issue chat: talks an issue through with Daniel, proposes one command (ADR-054)
+  factory_ops:   {provider: claude, prompt: factory-ops.md, schema: ops-proposal.schema.json, budget: ops, input: friction, tools: read_only}   # `factory ops`: a friction issue in the factory's repo, a fix proposed as a draft PR (ADR-057)
   ux_designer:   {provider: claude, prompt: ux-designer.md, schema: design.schema.json, budget: design, input: issue, tools: designer, workspace: design, mcp: [awwwards], tick: true, tick_max: 1}   # drafts the screens of an area:ui ticket for Daniel's approval (ADR-063)
 
 # Tool sets per stage, in Pi's tool names. A role names one with `tools:`; without it Pi runs with

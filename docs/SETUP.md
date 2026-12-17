@@ -905,3 +905,61 @@ dotnet run --project src/Factory.Cli -- stage ux_designer --product job-radar --
 From then on the tick does it: the refiner's spec says whether a ticket touches the UI, and you can
 add or remove `area:ui` by hand before the ticket leaves `ready`. A change to the server is a PR that
 changes `factory/design/package-lock.json`, after reading the new version's code.
+
+## 19. You: the factory judges itself (Phase 2 step 5, ADR-057)
+
+`factory judge` reads the event log and finds recurring friction; `factory ops` asks the
+factory-ops role for a fix and opens it as a draft PR to this repository. Both act as the factory's
+account (`ddagents-ai`). Merging stays yours: the merge gate never merges this repository.
+
+The account has **write access** here, for now (ADR-057): a user-owned repository has no Triage
+role. What stops it merging its own PR is the ruleset on `main`, not missing write access: one
+approval required, stale approvals dismissed, the last push must be approved, and only you (repo
+admin) can bypass. Never loosen that rule while the account has write. With write it pushes its
+branches here (`friction.yml ops.head_repo: ""`) and labels issues and PRs (`friction`,
+`factory-ops`, `risk:high`, `touches-brake`, all created). Nothing depends on a label: the judge
+finds its issues by their marker, and a factory-ops PR says `[risk:high]` (and `[touches-brake]`)
+in its title and at the top of its body.
+
+1. Accept the invitation, signed in as `ddagents-ai` on github.com (Settings → Repositories, or the
+   e-mail). Until then `factory judge --apply` opens its issues without the label, and
+   `factory ops --apply` stops before any model runs.
+
+   To take write away later: remove `ddagents-ai` as a collaborator, then fork the repo as
+   `ddagents-ai` (Fork, owner `ddagents-ai`, name `ai-factory`) and set
+   `ops.head_repo: ddagents-ai/ai-factory` in `factory/config/friction.yml` (a PR, risk:high).
+   PRs then come from the fork (the first waits for you to approve its CI run) and labels are
+   skipped with a warning.
+
+2. On the VPS, read a dry run (it changes nothing):
+
+```bash
+ssh -t ai-factory-dev
+```
+
+```bash
+cd ~/src/ai-factory && git pull && dotnet run --project src/Factory.Cli -- judge
+```
+
+3. When the findings look right, add the daily run to cron (`crontab -e`), after the summary:
+
+```
+17 6 * * * cd $HOME/src/ai-factory && bash -lc 'dotnet run --project src/Factory.Cli -- judge --apply' >> $HOME/.local/state/factory/judge.log 2>&1
+```
+
+4. To have a fix proposed for friction issue N, see it first, then open the PR:
+
+```bash
+dotnet run --project src/Factory.Cli -- ops --issue N
+```
+
+```bash
+dotnet run --project src/Factory.Cli -- ops --issue N --apply
+```
+
+   The first runs the role and applies its edits to `~/.local/state/factory/ops/ai-factory`, and
+   prints the diff and the PR it would open. The second opens the draft PR, comments on the issue,
+   runs the answer key of every judging stage it changes from `~/evalcases` (`--no-evals` skips
+   them; the PR then stays a draft), and marks the PR ready only when they all passed. A PR titled
+   `[risk:high][touches-brake]` (and labelled `touches-brake`) starts with a warning: the role wanted to change a brake, and the executor
+   applied none of it.
