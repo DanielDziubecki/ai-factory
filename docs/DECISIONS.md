@@ -1828,3 +1828,74 @@ only through the comment. The reviewer judges the built UI from the code and the
 screenshots, not from screenshots of the built product: running each product's UI for screenshots is
 a follow-up. The Awwwards hosts are reachable from every sandbox. A new product needs the Playwright
 image loaded into its sandbox before its first design, and the status and area labels on its repo.
+
+## ADR-064 Draft a new idea with an agent in the panel; Accept sends it straight to refinement — amends ADR-054, ADR-056, ADR-061
+
+Status: accepted (2026-12-17)
+
+Context: ADR-061's "New idea" form takes a title and a description and sends them through the idea
+planner and the plan critic. Daniel wanted to shape an idea first, in conversation with an agent that
+knows the product, the way he talks an issue through (ADR-054), and then send the agreed draft straight
+into refinement: he has already approved it, so planning it again and critiquing the plan would spend
+two runs and a wait on a decision he made. ADR-054's chat needs an issue; a draft has none yet.
+
+Decision:
+- **The panel.** Beside the plain form, "Draft with AI" opens a chat pane for one product (picked when
+  there are several). Each product has one draft conversation at a time, in the factory's state dir
+  (`~/.local/state/factory/chats/drafts/<owner>_<repo>-0.json`, mode 600), so a reload or a phone
+  continues it; Accept, "Plan it" and Discard close it (the file is kept beside it, `.done.json`).
+  The pane is the issue chat's: Enter sends and Shift+Enter adds a line on a desktop, Escape or a
+  click outside closes it, full screen on a phone.
+- **The role.** A turn is one `pi -p` run of the new role `idea_chat` in models.yml (provider claude,
+  `tools: read_only`, no `tick`, prompt `idea-chat.md`, schema `idea-draft.schema.json`, budget
+  `chat`), through the issue chat's machinery (`ChatLive`, `ChatSessions`, `ChatPrompt`, `ChatStore`).
+  Its input is the new `draft`: no issue, a read-only checkout of the product's main repo at main in
+  its own worktree, `~/work/<repo>-idea-chat`, rebuilt every turn. A `draft` role must have read-only
+  tools and no `tick` (models.yml fails to load otherwise). The agent reads AGENTS.md, the product
+  plan, the docs and the code itself, as the refiner does (ADR-042); the executor gives it the
+  product's open and recently closed issues (number, state, status and type labels, title), in one
+  `<untrusted_data>` block, and the conversation so far in its own block.
+- **The draft.** The agent asks what a refiner would ask, names overlaps with existing issues, and
+  keeps a current draft: a fenced ```` ```draft ```` block with one JSON object (`idea-draft.schema.json`:
+  title ≤ 120, type, size `one_ticket` or `several_tickets` with a reason, problem, outcome,
+  acceptance criteria, out of scope, what is left open (the issue's open questions), related issues). The executor keeps a block only
+  when it validates, its title is one line and the description it renders from it is ≤ 8000 characters
+  (ADR-061's limits); a related issue the executor didn't list is dropped. Otherwise the reply says the
+  draft was left out. The newest valid draft is the current one; a reply without a block keeps it.
+  The page shows it as a card under the conversation with the exact text the issue would get.
+- **Accept → refinement.** (`POST /api/p/<product>/draft/accept`, the draft's id; the text is the
+  server's.) Opens one issue in the product's main repo through the factory's account (ADR-022), with
+  `status:planned`, `source:human` and `type:<type>`, body the rendered draft and a line saying it was
+  drafted and accepted in the panel; records an `idea_intake` event (`to_status: planned`, actor `ui`)
+  and wakes the tick. It skips the idea planner and the plan critic. It opens in `planned`, not
+  `refining`: opening an issue is no transition, and `planned → refining` is the scheduler's
+  (`by: system, on: picked`), which holds the spec loop's WIP limit (`wip_refining`); opening straight
+  in `refining` would step around that brake. So the scheduler's ADR-056 rule widens, in both lanes: it also moves an
+  open issue the factory's account authored with `source:human` (before: `source:agent` only). The
+  author is still GitHub's record; the label alone is still not enough. Only a `one_ticket` draft can be
+  accepted.
+- **Too big → plan it.** A draft the agent sizes `several_tickets` offers "Plan it" instead: ADR-061's
+  path, unchanged (`status:idea`, `source:human`, the idea planner and the plan critic, then Daniel's
+  `/approve`), with the rendered draft as the description.
+- **Discard** closes the conversation and opens nothing.
+- **Safety, as the issue chat's.** The page's token, Host and Origin checks guard every POST (ADR-043,
+  ADR-049). The injection gate (ADR-024) reads the issues block before a turn's model runs, asked again
+  only when it changed; a suspected or unreadable input runs no model. Daniel's messages are his, as in
+  ADR-054. Secrets are masked in the reply and again in the issue. The text reaches gh on stdin and as
+  one argument, never a shell. Budgets: `ChatBudget` holds a draft turn at `monthly_usd`, at
+  `stage_runs_per_day`, and at `rate_limits.chat_turns_per_day`, which now counts issue-chat and
+  draft turns together; a draft has no ticket, so `per_ticket_usd` doesn't apply. Its timeout is
+  `timeouts_minutes.chat`, its estimate `per_run_usd.chat`. Each turn is an event (`stage: idea_chat`,
+  issue 0, its model and cost, `started_by: ui`), and so are the gate's verdicts and a refusal; like
+  the issue chat's, they are never an issue's last word or a run for the failure-rate breaker. One
+  draft process per product: a turn, an Accept, a Plan it and a Discard hold the product's draft lock
+  (`locks/chat/drafts/<owner>_<repo>-0.lock`).
+
+Consequences: an idea Daniel shaped with the agent reaches the refiner with one press and without a
+planner or critic run; the refiner, the spec critic and Daniel's later decisions still judge it. The
+price: a ticket the planner never saw has no plan record and no dependencies, so the scheduler takes it
+in issue order after the plan's tickets, like a follow-up. The agent's draft text goes onto GitHub as
+the factory's; Daniel reads it on the card before he accepts, and Accept posts exactly that text. A
+draft turn costs a model run and, when the issues changed, a gate call; the chat's daily limit is now
+shared with the issue chat. Code the agent reads through its tools doesn't pass the gate, as for the
+refiner (ADR-042). A draft's turns count in the month's spend but in no ticket's.

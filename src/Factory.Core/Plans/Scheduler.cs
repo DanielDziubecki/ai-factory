@@ -35,7 +35,8 @@ public sealed record SchedulerLane(string From, string To, IReadOnlySet<string> 
 /// never from issue text; their statuses are read from GitHub at that moment. After the plan's
 /// tickets come the issues the factory opened itself (author is the factory's account, label
 /// source:agent, in no plan), such as ADR-053's follow-ups, oldest first and with no dependencies
-/// (ADR-056). Who authored an issue is GitHub's record, not issue text.
+/// (ADR-056); and those Daniel accepted from a draft in the panel, which the factory opened with
+/// source:human (ADR-064). Who authored an issue is GitHub's record, not issue text.
 /// </summary>
 public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, EventLog events, int wipLimit, TimeProvider? clock = null, SchedulerLane? lane = null, string? factoryLogin = null)
 {
@@ -45,6 +46,9 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
     public const string UiLabel = "area:ui";
     public const string FactoryTicketKey = "factory";
     public const string AgentLabel = "source:agent";
+
+    /// <summary>The labels of an issue the factory opened outside a plan: its own follow-ups (ADR-056) and Daniel's accepted drafts (ADR-064).</summary>
+    public static readonly IReadOnlySet<string> OwnSources = new HashSet<string>(StringComparer.Ordinal) { AgentLabel, IdeaPlan.HumanSource };
     public static readonly IReadOnlySet<string> Done = new HashSet<string>(StringComparer.Ordinal) { "merged", "deployed" };
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly SchedulerLane _lane = lane ?? SchedulerLane.Spec;
@@ -53,7 +57,7 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
 
     private string To => _lane.To;
 
-    private sealed record IssueState(bool Open, IReadOnlyList<string> Statuses, string? Author = null, bool FromAgent = false, bool Ui = false)
+    private sealed record IssueState(bool Open, IReadOnlyList<string> Statuses, string? Author = null, bool Own = false, bool Ui = false)
     {
         public string? Status => Statuses.Count == 1 ? Statuses[0] : null;
     }
@@ -107,13 +111,13 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
             }
         }
 
-        // then what the factory opened itself and no plan lists (ADR-056)
+        // then what the factory opened itself and no plan lists (ADR-056), Daniel's accepted drafts too (ADR-064)
         if (factoryLogin is { Length: > 0 } login)
         {
             var planned = plans.All(repo).SelectMany(r => r.Tickets.Values).ToHashSet();
             foreach (var (number, state) in issues.OrderBy(i => i.Key))
             {
-                if (!state.Open || state.Status != From || !state.FromAgent || planned.Contains(number)
+                if (!state.Open || state.Status != From || !state.Own || planned.Contains(number)
                     || !string.Equals(state.Author, login, StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
@@ -202,7 +206,7 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
                         .ToList(),
                     i.TryGetProperty("author", out var a) && a.ValueKind == JsonValueKind.Object && a.TryGetProperty("login", out var l)
                         ? l.GetString() : null,
-                    Labels(i).Contains(AgentLabel),
+                    Labels(i).Any(OwnSources.Contains),
                     Labels(i).Contains(UiLabel)));
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
