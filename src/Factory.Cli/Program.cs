@@ -22,6 +22,7 @@ namespace Factory.Cli;
 /// factory stage-eval --product NAME --role ROLE [--cases FILE] [--k N] [--root DIR]   (a stage's answer key, ADR-051)
 /// factory stage-eval --capture RUNFILE --commit SHA --accept V[,V] --why TEXT [--name NAME] [--must-mention W[,W]]
 /// factory merge-gate --product NAME [--issue N] [--apply] [--root DIR]              (ADR-013, ADR-035)
+/// factory deploy --product NAME [--apply] [--retry] [--check] [--root DIR]                    (ADR-062)
 /// factory ui --product NAME [--port 7700] [--tailnet-host NAME] [--root DIR]     (one page to see and steer it, ADR-043, ADR-049)
 /// factory revision [--role ROLE] [--labels L1,L2] [--root DIR]                       (ADR-041)
 /// </summary>
@@ -55,6 +56,7 @@ public static class Program
                 "jev-eval" => await JevEvalCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "stage-eval" => await StageEvalCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "merge-gate" => await MergeGateCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
+                "deploy" => await DeployCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "ui" => await UiCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "revision" => RevisionCommand.Run(ParseOptions(args.Skip(1))),
                 _ => Usage(),
@@ -132,6 +134,7 @@ public static class Program
               factory stage-eval --product NAME --role ROLE [--cases FILE] [--k N] [--root DIR]
               factory stage-eval --capture RUNFILE --commit SHA --accept V[,V] --why TEXT [--name NAME] [--must-mention W[,W]]
               factory merge-gate --product NAME [--issue N] [--apply] [--root DIR]
+              factory deploy --product NAME [--apply] [--retry] [--check] [--root DIR]
               factory ui --product NAME [--port 7700] [--tailnet-host NAME] [--root DIR]
               factory revision [--role ROLE] [--labels L1,L2] [--root DIR]
             """);

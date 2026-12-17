@@ -24,6 +24,8 @@ namespace Factory.Cli;
 /// Each round, for a product attention.yml lets merge without Daniel, Jev's merge gate runs on the
 /// approved PRs (`factory merge-gate`, ADR-035). The monthly budget and the failure-rate breaker
 /// hold new stages, and an issue stuck in one status pushes once (ADR-040, src/Factory.Core/Stages/Brakes).
+/// When issues wait in merged and the product has an enabled deploy.yml, the deploy step (ADR-062,
+/// `factory deploy`) runs beside the stages, one at a time: staging, smoke tests, production, health.
 /// With --apply, each lasting wait the plan gives goes into the event log once per reason (ADR-041);
 /// each stage it starts gets its own job id, shared by all that stage's events.
 /// Exit 0, or 1 when a stage failed (the stage itself notified).
@@ -97,6 +99,7 @@ public static class TickCommand
         var first = true;
         var changed = true;
         var anyRan = false;
+        Task<bool>? deploying = null;
         var limitReached = false;
         var pauseSaid = false;
         while (true)
@@ -124,6 +127,22 @@ public static class TickCommand
             var elsewhere = IssueLock.Held(FactoryState.IssueLocksPath(), repo, running.Keys.ToHashSet());
             changed |= await MoveAsync(gh, rules, events, budgets, repo, apply, running.Keys.Concat(elsewhere).ToHashSet(), tokens.Login, cancellationToken);
             changed |= await MergeGateAsync(paths, product, apply, cancellationToken);
+            // ADR-062: the deploy step runs beside the stages, one at a time; its moves reach the board next round
+            if (deploying is { IsCompleted: true })
+            {
+                changed |= await deploying;
+                deploying = null;
+            }
+
+            if (apply)
+            {
+                deploying ??= Task.Run(() => DeployCommand.TickAsync(paths, product, apply, cancellationToken), cancellationToken);
+            }
+            else if (first)
+            {
+                await DeployCommand.TickAsync(paths, product, apply, cancellationToken);
+            }
+
             if (changed)
             {
                 // the board shows the moves before a long stage runs, and every move after it (ADR-033)
@@ -226,6 +245,12 @@ public static class TickCommand
 
             failed += Collect(running, waiting, ref changed);
             first = false;
+        }
+
+        // a deploy still running holds this tick, and so the next one, until it ends: one deploy at a time
+        if (deploying is not null && await deploying)
+        {
+            anyRan = true;
         }
 
         if (apply)

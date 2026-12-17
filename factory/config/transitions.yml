@@ -45,8 +45,8 @@ transitions:
   - {from: in-dev,         to: merged,      by: system, on: pr_merged}       # merged while the review had sent it back: still his decision (ADR-045)
   - {from: ready-to-merge, to: needs-human, by: system, on: attention}       # not used by the merge gate: it holds the PR in
   - {from: ready-to-merge, to: needs-human, by: system, on: high_risk}       # ready-to-merge with attention:needs-human (ADR-035)
-  - {from: merged,         to: deployed,    by: system, on: deploy_healthy}
-  - {from: merged,         to: needs-human, by: system, on: rollback_failed}
+  - {from: merged,         to: deployed,    by: system, on: deploy_healthy}   # main's head live and healthy in production (ADR-062)
+  - {from: merged,         to: needs-human, by: system, on: rollback_failed}  # a production deploy failed and so did its rollback (ADR-062); /approve returns it to merged
 
   # the per-ticket budget (budgets.yml per_ticket_usd, ADR-040): checked before a stage's model runs
   - {from: refining,  to: needs-human, by: system, on: ticket_budget_exceeded}

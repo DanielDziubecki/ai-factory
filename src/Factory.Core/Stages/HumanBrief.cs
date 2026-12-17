@@ -149,6 +149,11 @@ public static class HumanBrief
         Clean($"{(pr is { } n ? $"PR #{Num(n)}" : "Its PR")} was approved but can't merge as it is: {Clean(reason ?? "see the merge gate's comment", ReasonMax)}. "
             + "Send it back to development (/answer) or end it (/reject).", Stored);
 
+    /// <summary>A production deploy failed and rolling it back failed too (ADR-062): production may run broken code.</summary>
+    public static string RollbackFailed(string sha, string reason) =>
+        Clean($"The deploy of {sha} failed in production and rolling it back failed too ({Clean(reason, ReasonMax)}), so production may be down or run broken code. "
+            + "Fix production in Railway (redeploy the last good deployment), then /approve to let the next deploy take this issue again, or /reject.", Stored);
+
     /// <summary>Untrusted text for an event or the page: secrets masked, one line without control characters, cut.</summary>
     public static string Clean(string text, int max = Stored)
     {

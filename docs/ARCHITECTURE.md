@@ -11,6 +11,7 @@
 | Network allowlist | VPS (tinyproxy + Incus ACL) | Sandboxes reach only allowlisted hosts (ADR-011) |
 | Attention labeler (`factory attention`, to build) | GitHub-hosted runner, `pull_request_target`; no sandbox, no tools | Jev labels PRs, issues and production intake `attention:needs-human`/`fyi`, fails closed (ADR-012) |
 | Merge gate (`factory merge-gate`) | VPS, the tick's last step, outside every sandbox | Approved factory PRs: deterministic brakes, then Jev; merges a clear `no_attention`, otherwise waits for Daniel (ADR-013, ADR-035) |
+| Deploy step (`factory deploy`) | VPS, beside the tick's stages, outside every sandbox; the smoke tests in the product's sandbox | After a merge: Railway staging, smoke tests, production, health; a failure opens a bug and rolls production back (ADR-062) |
 | Risk classifier | VPS, called from CI and the merge stage | Deterministic tier from the diff (`factory risk`, src/Factory.Core/Risk) |
 | Notifier (`INotifier`, ADR-021) | ntfy.sh, random topic | Push `needs-human`, escalations and budget stops to the phone with a short diagnosis and a link; a daily summary |
 | Observability stack | VPS, Docker Compose | OpenTelemetry Collector → Grafana (Tempo traces, Prometheus/Mimir metrics, Loki logs); Langfuse Cloud for LLM calls, through a collector that holds its keys (ADR-015) |
@@ -39,7 +40,7 @@ proposed ─► planned ─► refining ─► critique ─► ready ─► in-d
 * `ready`: spec approved, dependencies met.
 * `in-dev` / `in-review`: implementation loop, bounded by `review_rounds`.
 * `ready-to-merge`: all required checks green, review approved.
-* `merged` / `deployed`: closed out by deploy pipeline and health checks.
+* `merged` / `deployed`: the deploy step (ADR-062) moves `merged` to `deployed` once main's head is live and healthy in production; a failed rollback moves it to `needs-human`.
 * `needs-human`: an escalation is open; the issue holds one question with a default. A human
   exit must return to where the escalation came from (its origin, from the executor's records):
   the origin itself or a status it moves to directly; `rejected` is always allowed, and is the
@@ -204,6 +205,11 @@ Required GitHub checks: `ci / check`, `ci / secrets`, `factory / risk`.
 | low | auto-merge | auto deploy to staging, then production after smoke tests |
 | medium | auto-merge | staging, then production canary with automatic rollback on error-rate/latency thresholds |
 | high | **human `/approve`** | as medium, after approval |
+
+The deploy column is ADR-062 for every tier today: staging, the product's smoke tests against it in the
+sandbox, production, its health check, and on failure a rollback and a `type:bug` issue
+(`products/<product>/deploy.yml`, Railway). The canary and the SLO-based rollback for medium, and an
+`/approve` before production for high, are not built: a high-risk PR reaches main only by Daniel's merge.
 
 Until Phase 4 "auto-merge" is Jev's merge gate (ADR-013, ADR-035), on only for the products
 attention.yml lists. After an approving review the tick moves the issue to `ready-to-merge` once
