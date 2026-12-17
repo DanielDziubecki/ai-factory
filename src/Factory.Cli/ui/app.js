@@ -323,6 +323,8 @@ function renderHealth(v) {
     stat("limit per ticket", h.per_ticket_usd ? `$${h.per_ticket_usd}` : "none"));
 }
 
+let lastLogKey = "";
+
 function render(v) {
   view = v;
   // the page is rebuilt every two seconds: a box Daniel scrolled keeps its place
@@ -331,7 +333,9 @@ function render(v) {
   renderYou(v);
   renderAgents(v);
   renderBoard(v);
-  renderLog(v);
+  // the log is most of the page: rebuild it only when its events or tick lines changed
+  const logKey = JSON.stringify([v.events, v.tick_log]);
+  if (logKey !== lastLogKey) { lastLogKey = logKey; renderLog(v); }
   renderHealth(v);
   if (chatIssue) {
     // a chat opened from the address (#chat-N) before the first update gets its title and link now
