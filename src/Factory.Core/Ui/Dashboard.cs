@@ -126,7 +126,11 @@ public sealed record Health(
 public sealed record DashboardView(
     string Repo, DateTimeOffset Now, bool TickRunning, bool Paused, DateTimeOffset? GitHubRead, string? GitHubError,
     IReadOnlyList<WaitItem> WaitsForYou, IReadOnlyList<PipelineRow> Pipeline, IReadOnlyList<LiveRunView> Agents,
-    IReadOnlyList<EventRow> Events, IReadOnlyList<string> TickLog, Health Health, Overall Overall);
+    IReadOnlyList<EventRow> Events, IReadOnlyList<string> TickLog, Health Health, Overall Overall)
+{
+    /// <summary>The factory's own friction issues and factory-ops PRs of the last week (ADR-057), from the event log; set by `factory ui`.</summary>
+    public IReadOnlyList<global::Factory.Core.Friction.FrictionRow> Friction { get; init; } = [];
+}
 
 /// <summary>
 /// What `factory ui` shows (ADR-043), from GitHub's open issues and PRs, the event log, the tick's

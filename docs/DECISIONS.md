@@ -1454,3 +1454,86 @@ plan tickets move, as before.
 Consequences: follow-ups go through the spec and development loops on their own. An approved
 agent proposal moved to `planned` is picked the same way. Duplicate follow-ups for one issue are
 each picked; the refiner sees the other ticket and Daniel can `/reject` one.
+
+## ADR-057 The factory judges its own logs daily in code; factory-ops proposes fixes as PRs only Daniel merges — extends ADR-020, ADR-051
+
+Status: accepted (2026-12-17)
+
+Context: BUILD_PLAN Phase 2 Step 5. The factory's friction (a stage that keeps breaking its
+schema, a breaker that trips, loops that run out, a chat Jev refuses) was found by Daniel reading
+events.jsonl and the phone's pushes. ADR-020 planned a `factory-ops` role that reads diagnoses and
+proposes fixes. The risk is an agent changing its own guard: the factory may propose, never decide.
+
+Decision:
+- **The judge is code, not a model.** `factory judge [--apply]` reads events.jsonl over
+  `factory/config/friction.yml` `window_days` (7) and each registered product's open issues, and
+  runs seven detectors (`src/Factory.Core/Friction/Detectors.cs`): failed runs of one stage by the
+  cause the executor wrote (timeout, invalid output, throttled, provider, Pi, crash); moves to
+  needs-human of one kind (stage and outcome; no-output counts under failures); loops that ran out
+  (ADR-053); episodes of the failure-rate breaker, replayed from the log with budgets.yml's own rule;
+  runs costing over `factor` × their stage's median; open issues stuck in a stage status past
+  `stalls.status_hours` (the tick's rule; waits for Daniel are not friction); and inputs the
+  injection gate stopped, chat turns included. Each finding has a fingerprint that names the kind
+  and never the count (`stage-failure:refiner:invalid_output`, `stuck:o/r#12:in-dev`), a count, its
+  events (ids, issues, traces, the masked error) and a threshold in friction.yml.
+- **One issue per finding, never a duplicate.** A new finding over its threshold opens one issue in
+  the factory's repo (`friction.yml repo`), labelled `friction`, its body carrying a marker with the
+  fingerprint and count. The judge reads back only issues the factory's own account opened with
+  that marker (GitHub's author, not text), so nobody can file one that hides a finding. An open one
+  gets its count rewritten when it changes, under the threshold too; a closed one counts only what
+  came after it was closed and opens a new issue when that reaches the threshold again. New issues
+  go worst first, at most `rate_limits.friction_issues_per_day` (3) a UTC day; updates are free.
+  Without `--apply` it prints what it would file and changes nothing. The judge's own lines
+  (`stage: judge`) are never friction and never a run.
+- **factory-ops is a stage like the others.** `factory ops --issue N [--apply] [--no-evals]` runs
+  the role `factory_ops` (models.yml `input: friction`, `tools: read_only`; loading fails for a
+  friction role with tick or any tool that writes; `factory stage` refuses it). The executor
+  rebuilds the finding's evidence from the event log with the detectors, never from the issue's
+  text; adds diagnoses of its newest runs (`Diagnosis.FromEvent`, with the trace when the Viewer key
+  is there, ADR-020) and comments on the issue by accounts with write access; passes the
+  untrusted inputs through the injection gate (ADR-024); and runs the role in a read-only checkout
+  of the factory's main (ADR-042) inside the sandbox it borrows (`ops.sandbox`), where the public
+  repo is cloned without credentials. The role holds no token and no Langfuse key. It counts
+  against `stage_runs_per_day` and its own `ops_runs_per_day` (3).
+- **Its fix is edits the executor applies.** The role answers `ops-proposal.schema.json`: cause,
+  fix, and `edits` as exact replacements (an `old_text` found exactly once, or a new file). Code on
+  the VPS applies them to factory-ops' own clone (`~/.local/state/factory/ops/`, never the checkout
+  the factory runs from), on a fresh `factory-ops/<N>-<slug>` branch from main; an edit that doesn't
+  apply stops the proposal. It commits as the factory's account, pushes with the token in git's
+  environment (ADR-026) and opens a **draft** PR labelled `risk:high` and `factory-ops`, and
+  comments the PR on the friction issue.
+- **It never loosens a brake, in its prompt and in code.** `OpsGuard` refuses, before anything is
+  applied: budgets.yml, transitions.yml, risk-rules.yml, attention.yml, friction.yml, labels.yml,
+  the answer keys, CI, `AGENTS.md`, `_common.md`, factory-ops' own prompt and schema, analyzer
+  config, scripts, product registrations and the brakes' code (risk, transitions, gates, spend,
+  stalls, masker, its own guard); an edit of an existing test that doesn't keep the old text whole;
+  and text that silences an analyzer, a warning or a test anywhere. In models.yml a model, prompt or
+  schema may change, but not `harness`, `tools`, `workspace` or a role's tools, input or tick
+  (those edits are put back). The staged change is checked again against the brakes before the
+  push. The prompt tells the role to ask a brake change as a `brake_question`; a refused edit or a
+  question adds the `touches-brake` label and puts a warning first in the PR. The list lives in code,
+  and the guard's file is itself a brake.
+- **A changed judging stage must pass its answer key before the PR is ready.** The stages a
+  proposal changes are found by their Revision (ADR-041) on main and on the branch. For each, when
+  its tools only read and `<ops.eval_cases_dir>/<role>-cases.jsonl` exists on the VPS (the private
+  keys, ADR-014, never in a sandbox or this repo), `factory stage-eval` runs it from the proposal's
+  checkout (ADR-051); only pass or fail per stage is posted. The PR is marked ready only when every
+  changed stage's key passed; a stage without a key, or any models.yml change (Daniel runs the key
+  himself), keeps it a draft.
+- **Never merged by the factory.** Every PR is risk:high and the merge gate holds the factory's own
+  repo whatever its products say (`auto_merge.factory_repo`, ADR-013, ADR-035, ADR-055); a test ties
+  friction.yml's repo to it. factory-ops PRs belong to no product issue, so the tick never reviews or
+  gates them. Daniel reviews and merges.
+- The panel lists the week's friction issues and factory-ops PRs, and the daily summary lists those
+  of the day, from the events the judge and factory-ops write (`friction_opened`,
+  `friction_updated`, `pr_opened`).
+- Nothing runs by itself yet: the daily cron line for `factory judge --apply` is Daniel's to add
+  after he reads a dry run (docs/SETUP.md §17).
+
+Consequences: friction becomes an issue with its evidence the day after it recurs, and a fix is a
+PR away. The factory's account needs a way to push a branch and to label (docs/SETUP.md §17): today
+it has read access to the public repo only, so `factory ops --apply` stops before the model runs.
+The judge counts by the executor's own error strings: a reworded error splits a finding until the
+detector learns it. Thresholds in friction.yml trade noise for silence; raising one hides friction,
+and friction.yml is a brake factory-ops can't touch. Pruning docs/DECISIONS.md (about 120 KB) is a
+candidate finding (a document-size detector), not built here.

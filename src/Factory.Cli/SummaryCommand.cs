@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Factory.Core.Attention;
+using Factory.Core.Friction;
 using Factory.Core.Notify;
 using Factory.Core.Stages;
 
@@ -45,6 +46,16 @@ public static class SummaryCommand
         foreach (var line in MergeGate.Summary(runs))
         {
             sb.AppendLine(line);
+        }
+
+        // ADR-057: what the judge filed about the factory itself, and what factory-ops proposed
+        var friction = Path.Combine(FactoryPaths.Discover(o.GetValueOrDefault("root", Directory.GetCurrentDirectory())).Config, "friction.yml");
+        if (File.Exists(friction))
+        {
+            foreach (var line in FrictionReport.SummaryLines(runs, FrictionConfig.Load(friction).Repo, since))
+            {
+                sb.AppendLine(line);
+            }
         }
 
         var text = SecretMasker.Mask(sb.ToString());

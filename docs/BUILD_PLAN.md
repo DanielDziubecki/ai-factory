@@ -208,13 +208,17 @@ observable.
       `auto_merge.enabled: true` and lists the product.
 - Acceptance: no PR merged without Daniel that the answer key says needed him.
 
-### Step 5 — The factory learns from its own logs
-- [ ] A `factory-ops` role reads `events.jsonl` and the diagnoses of recent runs (failures,
-      retries, escalations, cost; `factory diagnose`, ADR-020) and proposes fixes to the factory:
-      prompts, schemas, budgets, scripts. It holds no Langfuse key: the executor gives it the
-      evidence as untrusted data.
-- [ ] Its proposals are PRs to ai-factory, always `risk:high`: an agent changing the guard needs
-      Daniel's approval, and a prompt or model change must pass the eval sets first.
+### Step 5 — The factory learns from its own logs (ADR-057)
+- [x] `factory judge`, code not a model, reads `events.jsonl` daily and files recurring friction
+      (failures by cause, escalations, loops that run out, breaker trips, cost outliers, stuck
+      issues, gate refusals) as one `friction` issue per fingerprint in ai-factory, capped per day.
+- [x] A `factory-ops` role reads a friction issue's evidence and the diagnoses of its runs
+      (`factory diagnose`, ADR-020) as untrusted data, with read-only tools over ai-factory, and
+      proposes a fix: prompts, schemas, config, code with tests. It holds no Langfuse key or token.
+- [x] Its proposals are draft PRs to ai-factory, always `risk:high`, never merged by the factory;
+      it never loosens a brake (prompt and `OpsGuard`), and a changed judging stage must pass its
+      answer key (ADR-051) before the PR is ready.
+- [ ] The factory's account can label and push to a fork (docs/SETUP.md §17); the daily cron line.
 - Acceptance: one factory fix proposed from real logs, reviewed by Daniel and merged.
 
 ### Alongside — a live view of the agents (separate concern)

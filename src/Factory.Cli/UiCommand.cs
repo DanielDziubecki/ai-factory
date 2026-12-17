@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Factory.Core.Friction;
 using Factory.Core.GitHub;
 using Factory.Core.Notify;
 using Factory.Core.Stages;
@@ -167,6 +168,7 @@ public static class UiCommand
         private readonly TransitionRules _rules = TransitionRules.Load(paths);
         private readonly ModelsConfig _models = ModelsConfig.Load(Path.Combine(paths.Config, "models.yml"));
         private readonly DashboardLimits _limits = DashboardLimits.Parse(File.ReadAllText(Path.Combine(paths.Config, "budgets.yml")));
+        private readonly string _frictionRepo = File.Exists(Path.Combine(paths.Config, "friction.yml")) ? FrictionConfig.Load(Path.Combine(paths.Config, "friction.yml")).Repo : "";
         private readonly FactoryControl _control = new(FactoryState.ControlPath());
         private readonly EventLog _events = new(FactoryState.EventsPath());
         private readonly Dictionary<string, (DateTime Written, long Length, LiveRun Run)> _runs = new(StringComparer.Ordinal);
@@ -236,7 +238,7 @@ public static class UiCommand
                     Limits = _limits,
                     GitHubRead = _read,
                     GitHubError = _error,
-                });
+                }) with { Friction = FrictionReport.Rows(events, _frictionRepo, now.AddDays(-7)) };
             }
             finally
             {
