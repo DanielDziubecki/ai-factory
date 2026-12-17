@@ -354,7 +354,7 @@ public static class OpsCommand
             var perm = await gh.RunAsync(repo, ["api", $"repos/{repo}", "--jq", ".permissions.push"], null, cancellationToken);
             if (perm.ExitCode != 0 || perm.Stdout.Trim() != "true")
             {
-                throw new InvalidOperationException($"the factory's account can't push to {repo}; give it write access or a fork in friction.yml ops.head_repo (docs/SETUP.md §18)");
+                throw new InvalidOperationException($"the factory's account can't push to {repo}; give it write access or a fork in friction.yml ops.head_repo (docs/SETUP.md §19)");
             }
 
             return;

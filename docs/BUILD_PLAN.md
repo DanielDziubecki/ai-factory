@@ -218,7 +218,7 @@ observable.
 - [x] Its proposals are draft PRs to ai-factory, always `risk:high`, never merged by the factory;
       it never loosens a brake (prompt and `OpsGuard`), and a changed judging stage must pass its
       answer key (ADR-051) before the PR is ready.
-- [ ] The factory's account accepts write access (one approval on `main` stops a self-merge; the fork is the fallback, docs/SETUP.md §18); the daily cron line.
+- [ ] The factory's account accepts write access (one approval on `main` stops a self-merge; the fork is the fallback, docs/SETUP.md §19); the daily cron line.
 - Acceptance: one factory fix proposed from real logs, reviewed by Daniel and merged.
 
 ### Alongside — a live view of the agents (separate concern)

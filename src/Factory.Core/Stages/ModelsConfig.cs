@@ -15,6 +15,9 @@ public sealed class ModelsConfig
 
     public WorkspaceConfig Workspace { get; init; } = new();
 
+    /// <summary>MCP servers a role may name in `mcp:` (ADR-063), by name; Pi loads none for any other role.</summary>
+    public Dictionary<string, McpServerConfig> McpServers { get; init; } = [];
+
     /// <summary>models.yml, with every role's skills checked against factory/skills next to the config folder.</summary>
     public static ModelsConfig Load(string path) =>
         Parse(File.ReadAllText(path), Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, "..", "skills"));
@@ -68,11 +71,44 @@ public sealed class ModelsConfig
                 throw new FormatException($"models.yml: role {name} reads a friction issue (input: friction), so it needs read-only tools ({string.Join(", ", RoleConfig.ReadOnlyTools)}) and no `tick`");
             }
 
+            // ADR-063: an MCP server is web content for one role's design work, never a writer's or a reviewer's
+            if (role.Mcp.Count > 0)
+            {
+                if (role.Workspace != RoleConfig.DesignWorkspace)
+                {
+                    throw new FormatException($"models.yml: role {name} names MCP servers; only a role with `workspace: {RoleConfig.DesignWorkspace}` may (ADR-063)");
+                }
+
+                if (role.Mcp.FirstOrDefault(m => !config.McpServers.ContainsKey(m)) is { } unknown)
+                {
+                    throw new FormatException($"models.yml: role {name} names MCP server '{unknown}', which isn't in `mcp_servers`");
+                }
+            }
+
+            if (role.Workspace is { } workspace)
+            {
+                if (workspace != RoleConfig.DesignWorkspace || role.Input != RoleConfig.IssueInput || role.Tools is null)
+                {
+                    throw new FormatException($"models.yml: role {name} has workspace '{workspace}'; the only one is `{RoleConfig.DesignWorkspace}`, for an issue role with tools");
+                }
+
+                // the designer writes its mockup; it never runs a command (ADR-063)
+                if (config.Tools[role.Tools].FirstOrDefault(t => !RoleConfig.DesignTools.Contains(t)) is { } tool)
+                {
+                    throw new FormatException($"models.yml: role {name} designs, so its tools may only read and write files ({string.Join(", ", RoleConfig.DesignTools)}), not '{tool}'");
+                }
+            }
+
             // a plan stage has no checkout for tools to work in (ADR-042)
             if (role.Input == RoleConfig.PlanInput && role.Tools is not null)
             {
                 throw new FormatException($"models.yml: role {name} reads the product plan (input: plan), which has no checkout for tools; remove `tools`");
             }
+        }
+
+        foreach (var (name, server) in config.McpServers)
+        {
+            server.Check(name);
         }
 
         foreach (var (name, provider) in config.Providers)
@@ -86,6 +122,13 @@ public sealed class ModelsConfig
         }
 
         return config;
+    }
+
+    /// <summary>Pi's names of the MCP tools the role may call (`mcp__server__tool`), in config order; none without `mcp:`.</summary>
+    public IReadOnlyList<string> McpToolsOf(RoleConfig role)
+    {
+        ArgumentNullException.ThrowIfNull(role);
+        return [.. role.Mcp.SelectMany(s => McpServers[s].Tools.Select(t => McpServerConfig.ToolName(s, t)))];
     }
 
     /// <summary>The role, its provider, and the model as Pi names it (provider/model).</summary>
@@ -119,6 +162,11 @@ public sealed class ModelsConfig
             return StageWorkspace.None;
         }
 
+        if (role.Workspace == RoleConfig.DesignWorkspace)
+        {
+            return StageWorkspace.Design;
+        }
+
         return role.Input switch
         {
             RoleConfig.PrInput => StageWorkspace.PullRequestHead,
@@ -143,6 +191,9 @@ public enum StageWorkspace
 
     /// <summary>A worktree on the issue's branch from main, where the model commits; the executor checks and pushes (ADR-026).</summary>
     Development,
+
+    /// <summary>A worktree on the issue's design branch from main, where the model writes a mockup; the executor adds the rest, commits and pushes (ADR-063).</summary>
+    Design,
 }
 
 public sealed class HarnessConfig
@@ -157,6 +208,15 @@ public sealed class HarnessConfig
 
     /// <summary>Loads one extension file explicitly; still works with `--no-extensions` (Pi 1.8.0).</summary>
     public string ExtensionFlag { get; init; } = "--extension";
+
+    /// <summary>Pi's built-in MCP support, loaded with the extension flag for a role with `mcp:` (ADR-063).</summary>
+    public string McpExtension { get; init; } = "builtin:mcp";
+
+    /// <summary>Switches Pi's MCP support off; every role without `mcp:` runs with it (ADR-063).</summary>
+    public string NoMcpFlag { get; init; } = "--no-mcp";
+
+    /// <summary>Ignores the trust-gated project files of the checkout (its `.pi/`), for a role with `mcp:` (ADR-063).</summary>
+    public string NoApproveFlag { get; init; } = "--no-approve";
 }
 
 public sealed class ProviderConfig
@@ -211,6 +271,17 @@ public sealed class RoleConfig
     /// <summary>The role's tool set (a key of `tools`); none when null, so Pi runs with `--no-tools`.</summary>
     public string? Tools { get; init; }
 
+    /// <summary>The workspace's kind when the input and tools don't decide it: only `design` (ADR-063).</summary>
+    public string? Workspace { get; init; }
+
+    public const string DesignWorkspace = "design";
+
+    /// <summary>Pi's tools a designing role may have: it reads and writes files, and runs nothing.</summary>
+    public static readonly IReadOnlySet<string> DesignTools = new HashSet<string>(StringComparer.Ordinal) { "read", "grep", "find", "ls", "write", "edit" };
+
+    /// <summary>MCP servers (keys of `mcp_servers`) Pi connects for this role; none when empty (ADR-063).</summary>
+    public List<string> Mcp { get; init; } = [];
+
     /// <summary>Skills the executor puts into this role's prompt, in this order (ADR-028); none when empty.</summary>
     public List<SkillConfig> Skills { get; init; } = [];
 
@@ -249,4 +320,55 @@ public sealed class WorkspaceConfig
         ProtectedPaths.Count > 0 && Check.Count > 0
             ? this
             : throw new FormatException("models.yml: workspace needs protected_paths and a check command (ADR-026)");
+}
+
+/// <summary>
+/// One MCP server a designing role may use (ADR-063): a stdio command inside the sandbox, its
+/// environment, and the only tools of it the model gets. The executor writes it into the agent's
+/// Pi `mcp.json` before each run of such a role; every other role runs with MCP off.
+/// </summary>
+public sealed partial class McpServerConfig
+{
+    public string Command { get; init; } = "";
+    public List<string> Args { get; init; } = [];
+    public Dictionary<string, string> Env { get; init; } = [];
+    public string Description { get; init; } = "";
+
+    /// <summary>The server's tools the model may call, by the server's own names; Pi hides the rest.</summary>
+    public List<string> Tools { get; init; } = [];
+
+    /// <summary>Folders the executor empties before each run: absolute paths under the agent's cache folder (a server's cached web content).</summary>
+    public List<string> Fresh { get; init; } = [];
+
+    public const string CacheRoot = "/home/agent/.cache/";
+
+    /// <summary>Pi's name for one of the server's tools: `mcp__server__tool`.</summary>
+    public static string ToolName(string server, string tool) => $"mcp__{server}__{tool}";
+
+    public void Check(string name)
+    {
+        if (!Name().IsMatch(name))
+        {
+            throw new FormatException($"models.yml: MCP server '{name}' needs a name of lowercase letters, digits and '_'");
+        }
+
+        // Pi starts it without a shell, so "~" or a relative path would never resolve
+        if (!Command.StartsWith('/') || Args.Any(a => a.StartsWith('~')))
+        {
+            throw new FormatException($"models.yml: MCP server {name} needs an absolute command and no '~' in its args");
+        }
+
+        if (Tools.Count == 0 || Tools.Any(t => !Name().IsMatch(t)))
+        {
+            throw new FormatException($"models.yml: MCP server {name} needs `tools`, each a name of lowercase letters, digits and '_'");
+        }
+
+        if (Fresh.FirstOrDefault(f => !f.StartsWith(CacheRoot, StringComparison.Ordinal) || f.Length <= CacheRoot.Length || f.Contains("..", StringComparison.Ordinal)) is { } outside)
+        {
+            throw new FormatException($"models.yml: MCP server {name} may empty only folders under {CacheRoot}, not '{outside}'");
+        }
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex("^[a-z][a-z0-9_]{0,40}$")]
+    private static partial System.Text.RegularExpressions.Regex Name();
 }

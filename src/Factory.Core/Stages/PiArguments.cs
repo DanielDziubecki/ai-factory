@@ -6,13 +6,35 @@ namespace Factory.Core.Stages;
 /// (`--tools a,b,c`, ADR-026), and the prompt last. The sandbox runner sends that last item on Pi's stdin
 /// (<see cref="IncusAgentRunner.PiCommand"/>), so its size has no limit and no shell parses it.
 /// The model check before a run lists models with the same load flags as the run (ADR-018).
+/// MCP is off (`--no-mcp`) unless the role has MCP tools (ADR-063): then Pi's built-in MCP support is
+/// loaded explicitly, the checkout's own `.pi/` files are ignored, and the MCP tools join the role's
+/// tool list, which keeps every other tool of the servers away from the model.
 /// </summary>
 public static class PiArguments
 {
-    public static IReadOnlyList<string> For(HarnessConfig harness, ProviderConfig provider, string model, IReadOnlyList<string>? tools, string prompt)
+    public static IReadOnlyList<string> For(HarnessConfig harness, ProviderConfig provider, string model, IReadOnlyList<string>? tools, string prompt,
+        IReadOnlyList<string>? mcpTools = null)
     {
+        ArgumentNullException.ThrowIfNull(harness);
         var args = new List<string>(harness.Headless);
         args.AddRange(Load(harness, provider));
+        if (mcpTools is { Count: > 0 })
+        {
+            if (tools is null or { Count: 0 })
+            {
+                throw new ArgumentException("MCP tools need the role's own tool list: Pi without --tools would offer every tool of the server");
+            }
+
+            args.Add(harness.ExtensionFlag);
+            args.Add(harness.McpExtension);
+            args.Add(harness.NoApproveFlag);
+            tools = [.. tools, .. mcpTools];
+        }
+        else
+        {
+            args.Add(harness.NoMcpFlag);
+        }
+
         if (tools is null or { Count: 0 })
         {
             args.Add(harness.NoToolsFlag);

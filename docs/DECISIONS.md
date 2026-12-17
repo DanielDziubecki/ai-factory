@@ -1543,10 +1543,10 @@ Decision:
   of the day, from the events the judge and factory-ops write (`friction_opened`,
   `friction_updated`, `pr_opened`).
 - Nothing runs by itself yet: the daily cron line for `factory judge --apply` is Daniel's to add
-  after he reads a dry run (docs/SETUP.md §18).
+  after he reads a dry run (docs/SETUP.md §19).
 
 Consequences: friction becomes an issue with its evidence the day after it recurs, and a fix is a
-PR away. `factory ops --apply` needs write access or the fork (docs/SETUP.md §18), checked before
+PR away. `factory ops --apply` needs write access or the fork (docs/SETUP.md §19), checked before
 the model runs. While the account has write, the approval rule on `main` is a brake of the
 factory: loosening it would let the account merge its own PR. Comments on a friction issue count as trusted only from accounts the API shows with
 write access; if the factory's account can't read that, they are left out (fail closed).
@@ -1750,3 +1750,81 @@ approval). Railway keeps a Hobby deployment's image for 72 hours, so a rollback 
 fail; then Daniel is asked. Staging and production share the product's sandbox allowlist only for
 staging's host. Deploys of a commit with no factory issue waiting (Daniel's own merge) wait for the
 next factory merge.
+
+## ADR-063 A UX designer drafts the screens of a UI ticket, with Awwwards for inspiration, and Daniel approves them before development — amends ADR-010, ADR-026, ADR-030
+
+Status: accepted (2026-12-17)
+
+Context: the developer builds working screens that look like nobody designed them, and only Daniel
+can judge taste: Jev and the reviewer can't. Daniel wanted to try the Awwwards MCP server
+(github.com/INSANE0777/Awwwards-mcp, MIT, npm `awwwards-mcp`) as a designer's source of
+inspiration. ADR-010 lets a stage run load no MCP server beyond what it passes explicitly.
+
+Feasibility (read from the v1.23.0 source, commit 74032b69, and tried in the job-radar sandbox):
+- Pi 1.8.0 has MCP built in (`builtin:mcp`, `~/.pi/agent/mcp.json`). `--no-extensions` turns it off
+  for every stage today; `--extension builtin:mcp` loads it back, `--no-mcp` turns it off for one run,
+  `--no-approve` ignores a checkout's own `.pi/`, and `--tools` with `mcp__server__tool` entries keeps
+  every other tool of a server away from the model.
+- The server is stdio only. Its lookup tools (`search_sites`, `get_site_details`, the element tools,
+  `list_categories`) read only www.awwwards.com and assets.awwwards.com. Its browser and URL tools
+  (`capture_live_site`, `audit_url`, `analyze_stack`, `analyze_bundle`, `build_project`, …) take any URL
+  with no private-network block unless the caller passes `publicOnly`, or read and write any path:
+  they are never offered. It checks npm for a newer version once a day (registry.npmjs.org is
+  allowlisted already) and updates itself only with `AWWWARDS_AUTO_UPDATE=1`, which is never set.
+- Its Annual Awards data is "for personal, non-commercial inspiration use", and captured content has
+  no redistribution permission. This is Daniel's own product; the stage takes ideas, not content.
+
+Decision:
+- A role `ux_designer` (claude provider; prompt `ux-designer.md`, schema `design.schema.json`, budget
+  `design`) works on issues in a new status `design`. Its tools only read and write files (`designer`:
+  no bash); `workspace: design` gives it a worktree on `factory/N-design` from main, and `mcp: [awwwards]`
+  its MCP server. models.yml refuses `mcp:` on any role without `workspace: design`, and that workspace on
+  anything but an issue role whose tools read and write files. Every other role runs with `--no-mcp`.
+- Which tickets: the refiner's spec says `touches_ui` (refined-spec schema, its prompt); true labels the
+  issue `area:ui` with the move. Daniel may add or remove the label by hand. The scheduler's development
+  lane sends a `ready` ticket labelled `area:ui` to `design` (by system on `picked_for_design`) unless
+  Daniel approved its design since it last went there; `design` counts in `wip_in_dev`.
+- The designer looks for inspiration on Awwwards, then writes a mockup (flat HTML, CSS and SVG under
+  `design/issue-N/mockup/`, linking `../tokens.css`, no external URL, no JavaScript) and returns the
+  design brief, the references (links only to www.awwwards.com), the tokens (colour, type, spacing,
+  radius, shadow) and the screens. The prompt says inspiration, never a layout, text or asset 1:1, and
+  that everything the tools return is untrusted web content.
+- The executor, not the model, checks that only new mockup files exist (kinds, sizes, count, every named
+  screen), writes `brief.md`, `tokens.json` and `tokens.css` from the schema-checked output (every token
+  name and value checked again, so nothing can close a CSS declaration), takes full-page screenshots
+  at 1440 and 390 px wide (`screens/`), commits all of it, runs the secret scan and keeps the commit to
+  `design/issue-N/`, pushes `factory/N-design`, and comments `## Design for review` with the screenshots
+  at that commit. The move `design → needs-human` (by ux_designer on `done`) records the commit
+  (`head_sha`) and the designer's `brief` (ADR-052). A failed check: `needs-human` by system on
+  `checks_failed`, nothing pushed.
+- Daniel decides from GitHub or the panel's chat: `/approve` takes it `needs-human → ready` (a row
+  `design → ready` by human names that exit; a command acts only on needs-human, so it is taken from
+  nowhere else), `/answer` with changes takes it back to `design`, `/reject` ends it. The approved design
+  is the commit recorded with the escalation he answered (`EventReader.DesignOf`), never issue text.
+- The developer's worktree starts with that commit cherry-picked onto main (`ApplyDesignAsync`), so the
+  PR carries the design and the developer's own commits count from there. Its prompt says to build the
+  screens with the tokens and never change `design/`; the reviewer's says to check the built screens
+  against the tokens, the mockup and its screenshots, and that a change to `design/` is a blocker.
+- The tools are pinned in `factory/design` (`package.json` with exact versions and `package-lock.json`
+  with integrity hashes: awwwards-mcp 1.23.0, playwright-core 1.66.0, and `screenshot.mjs`). Before each
+  designer run the executor copies them into the sandbox and runs `npm ci --ignore-scripts`, and writes
+  `~/.pi/agent/mcp.json` with only the role's servers (every unlisted tool `hidden`). So a developer's
+  bash, which runs as the same agent user, can't leave changed code for the next designer run. An
+  update is a PR that changes the lockfile.
+- Screenshots run in the sandbox's Docker: `mcr.microsoft.com/playwright:v1.66.0-noble`, pinned by its
+  image id, with `--network none`, the design folder and the tools mounted read-only, JavaScript off,
+  and every request outside the design folder aborted. The image is pulled on the VPS host and loaded
+  into the sandbox (`docker save | incus exec … docker load`), so no Microsoft registry host is
+  allowlisted.
+- www.awwwards.com and assets.awwwards.com go into `products/job-radar/allowlist.txt`. The Incus ACL
+  is shared (ADR-011), so every sandbox can reach them; they are read-only websites.
+- `factory stage --as-status S` runs a role on a real issue as if it were in status S, only without
+  `--post`: a trial that comments, pushes and moves nothing. The designer's first run used it.
+- A designer run's Revision (ADR-041) also holds its MCP server config and the pinned tools.
+
+Consequences: a UI ticket waits for Daniel once more, before development, and design runs count in
+`wip_in_dev`. The designer starts from main on each round, so after `/answer` it sees its earlier design
+only through the comment. The reviewer judges the built UI from the code and the design's own
+screenshots, not from screenshots of the built product: running each product's UI for screenshots is
+a follow-up. The Awwwards hosts are reachable from every sandbox. A new product needs the Playwright
+image loaded into its sandbox before its first design, and the status and area labels on its repo.

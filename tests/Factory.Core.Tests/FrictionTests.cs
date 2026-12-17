@@ -737,7 +737,7 @@ public sealed class EvalPlanTests : IDisposable
 
     private FactoryPaths Copy()
     {
-        foreach (var dir in new[] { "config", "prompts", "schemas", "skills" })
+        foreach (var dir in new[] { "config", "prompts", "schemas", "skills", "design" })
         {
             var from = Path.Combine(Shipped.Root, "factory", dir);
             foreach (var file in Directory.GetFiles(from))
