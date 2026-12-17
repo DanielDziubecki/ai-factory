@@ -219,7 +219,7 @@ public static class UiCommand
                 var state = new TickState(running.ToDictionary(r => r.Issue, r => r.Role), new Dictionary<int, string>(), _limits.TickParallel) { Now = now };
                 var plan = Tick.Plan(repo, [.. _issues.Select(i => new OpenIssue(i.Number, i.Labels))], _rules, _models, new EventReader(_events.Path), state);
                 var log = FactoryState.TickLogPath();
-                return _last = Dashboard.Build(new DashboardInput
+                var built = Dashboard.Build(new DashboardInput
                 {
                     Repo = repo,
                     Now = now,
@@ -238,7 +238,10 @@ public static class UiCommand
                     Limits = _limits,
                     GitHubRead = _read,
                     GitHubError = _error,
-                }) with { Friction = FrictionReport.Rows(events, _frictionRepo, now.AddDays(-7)) };
+                });
+
+                // ADR-057: the factory's own friction, from the events the judge and factory-ops write
+                return _last = built with { Friction = FrictionReport.Rows(events, _frictionRepo, now.AddDays(-7)) };
             }
             finally
             {
