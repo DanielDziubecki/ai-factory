@@ -48,7 +48,9 @@ The mockup
   JavaScript. The screenshots run without a network and with JavaScript off. Use font stacks every
   system has; draw icons as inline SVG or CSS.
 - Realistic, fictional content in the shape the spec describes: real-looking lengths, an empty
-  state where the spec has one, a long title that wraps. No real person's data.
+  state where the spec has one, a long title that wraps. No real person's data. Nothing that looks
+  like a secret: where a link carries a token, key or signature, write a readable placeholder such as
+  `token=demo`, never random characters, or the secret scan refuses the design.
 - Responsive and accessible: it is shot at 1440 px and at 390 px wide, so both must look
   intended; semantic HTML, text contrast of at least WCAG AA, visible focus styles, alt text.
 - If the screen is an email, design for email clients: one column at most 640 px wide, simple
