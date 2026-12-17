@@ -230,6 +230,31 @@ public sealed class MultiProductTests : IDisposable
     }
 
     [Fact]
+    public void A_failed_deploy_of_one_product_is_a_named_warning_and_the_newest_deploy_is_shown()
+    {
+        JsonObject Deploy(string repo, string outcome, int minutesAgo, string reason)
+        {
+            var e = E(repo, 9, Factory.Core.Deploy.DeployRun.Stage, outcome, minutesAgo);
+            e["head_sha"] = "abcdef1234567890";
+            e["reason"] = reason;
+            return e;
+        }
+
+        var events = new List<JsonObject>
+        {
+            Deploy("me/job-radar", Factory.Core.Deploy.DeployRun.OnFailed, 30, "smoke tests failed"),
+            Deploy("me/shop", Factory.Core.Deploy.DeployRun.OnHealthy, 5, "live in production"),
+        };
+
+        var view = Dashboard.BuildAll([Input("job-radar", "me/job-radar", [], events), Input("shop", "me/shop", [], events)]);
+
+        Assert.Contains("job-radar: last deploy: smoke tests failed", view.Overall.Warnings);
+        Assert.DoesNotContain(view.Overall.Warnings, w => w.StartsWith("shop", StringComparison.Ordinal));
+        Assert.Equal("deployed", view.Deploy!.State);
+        Assert.Contains("last deploy: smoke tests failed", Dashboard.BuildAll([Input("job-radar", "me/job-radar", [], events)]).Overall.Warnings);
+    }
+
+    [Fact]
     public void The_tickets_keep_the_status_order_across_products()
     {
         var view = Dashboard.BuildAll([

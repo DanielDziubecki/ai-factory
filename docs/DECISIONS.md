@@ -1471,8 +1471,9 @@ Decision:
   under the one tick lock. `--product NAME` still runs one. Cron runs `tick --all --apply`, and a
   command or an Apply wakes `tick --all` (ADR-041), so a woken tick never holds the lock for one
   product while the others wait.
-- Each product has its own part of the loop: its human merges and scheduler, merge gate, board,
-  status repairs, plan, journaled waits and stall pushes, as before for one. A product whose round
+- Each product has its own part of the loop: its human merges and scheduler, merge gate, deploy step
+  (ADR-062, one at a time per product, none while the product is paused), board, status repairs,
+  plan, journaled waits and stall pushes, as before for one. A product whose round
   fails (GitHub unreadable, a broken config of its own) says so in the log, counts as a failure in the
   exit code and tries again next round; the others go on. A registration that doesn't load, or that
   names a main repo another product has (the repo is how events tell products apart), is left out
