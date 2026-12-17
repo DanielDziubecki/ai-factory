@@ -7,7 +7,7 @@ using Factory.Core.Stages;
 namespace Factory.Cli;
 
 /// <summary>
-/// factory summary [--hours 24] [--notify]
+/// factory summary [--hours 24] [--notify] [--root DIR]
 /// What the factory did lately, from events.jsonl: runs per outcome, the estimated cost, and the
 /// runs that needed a human. --notify sends it as a normal-priority notification (the daily
 /// summary of ADR-021; schedule it with a systemd timer or cron, docs/SETUP.md).
@@ -20,6 +20,8 @@ public static class SummaryCommand
         var since = DateTimeOffset.UtcNow.AddHours(-hours);
         // the tick's journaled waits (ADR-041) are no runs
         var runs = new EventReader(FactoryState.EventsPath()).Since(since).Where(e => !EventReader.IsWait(e)).ToList();
+        // ADR-060: the products by name; outside a checkout the lines name the repos
+        var products = Products(o.GetValueOrDefault("root", Directory.GetCurrentDirectory()));
 
         var sb = new StringBuilder();
         sb.AppendLine(CultureInfo.InvariantCulture, $"Last {hours} h: {runs.Count} run(s).");
@@ -30,6 +32,11 @@ public static class SummaryCommand
 
         var cost = runs.Sum(e => e["cost_usd"]?.GetValue<double>() ?? 0);
         sb.AppendLine(CultureInfo.InvariantCulture, $"Estimated cost at API prices: ${cost:0.00} (billed to the subscriptions).");
+        foreach (var line in ProductSummary.Lines(runs, products))
+        {
+            sb.AppendLine(line);
+        }
+
         var attention = runs.Where(e => e["outcome"]?.ToString() is "needs_human" or "escalate" or "budget_exceeded" or Factory.Core.Deploy.DeployRun.OnRollbackFailed).ToList();
         if (attention.Count > 0)
         {
@@ -38,7 +45,7 @@ public static class SummaryCommand
             {
                 var error = e["error"]?.ToString();
                 sb.AppendLine(CultureInfo.InvariantCulture,
-                    $"- {e["stage"]} {e["repo"]}: {e["outcome"]}{(error is null ? "" : " - " + HttpLangfuseReader.Cap(error, 120))}");
+                    $"- {e["stage"]} {ProductSummary.NameOf(e["repo"]?.ToString() ?? "?", products)}: {e["outcome"]}{(error is null ? "" : " - " + HttpLangfuseReader.Cap(error, 120))}");
             }
         }
 
@@ -64,5 +71,17 @@ public static class SummaryCommand
         }
 
         return 0;
+    }
+
+    private static IReadOnlyList<ProductRegistration> Products(string root)
+    {
+        try
+        {
+            return ProductRegistration.All(FactoryPaths.Discover(Path.GetFullPath(root)));
+        }
+        catch (FileNotFoundException)
+        {
+            return [];
+        }
     }
 }
