@@ -55,8 +55,9 @@ public sealed class TickTests : IDisposable
     {
         var roles = Models.Roles.Where(r => r.Value.Tick).Select(r => r.Key).Order(StringComparer.Ordinal);
 
-        Assert.Equal(["developer", "idea_planner", "plan_critic", "refiner", "reviewer", "spec_critic"], roles);
+        Assert.Equal(["developer", "idea_planner", "plan_critic", "refiner", "reviewer", "spec_critic", "ux_designer"], roles);
         Assert.Equal(1, Models.Roles["developer"].TickMax);   // up to an hour per attempt: one per tick (ADR-032)
+        Assert.Equal(1, Models.Roles["ux_designer"].TickMax);   // installs its tools and takes screenshots: one per tick (ADR-063)
     }
 
     [Fact]

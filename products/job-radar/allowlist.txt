@@ -2,3 +2,9 @@
 # (ADR-062, products/job-radar/deploy.yml environments.staging.url). Production is checked from the
 # VPS, never from a sandbox, so it isn't listed.
 job-radar-staging.up.railway.app
+# Awwwards, for the UX designer stage's MCP server (ADR-063): its lookup tools read site cards from
+# www.awwwards.com and thumbnails from assets.awwwards.com, and nothing else. Refused by the proxy
+# on 2026-12-17 (`CONNECT tunnel failed, response 403`) in the first designer test run. The
+# server's browser tools, which open any URL, are never enabled, so no other host is needed.
+www.awwwards.com
+assets.awwwards.com
