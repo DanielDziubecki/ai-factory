@@ -822,19 +822,24 @@ token in Railway takes effect at once.
 factory-ops role for a fix and opens it as a draft PR to this repository. Both act as the factory's
 account (`ddagents-ai`). Merging stays yours: the merge gate never merges this repository.
 
-The account gets no role in this repository (ADR-057). A user-owned repository has no Triage role
-(GitHub answers 422), and write access would let the account merge its own PR past its own guard:
-the ruleset on `main` asks for checks, not an approval. So it keeps read access, which is enough to
-open issues and PRs, and sets no labels: the judge's issues open unlabelled and are found again by
-their marker, and a factory-ops PR says `[risk:high]` (and `[touches-brake]` when it applies) in its
-title and at the top of its body. The labels `friction`, `factory-ops`, `touches-brake` and
-`risk:high` already exist here, so you can add them by hand.
+The account has **write access** here, for now (ADR-057): a user-owned repository has no Triage
+role. What stops it merging its own PR is the ruleset on `main`, not missing write access: one
+approval required, stale approvals dismissed, the last push must be approved, and only you (repo
+admin) can bypass. Never loosen that rule while the account has write. With write it pushes its
+branches here (`friction.yml ops.head_repo: ""`) and labels issues and PRs (`friction`,
+`factory-ops`, `risk:high`, `touches-brake`, all created). Nothing depends on a label: the judge
+finds its issues by their marker, and a factory-ops PR says `[risk:high]` (and `[touches-brake]`)
+in its title and at the top of its body.
 
-1. Fork the repository as the factory's account: signed in as `ddagents-ai` on github.com, open
-   `DanielDziubecki/ai-factory`, Fork, owner `ddagents-ai`, keep the name `ai-factory`.
-   `friction.yml` already says `ops.head_repo: ddagents-ai/ai-factory`; until the fork exists,
-   `factory ops --apply` stops before the model runs. The first PR from the fork waits for you to
-   approve its CI run (Approve and run, on the PR).
+1. Accept the invitation, signed in as `ddagents-ai` on github.com (Settings → Repositories, or the
+   e-mail). Until then `factory judge --apply` opens its issues without the label, and
+   `factory ops --apply` stops before any model runs.
+
+   To take write away later: remove `ddagents-ai` as a collaborator, then fork the repo as
+   `ddagents-ai` (Fork, owner `ddagents-ai`, name `ai-factory`) and set
+   `ops.head_repo: ddagents-ai/ai-factory` in `factory/config/friction.yml` (a PR, risk:high).
+   PRs then come from the fork (the first waits for you to approve its CI run) and labels are
+   skipped with a warning.
 
 2. On the VPS, read a dry run (it changes nothing):
 
@@ -866,5 +871,5 @@ dotnet run --project src/Factory.Cli -- ops --issue N --apply
    prints the diff and the PR it would open. The second opens the draft PR, comments on the issue,
    runs the answer key of every judging stage it changes from `~/evalcases` (`--no-evals` skips
    them; the PR then stays a draft), and marks the PR ready only when they all passed. A PR titled
-   `[risk:high][touches-brake]` starts with a warning: the role wanted to change a brake, and the executor
+   `[risk:high][touches-brake]` (and labelled `touches-brake`) starts with a warning: the role wanted to change a brake, and the executor
    applied none of it.

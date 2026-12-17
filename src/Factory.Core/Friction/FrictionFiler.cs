@@ -7,8 +7,8 @@ namespace Factory.Core.Friction;
 /// <summary>
 /// The judge's GitHub side (ADR-057), as the factory's account (ADR-022): it reads the friction
 /// issues that account opened, and opens or updates them. Title and labels come from the code;
-/// the body through stdin, never an argument. The issue opens unlabelled: the account has no role
-/// in the repo to label with (a user-owned repo offers no triage), and the marker finds it again.
+/// the body through stdin, never an argument. A label the account may not set (no write access,
+/// the fork path) only costs the label: the issue opens without it and the marker still finds it.
 /// </summary>
 public sealed class FrictionFiler(IGh gh, string factoryLogin, FrictionConfig config, EventLog events, TextWriter log)
 {
@@ -60,7 +60,15 @@ public sealed class FrictionFiler(IGh gh, string factoryLogin, FrictionConfig co
     private async Task<int> OpenAsync(FrictionStep step, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var body = FrictionIssues.Body(step, config, now);
-        var result = await gh.RunAsync(config.Repo, ["issue", "create", "--repo", config.Repo, "--title", FrictionIssues.Title(step.Finding), "--body-file", "-"], body, cancellationToken);
+        string[] create = ["issue", "create", "--repo", config.Repo, "--title", FrictionIssues.Title(step.Finding), "--body-file", "-"];
+        var result = await gh.RunAsync(config.Repo, [.. create, "--label", config.Label], body, cancellationToken);
+        if (result.ExitCode != 0)
+        {
+            // the account may not label issues here (no write access): the marker is what the judge reads back
+            log.WriteLine($"warning: couldn't open the issue with the {config.Label} label ({SecretMasker.Mask(result.Stderr.Trim())}); opening it without");
+            result = await gh.RunAsync(config.Repo, create, body, cancellationToken);
+        }
+
         if (result.ExitCode != 0)
         {
             throw new InvalidOperationException($"gh issue create failed: {SecretMasker.Mask(result.Stderr.Trim())}");

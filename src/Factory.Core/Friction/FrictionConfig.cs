@@ -8,6 +8,7 @@ namespace Factory.Core.Friction;
 public sealed partial class FrictionConfig
 {
     public string Repo { get; init; } = "";
+    public string Label { get; init; } = "";
     public int WindowDays { get; init; }
     public int EvidenceMax { get; init; } = 12;
     public DetectorsConfig Detectors { get; init; } = new();
@@ -29,6 +30,7 @@ public sealed partial class FrictionConfig
     private static void Check(FrictionConfig c)
     {
         string? bad = !RepoName().IsMatch(c.Repo) ? "repo must be owner/name"
+            : string.IsNullOrWhiteSpace(c.Label) ? "label is missing"
             : c.WindowDays is < 1 or > 30 ? "window_days must be 1 to 30"
             : c.EvidenceMax is < 1 or > 50 ? "evidence_max must be 1 to 50"
             : null;
@@ -38,9 +40,10 @@ public sealed partial class FrictionConfig
             : null;
         var o = c.Ops;
         bad ??= string.IsNullOrWhiteSpace(o.Sandbox) ? "ops.sandbox is missing"
-            : !RepoName().IsMatch(o.HeadRepo) ? "ops.head_repo must be owner/name: the factory account's fork"
-            : string.Equals(o.HeadRepo, c.Repo, StringComparison.OrdinalIgnoreCase) ? "ops.head_repo must be a fork, not repo itself: the factory's account gets no role there (ADR-057)"
+            : o.HeadRepo.Length > 0 && !RepoName().IsMatch(o.HeadRepo) ? "ops.head_repo must be owner/name or empty"
             : !BranchPrefix().IsMatch(o.BranchPrefix) ? "ops.branch_prefix must be lowercase letters, digits and - ending in /"
+            : !o.Labels.Contains("risk:high", StringComparer.Ordinal) ? "ops.labels must hold risk:high: a change to the factory always needs Daniel"
+            : string.IsNullOrWhiteSpace(o.BrakeLabel) ? "ops.brake_label is missing"
             : o.Diagnoses is < 0 or > 10 ? "ops.diagnoses must be 0 to 10"
             : o.EvalK is < 1 or > 10 ? "ops.eval_k must be 1 to 10"
             : string.IsNullOrWhiteSpace(o.EvalProduct) || string.IsNullOrWhiteSpace(o.EvalCasesDir) ? "ops.eval_product and ops.eval_cases_dir are needed"
@@ -100,6 +103,8 @@ public sealed class OpsConfig
     public string Sandbox { get; init; } = "";
     public string HeadRepo { get; init; } = "";
     public string BranchPrefix { get; init; } = "";
+    public List<string> Labels { get; init; } = [];
+    public string BrakeLabel { get; init; } = "";
     public int Diagnoses { get; init; } = 3;
     public string EvalProduct { get; init; } = "";
     public string EvalCasesDir { get; init; } = "";

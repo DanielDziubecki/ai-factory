@@ -18,7 +18,7 @@ namespace Factory.Cli;
 /// gate, in a read-only checkout of the factory's main in a borrowed sandbox, and holds no token or
 /// Langfuse key. Its edits are checked by <see cref="OpsGuard"/> (never a brake) and applied by code to
 /// a clone on the VPS. Without --apply: everything up to the PR, printed, nothing pushed or posted.
-/// With --apply: a draft PR to the factory's repo from the account's fork, titled [risk:high] (no labels), a comment on the friction
+/// With --apply: a draft PR to the factory's repo titled [risk:high] and labelled risk:high (labels are extra: nothing depends on them), a comment on the friction
 /// issue, then each changed judging stage's answer key (ADR-051) unless --no-evals; the PR is marked
 /// ready only when every changed stage's key passed. Never merged by the factory. Exit 0, or 1 when
 /// the role gave no usable proposal.
@@ -45,7 +45,7 @@ public static class OpsCommand
             : throw new ArgumentException("--issue must be a positive issue number");
         var apply = o.ContainsKey("apply");
         var repo = config.Repo;
-        var headRepo = config.Ops.HeadRepo;
+        var headRepo = config.Ops.HeadRepo.Length > 0 ? config.Ops.HeadRepo : repo;
         var now = DateTimeOffset.UtcNow;
         var events = new EventLog(FactoryState.EventsPath()).For(EventLog.Job(o.GetValueOrDefault("job")), EventLog.Starter(o.GetValueOrDefault("started-by"), EventLog.ByHuman));
         var tokens = FactoryState.GitHub()
@@ -236,6 +236,13 @@ public static class OpsCommand
         var commit = await checkout.CommitAsync(tokens.Login, OpsMarkdown.PrTitle(proposal, guard), $"Proposed by factory-ops for friction #{Num(issue)} ({target.Fingerprint}).", cancellationToken);
         await checkout.PushAsync(headRepo, commit, branch, await tokens.TokenAsync(headRepo, cancellationToken), cancellationToken);
         var (prNumber, prUrl) = await OpenPrAsync(gh, repo, headRepo, tokens.Login, branch, OpsMarkdown.PrTitle(proposal, guard), body, cancellationToken);
+        var labels = new List<string>(config.Ops.Labels);
+        if (OpsMarkdown.TouchesBrake(proposal, guard))
+        {
+            labels.Add(config.Ops.BrakeLabel);
+        }
+
+        await LabelAsync(gh, repo, prNumber, labels, cancellationToken);
         events.Append(new StageEvent
         {
             Ts = DateTimeOffset.UtcNow,
@@ -337,11 +344,22 @@ public static class OpsCommand
     }
 
     /// <summary>
-    /// The factory's account pushes its branch to its own fork (friction.yml ops.head_repo), never to the repo:
-    /// it has no role there (ADR-057). Without the fork nothing runs; docs/SETUP.md says how Daniel makes it.
+    /// The factory's account must be able to push the branch: to the repo itself (write access) or to its
+    /// own fork of it (friction.yml ops.head_repo). Without it nothing runs; docs/SETUP.md says what Daniel grants.
     /// </summary>
     private static async Task RequireAccessAsync(GhCli gh, string repo, string headRepo, CancellationToken cancellationToken)
     {
+        if (headRepo == repo)
+        {
+            var perm = await gh.RunAsync(repo, ["api", $"repos/{repo}", "--jq", ".permissions.push"], null, cancellationToken);
+            if (perm.ExitCode != 0 || perm.Stdout.Trim() != "true")
+            {
+                throw new InvalidOperationException($"the factory's account can't push to {repo}; give it write access or a fork in friction.yml ops.head_repo (docs/SETUP.md §18)");
+            }
+
+            return;
+        }
+
         var fork = await gh.RunAsync(headRepo, ["api", $"repos/{headRepo}", "--jq", ".parent.full_name + \" \" + (.permissions.push|tostring)"], null, cancellationToken);
         if (fork.ExitCode != 0 || !string.Equals(fork.Stdout.Trim(), $"{repo} true", StringComparison.OrdinalIgnoreCase))
         {
@@ -370,7 +388,7 @@ public static class OpsCommand
 
     private static async Task<(int Number, string Url)> OpenPrAsync(GhCli gh, string repo, string headRepo, string login, string branch, string title, string body, CancellationToken cancellationToken)
     {
-        var head = $"{headRepo[..headRepo.IndexOf('/', StringComparison.Ordinal)]}:{branch}";
+        var head = headRepo == repo ? branch : $"{headRepo[..headRepo.IndexOf('/', StringComparison.Ordinal)]}:{branch}";
         // only the factory's own PR: anyone may open a PR from a branch of the same name in a fork of their own
         var list = await gh.RunAsync(repo, ["pr", "list", "--repo", repo, "--head", branch, "--author", login, "--state", "open", "--json", "number,url", "--jq", ".[0] | select(.) | \"\\(.number) \\(.url)\""], null, cancellationToken);
         var existing = list.ExitCode == 0 ? list.Stdout.Trim() : "";
@@ -394,6 +412,23 @@ public static class OpsCommand
         }
 
         return (Number(parts[1]), parts[1]);
+    }
+
+    /// <summary>Labels the PR; a label the account may not set (write revoked, fork path) is a warning: the title and the body's top still say [risk:high].</summary>
+    private static async Task LabelAsync(GhCli gh, string repo, int pr, IReadOnlyList<string> labels, CancellationToken cancellationToken)
+    {
+        var args = new List<string> { "pr", "edit", Num(pr), "--repo", repo };
+        foreach (var label in labels)
+        {
+            args.Add("--add-label");
+            args.Add(label);
+        }
+
+        var result = await gh.RunAsync(repo, args, null, cancellationToken);
+        if (result.ExitCode != 0)
+        {
+            Console.Error.WriteLine($"warning: couldn't label PR #{Num(pr)} {string.Join(", ", labels)} ({SecretMasker.Mask(result.Stderr.Trim())}); the title still says it");
+        }
     }
 
     private static async Task<int> NoPrAsync(GhCli gh, string repo, int issue, OpsProposal proposal, GuardVerdict guard, string why, bool apply, CancellationToken cancellationToken)
