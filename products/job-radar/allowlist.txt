@@ -1,0 +1,4 @@
+# Job Radar's staging on Railway: the deploy step runs the smoke suite against it from the sandbox
+# (ADR-062, products/job-radar/deploy.yml environments.staging.url). Production is checked from the
+# VPS, never from a sandbox, so it isn't listed.
+job-radar-staging.up.railway.app

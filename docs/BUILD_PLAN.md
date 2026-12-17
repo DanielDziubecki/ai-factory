@@ -218,7 +218,7 @@ observable.
 - [x] Its proposals are draft PRs to ai-factory, always `risk:high`, never merged by the factory;
       it never loosens a brake (prompt and `OpsGuard`), and a changed judging stage must pass its
       answer key (ADR-051) before the PR is ready.
-- [ ] The factory's account can label and push to a fork (docs/SETUP.md §17); the daily cron line.
+- [ ] The factory's account can label and push to a fork (docs/SETUP.md §18); the daily cron line.
 - Acceptance: one factory fix proposed from real logs, reviewed by Daniel and merged.
 
 ### Alongside — a live view of the agents (separate concern)
@@ -238,8 +238,8 @@ observable.
 Tasks
 - [ ] Auto-merge for `risk:low|medium` when all required checks pass, review approved and Jev's
       gate agrees (ADR-013, on since Phase 2 step 4); then deploys follow it.
-- [ ] Deploy target decided (see DECISIONS.md open items). Staging + production.
-- [ ] Smoke tests after staging deploy; promotion to production.
+- [x] Deploy target decided: Railway, staging + production (ADR-062).
+- [x] Smoke tests after staging deploy; promotion to production; rollback and a bug issue on failure (ADR-062).
 - [ ] Medium risk: canary or feature flag; automatic rollback on SLO breach.
 - [ ] High risk: `/approve` required, never defaults.
 - [ ] Observability stack up (Grafana LGTM + Langfuse); events and spans exported.

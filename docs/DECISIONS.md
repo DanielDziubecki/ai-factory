@@ -797,7 +797,7 @@ and the ruleset's required checks still apply to its merge.
 | O-4 | Monthly token budget | Set in `budgets.yml`, alert at 80% | 0 |
 | O-5 | Locus for develop/review vs direct agent CLI calls | **Resolved by ADR-026, ADR-030:** Pi directly in a worktree for develop and review | 3 |
 | O-6 | Notification channel | **Resolved by ADR-021:** ntfy.sh on a random topic | 2 |
-| O-7 | Deploy target for products | Docker Compose on a separate VPS or the same VPS behind Caddy | 4 |
+| O-7 | Deploy target for products | **Resolved by ADR-062:** Railway, one project per product, staging and production environments, Postgres with pgvector | 4 |
 | O-8 | Langfuse self-hosted vs cloud | **Resolved by ADR-015:** Langfuse Cloud, Hobby plan, EU region | 4 |
 | O-9 | Error tracking | GlitchTip self-hosted (Sentry-compatible SDKs) | 5 |
 | O-10 | GitHub App vs tokens for the factory identity | **Resolved by ADR-022:** the agent account's classic token, executor only; a GitHub App from the second product | 2 |
@@ -1505,7 +1505,7 @@ Decision:
 - **It never loosens a brake, in its prompt and in code.** `OpsGuard` refuses, before anything is
   applied: budgets.yml, transitions.yml, risk-rules.yml, attention.yml, friction.yml, labels.yml,
   the answer keys, CI, `AGENTS.md`, `_common.md`, factory-ops' own prompt and schema, analyzer
-  config, scripts, product registrations and the brakes' code (risk, transitions, gates, spend,
+  config, scripts, product registrations and the brakes' code (risk, transitions, gates, deploy and rollback, spend,
   stalls, masker, its own guard); an edit of an existing test that doesn't keep the old text whole;
   and text that silences an analyzer, a warning or a test anywhere. In models.yml a model, prompt or
   schema may change, but not `harness`, `tools`, `workspace` or a role's tools, input or tick
@@ -1528,12 +1528,93 @@ Decision:
   of the day, from the events the judge and factory-ops write (`friction_opened`,
   `friction_updated`, `pr_opened`).
 - Nothing runs by itself yet: the daily cron line for `factory judge --apply` is Daniel's to add
-  after he reads a dry run (docs/SETUP.md §17).
+  after he reads a dry run (docs/SETUP.md §18).
 
 Consequences: friction becomes an issue with its evidence the day after it recurs, and a fix is a
-PR away. The factory's account needs a way to push a branch and to label (docs/SETUP.md §17): today
+PR away. The factory's account needs a way to push a branch and to label (docs/SETUP.md §18): today
 it has read access to the public repo only, so `factory ops --apply` stops before the model runs.
 The judge counts by the executor's own error strings: a reworded error splits a finding until the
 detector learns it. Thresholds in friction.yml trade noise for silence; raising one hides friction,
 and friction.yml is a brake factory-ops can't touch. Pruning docs/DECISIONS.md (about 120 KB) is a
 candidate finding (a document-size detector), not built here.
+## ADR-062 Deploys are code: Railway staging, smoke tests, production, health and rollback after every merge — resolves O-7
+
+Status: accepted (2026-12-17)
+
+Context: Phase 4 needs a deploy target (open decision O-7 proposed Docker Compose on a VPS behind
+Caddy) and a deploy after each merge: staging, smoke tests, promotion, rollback, and a bug when it
+breaks. Daniel chose Railway over Cloudflare, Fly.io and Render: it runs .NET in Docker, has Postgres
+as a project service (its image ships pgvector), has environments in one project, and its Hobby
+plan is $5 a month with $5 of usage included. Merges of job-radar already happen without Daniel
+(ADR-055), so what reaches production must be checked by code. ADR-005 keeps deploy credentials out
+of every agent.
+
+Decision:
+- **Target.** One Railway project per product, environments `staging` and `production`, each with
+  the product's services and a Postgres service (pgvector enabled with `CREATE EXTENSION vector`).
+  Each app service is connected to the product's GitHub repo with automatic deploys off: only the
+  factory deploys, and only a commit it names.
+- **Config.** `products/<product>/deploy.yml` (risk:high, Daniel's): `enabled`, the Railway service
+  names in deploy order, each environment's Railway name and public https URL, the health path and
+  tries, the smoke command as an argument list, and timeouts. No secrets. Loading fails closed: an
+  unknown key, http, a URL with a path, a shell as the smoke command, staging equal to production.
+  A product without the file, or with `enabled: false`, is never deployed. The file is per product,
+  so a loop over products (ADR-060) calls the same step for each.
+- **Tokens.** One Railway *project token* per product and environment (scoped by Railway to that
+  one environment; header `Project-Access-Token`), in `~/.config/factory/railway.env` (mode 600) as
+  `RAILWAY_TOKEN_<PRODUCT>_<ENV>`. Daniel types them into `scripts/setup-railway.sh` (hidden prompt);
+  only the executor reads the file. Each token is registered with `SecretMasker.Known` as it is
+  loaded, so every masked text of the process (events, comments, notifications, the panel, errors)
+  hides it in any letter case. No token reaches a model, a sandbox, a log or a comment.
+- **API, not CLI.** The executor calls Railway's public GraphQL API over HTTPS
+  (`backboard.railway.com/graphql/v2`): every value is a GraphQL variable, nothing runs in a shell,
+  and there is no CLI binary to install or pin. A 200 with an `errors` array is an error. The
+  operations are `projectToken`, `project`, `serviceInstanceDeployV2(serviceId, environmentId,
+  commitSha)`, `deployment`, `deployments`, `deploymentRollback`, `buildLogs`, `deploymentLogs`;
+  `serviceInstanceDeployV2` is in Railway's schema but not in its guides, so `factory deploy --check`
+  (run by the setup script) asks the schema for each before the first deploy.
+- **The step.** Code, no model (`src/Factory.Core/Deploy`, `factory deploy --product P [--apply]
+  [--retry] [--check]`). It runs when issues wait in `status:merged` (open or closed: a merged PR
+  closes its issue). It reads them, then main's head, which holds all of them, and deploys that
+  commit: each service to staging, waiting until Railway says it is live; the smoke command in the
+  product's sandbox in a worktree at that commit with `E2E_BASE_URL` set to staging's URL from
+  deploy.yml (the product's code never runs on the VPS; staging's host is in the product's
+  allowlist); then each service to production, remembering the deployment that was live before;
+  then GET on production's health path from the VPS until a 2xx, within the tries.
+  - Healthy: each issue moves `merged → deployed` (system, `deploy_healthy`, existing row), with an
+    event and a comment.
+  - The product failed (a build or deploy that ended FAILED or CRASHED or never went live, failed
+    smoke tests, unhealthy production): a bug issue opens with the commit, the phase, the merged
+    issues and the evidence (Railway's build and run logs, the smoke output), masked and in a fence
+    it cannot close. Its labels are `type:bug`, `source:production`, `status:proposed`: the evidence
+    is untrusted product and production output, and the injection gate skips the factory's own
+    text, so it doesn't enter the pipeline by itself; Daniel reads it and lets it in (ARCHITECTURE
+    §3.7). In production every service this deploy made live goes back to the deployment that was
+    live before (`deploymentRollback`), then the health check runs again. The issues stay in
+    `merged` (event `deploy_failed`, no move); a push at normal priority.
+  - Railway or the sandbox failed, not the product: event `deploy_error`, no bug issue, no move, a
+    push. In production a rollback runs first all the same.
+  - The rollback failed, or there was nothing live to roll back to: the issues move
+    `merged → needs-human` (system, `rollback_failed`, existing row) with the brief and a high push.
+    Daniel fixes production in Railway, then `/approve` (origin `merged`, so the existing
+    `needs-human → merged` row) lets the next deploy take them, or `/reject`.
+  - A commit is tried once: after `deploy_failed`, `deploy_error` or `rollback_failed` for it, the
+    step waits for the next merge (a new head), or `factory deploy --retry`.
+  No new transition rows are needed: a failure that leaves production as it was is no move.
+- **Tick.** Each round the tick starts the step in the background beside the stages (one at a time
+  per product, a lock file), and waits for it before it ends; its moves reach the board the next
+  round. Without `--apply` it only says what it would deploy. A pause from the panel starts none.
+- **Seen.** Every deploy is an event (`stage: deploy`, `head_sha`, `deploy: {phase, bug_issue,
+  url}`, event.schema.json). The daily summary lists each deploy's outcome; `factory ui` shows the
+  last deploy in Health, a failed one in the warnings, and an issue a failed rollback moved as a wait
+  for Daniel. A failed deploy waits for Daniel only when the rollback failed.
+
+Consequences: a low- or medium-risk change goes from `ready` to production with no human action, and
+a broken deploy rolls back and opens a bug (BUILD_PLAN Phase 4 acceptance) once Daniel creates the
+Railway project and sets `enabled: true`. Not built here: the medium-risk canary and an error-rate
+SLO watch after the deploy (Railway doesn't watch a service after it goes live), and `/approve` before
+production for high risk (a high-risk PR reaches main only by Daniel's merge, which counts as his
+approval). Railway keeps a Hobby deployment's image for 72 hours, so a rollback to an older one can
+fail; then Daniel is asked. Staging and production share the product's sandbox allowlist only for
+staging's host. Deploys of a commit with no factory issue waiting (Daniel's own merge) wait for the
+next factory merge.

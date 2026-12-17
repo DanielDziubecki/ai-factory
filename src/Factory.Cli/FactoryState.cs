@@ -51,6 +51,11 @@ public static class FactoryState
     public static string? OpenRouterKey() =>
         SecretFile.Read(OpenRouterEnvPath()) is { } values && values.TryGetValue("OPENROUTER_API_KEY", out var key) && key.Length > 0 ? key : null;
 
+    public static string RailwayEnvPath() => SecretFile.PathFor("railway.env", "FACTORY_RAILWAY_ENV");
+
+    /// <summary>One deploy of a product at a time, whether the tick or a human started it (ADR-062).</summary>
+    public static string DeployLockPath(string product) => Path.Combine(StateDir(), $"deploy-{product}.lock");
+
     public static string GitHubEnvPath() => SecretFile.PathFor("github.env", "FACTORY_GITHUB_ENV");
 
     /// <summary>The factory's GitHub token from ~/.config/factory/github.env (ADR-022), or null.</summary>
