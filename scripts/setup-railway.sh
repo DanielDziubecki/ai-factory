@@ -30,8 +30,8 @@ fail() { echo "  FAIL  $*" >&2; exit 1; }
 # A product's name as products/ has it (the same rule as the factory's ProductRegistration).
 valid_product() { [[ "$1" =~ ^[a-z][a-z0-9-]{1,30}$ ]]; }
 
-# A Railway project token: letters, digits and '-' only (it is written into a KEY=value file).
-valid_token() { [[ "$1" =~ ^[A-Za-z0-9-]{20,100}$ ]]; }
+# A Railway project token: letters, digits, '-' and '_' only (rlwy_proj_…; it is written into a KEY=value file).
+valid_token() { [[ "$1" =~ ^[A-Za-z0-9_-]{20,100}$ ]]; }
 
 # A pasted token without what a terminal adds around it: a carriage return, the bracketed-paste
 # markers (ESC[200~ … ESC[201~) and surrounding spaces. Whatever else is wrong stays wrong.
@@ -52,8 +52,8 @@ token_problem() {
     [ "${#t}" -ge 20 ] && [ "${#t}" -le 100 ] || why="$why (a token has 20 to 100)"
     [[ "$t" =~ [[:space:]] ]] && why="$why; has whitespace inside"
     [[ "$t" =~ [[:cntrl:]] ]] && why="$why; has control characters (a terminal escape?)"
-    symbols="$(LC_ALL=C tr -d 'A-Za-z0-9-' <<<"$t" | LC_ALL=C tr -d '[:space:][:cntrl:]' | fold -w1 | sort -u | tr -d '\n')"
-    [ -z "$symbols" ] || why="$why; has symbols other than '-': $symbols"
+    symbols="$(LC_ALL=C tr -d 'A-Za-z0-9_-' <<<"$t" | LC_ALL=C tr -d '[:space:][:cntrl:]' | fold -w1 | sort -u | tr -d '\n')"
+    [ -z "$symbols" ] || why="$why; has symbols other than '-' and '_': $symbols"
     printf '%s' "$why"
 }
 
