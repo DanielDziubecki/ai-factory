@@ -34,3 +34,12 @@ api.stripe.com
 ```
 
 After a change: `sudo bash scripts/sandbox.sh lockdown`.
+
+## `products/<product>/deploy.yml` (optional)
+
+How the factory deploys the product after a merge (ADR-062): the Railway services in deploy order,
+the `staging` and `production` environments with their public URLs, the health path, the smoke
+command (an argument list, run in the sandbox with `E2E_BASE_URL` set to staging's URL) and
+timeouts. No secrets: the Railway tokens live in `~/.config/factory/railway.env` on the VPS. Without
+the file, or with `enabled: false`, the product is never deployed. Staging's host goes in
+`allowlist.txt`. See [`job-radar/deploy.yml`](job-radar/deploy.yml) and docs/SETUP.md §17.

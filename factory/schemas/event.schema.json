@@ -162,6 +162,38 @@
       "type": "string",
       "maxLength": 500
     },
+    "deploy": {
+      "description": "The deploy step's record (ADR-062): where the deploy of the commit in head_sha stopped, the bug issue a failure opened, and production's URL when it went live.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "phase"
+      ],
+      "properties": {
+        "phase": {
+          "type": "string",
+          "enum": [
+            "staging",
+            "smoke",
+            "production",
+            "health",
+            "done"
+          ]
+        },
+        "bug_issue": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
     "jev": {
       "description": "Jev's answer to the merge gate (ADR-013): the label after the thresholds and the numbers behind it.",
       "type": "object",

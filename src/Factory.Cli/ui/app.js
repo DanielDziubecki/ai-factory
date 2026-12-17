@@ -320,7 +320,10 @@ function renderHealth(v) {
     stat("failed runs 24h", h.failed24h, h.failed24h ? "warn" : ""),
     stat("spent today (est.)", usd(h.cost_today)),
     stat("spent this month (est.)", `${usd(h.cost_month)}${h.monthly_usd ? " / $" + h.monthly_usd : ""}`, h.monthly_usd && h.cost_month >= 0.8 * h.monthly_usd ? "warn" : "", h.monthly_usd ? h.cost_month / h.monthly_usd : undefined),
-    stat("limit per ticket", h.per_ticket_usd ? `$${h.per_ticket_usd}` : "none"));
+    stat("limit per ticket", h.per_ticket_usd ? `$${h.per_ticket_usd}` : "none"),
+    // ADR-062: the last deploy, its state and commit; a failed one says so in the warnings too
+    stat("last deploy", v.deploy ? `${v.deploy.state} · ${v.deploy.sha}${v.deploy.at ? " · " + ago(v.deploy.at, v.now) + " ago" : ""}` : "none yet",
+      !v.deploy ? "" : v.deploy.state === "rollback_failed" ? "bad" : v.deploy.state === "deployed" ? "" : "warn"));
 }
 
 let lastLogKey = "";
