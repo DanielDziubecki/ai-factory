@@ -424,12 +424,14 @@ public static class MergeGate
         var attention = answers.GetValueOrDefault(AttentionKey);
         var weakens = answers.GetValueOrDefault(WeakensBrakeKey);
         var p = attention?.Probabilities.TryGetValue(MergeVerdict.NoAttention, out var pn) == true ? pn : (double?)null;
+        var pHuman = attention?.Probabilities.TryGetValue(MergeVerdict.NeedsHuman, out var ph) == true ? ph : (double?)null;
         JevMergeRecord Record(string label) => new()
         {
             Model = model,
             Label = label,
             Choice = attention?.Choice,
             PNoAttention = p is { } x && x is >= 0 and <= 1 ? x : null,
+            PNeedsHuman = pHuman is { } h && h is >= 0 and <= 1 ? h : null,
             Confidence = attention?.Confidence is { } c && c is >= 0 and <= 1 ? c : null,
             WeakensBrake = weakens?.Noul is { } w && w is >= 0 and <= 1 ? w : null,
         };
