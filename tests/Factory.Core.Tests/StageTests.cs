@@ -201,6 +201,7 @@ public sealed class StageTests : IDisposable
     [InlineData("developer", "reviewer")]
     [InlineData("refiner", "spec_critic")]
     [InlineData("planner", "plan_critic")]
+    [InlineData("idea_planner", "plan_critic")]
     public void A_critic_never_uses_the_provider_of_the_author_it_judges(string author, string critic)
     {
         // ADR-004: different model families, so a model doesn't grade its own work

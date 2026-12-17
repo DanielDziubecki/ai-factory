@@ -69,13 +69,16 @@ internal sealed class UiChat
         _ = _models.Resolve(IssueChat.Role);   // a config without the chat role fails at start, not at the first message
     }
 
+    /// <summary>Where this product's chat routes live: one chat per product and issue (ADR-060).</summary>
+    public string Prefix => UiCommand.ProductPrefix(_product.Name);
+
     public void Map(IEndpointRouteBuilder app)
     {
-        app.MapGet("/api/issues/{issue:int}/chat", (int issue) => Results.Content(JsonSerializer.Serialize(View(issue), Json), "application/json"));
-        app.MapGet("/api/issues/{issue:int}/chat/stream", StreamAsync);
-        app.MapPost("/api/issues/{issue:int}/chat", SendAsync);
-        app.MapPost("/api/issues/{issue:int}/chat/apply", ApplyAsync);
-        app.MapPost("/api/issues/{issue:int}/chat/new", (int issue) =>
+        app.MapGet(Prefix + "/issues/{issue:int}/chat", (int issue) => Results.Content(JsonSerializer.Serialize(View(issue), Json), "application/json"));
+        app.MapGet(Prefix + "/issues/{issue:int}/chat/stream", StreamAsync);
+        app.MapPost(Prefix + "/issues/{issue:int}/chat", SendAsync);
+        app.MapPost(Prefix + "/issues/{issue:int}/chat/apply", ApplyAsync);
+        app.MapPost(Prefix + "/issues/{issue:int}/chat/new", (int issue) =>
         {
             using var held = _sessions.Hold(issue);
             if (held is null)
@@ -215,13 +218,13 @@ internal sealed class UiChat
         if (TickWaker.ShouldWake(applied: true, apply: true, noWake: false))
         {
             var self = TickWaker.Self(Environment.ProcessPath ?? "dotnet", typeof(UiChat).Assembly.Location);
-            TickWaker.Wake(TickWaker.Command(self, _product.Name, _paths.Root, FactoryState.TickLogPath()), Console.Error);
+            TickWaker.Wake(TickWaker.Command(self, _paths.Root, FactoryState.TickLogPath()), Console.Error);
         }
 
         return Results.Ok(new { done = d.Command, from = d.From, to = d.To, reason = d.Reason });
     }
 
-    private static async Task<Dictionary<string, string>?> Body(HttpContext context)
+    internal static async Task<Dictionary<string, string>?> Body(HttpContext context)
     {
         try
         {

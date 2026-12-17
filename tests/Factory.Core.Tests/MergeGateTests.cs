@@ -796,7 +796,7 @@ public sealed class MergeGateRunTests : IDisposable
         Assert.Null(e["to_status"]);   // no move: it waits for Daniel's merge, which MergeWatch records
         Assert.Equal("needs_human", e["jev"]!["label"]!.ToString());
         Assert.Empty(new SchemaValidator(MergeGateTests.Paths.Schemas).Validate("event.schema.json", e));
-        Assert.Equal("#7 waits for your merge", notifier.Sent.Single().Title);
+        Assert.Equal("#7 waits for your merge (o/shop)", notifier.Sent.Single().Title);   // ADR-060: the push names the product's repo
         Assert.Equal(Urgency.High, notifier.Sent.Single().Urgency);
     }
 

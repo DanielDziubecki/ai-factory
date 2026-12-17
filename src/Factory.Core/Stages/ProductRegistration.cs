@@ -65,6 +65,54 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
         return new ProductRegistration(name, repos);
     }
 
+    /// <summary>
+    /// Every registered product (each folder of products/ with a sandbox.env), by name. A registration
+    /// that doesn't load, or that names a main repo another product already has (the repo is how the
+    /// event log tells products apart), is left out and reported to <paramref name="onError"/>, so one
+    /// broken folder never stops the others (ADR-060).
+    /// </summary>
+    public static IReadOnlyList<ProductRegistration> All(FactoryPaths paths, Action<string>? onError = null)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        var result = new List<ProductRegistration>();
+        if (!Directory.Exists(paths.Products))
+        {
+            return result;
+        }
+
+        foreach (var dir in Directory.GetDirectories(paths.Products).Order(StringComparer.Ordinal))
+        {
+            if (!File.Exists(Path.Combine(dir, "sandbox.env")))
+            {
+                continue;
+            }
+
+            try
+            {
+                var product = Load(paths, Path.GetFileName(dir));
+                if (result.FirstOrDefault(p => p.IsMainRepo(product.MainRepo)) is { } taken)
+                {
+                    onError?.Invoke($"products/{product.Name}: its main repo {product.MainRepo} is already products/{taken.Name}'s; left out");
+                    continue;
+                }
+
+                result.Add(product);
+            }
+            catch (Exception ex) when (ex is FormatException or ArgumentException or IOException)
+            {
+                onError?.Invoke($"products/{Path.GetFileName(dir)}: {ex.Message}; left out");
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>Whether a name can be a product's: lowercase letters, digits and -, as scripts/sandbox.sh checks it.</summary>
+    public static bool IsValidName(string name) => name is not null && ProductName().IsMatch(name);
+
+    /// <summary>Whether owner/name is a repository name the registration accepts.</summary>
+    public static bool IsValidRepo(string repo) => repo is not null && RepoName().IsMatch(repo) && !repo.EndsWith("/.", StringComparison.Ordinal) && !repo.EndsWith("/..", StringComparison.Ordinal);
+
     [GeneratedRegex("^[a-z][a-z0-9-]{1,30}$")]
     private static partial Regex ProductName();
 
