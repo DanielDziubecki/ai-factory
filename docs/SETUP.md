@@ -785,45 +785,35 @@ environment; the account, the project and the tokens are yours. Railway's docs:
 [environments](https://docs.railway.com/guides/environments),
 [automatic deploys](https://docs.railway.com/deployments/github-autodeploys),
 [health checks](https://docs.railway.com/guides/healthchecks),
-[Postgres and pgvector](https://docs.railway.com/guides/postgresql),
+[Postgres](https://docs.railway.com/guides/postgresql),
 [plans](https://docs.railway.com/reference/pricing/plans) (checked 2026-12-17).
 
-Before you start, job-radar's Dockerfiles PR must be merged (`src/JobRadar.Api/Dockerfile`,
-`src/JobRadar.Worker/Dockerfile`): Railway builds the services from them.
+The project itself is code in job-radar: [`.railway/railway.ts`](https://github.com/DanielDziubecki/job-radar/blob/main/.railway/railway.ts)
+(the database, `worker` with its pre-deploy migration, `api` with its `/health` check, the
+variables without secrets) and a one-time `scripts/railway-bootstrap.sh` that creates and applies
+it; job-radar's [`docs/RAILWAY.md`](https://github.com/DanielDziubecki/job-radar/blob/main/docs/RAILWAY.md)
+says what the file owns.
 
 1. **Account.** Sign up at [railway.com](https://railway.com) with GitHub and take the **Hobby**
    plan ($5 a month, $5 of usage included). When Railway asks to install its GitHub app, give it
    **only** `DanielDziubecki/job-radar`.
-2. **Project.** New Project → Empty Project, name it `job-radar`. Its first environment is
-   `production`; keep that name.
-3. **Postgres.** In `production`: + New → Database → PostgreSQL. Name the service `postgres`.
-   Railway's image ships pgvector; turn it on in the database's Config → Extensions (`vector`), or
-   run `CREATE EXTENSION vector;` in its Data tab.
-4. **The `worker` service.** + New → GitHub Repo → `DanielDziubecki/job-radar`. Rename the service
-   to `worker`. In its Settings:
-   - Source: under automatic deploys press **Disable** (only the factory deploys, at the commit it
-     names). Leave "Wait for CI" off.
-   - Variables: `RAILWAY_DOCKERFILE_PATH=src/JobRadar.Worker/Dockerfile` and
-     `ConnectionStrings__JobRadar=Host=${{postgres.PGHOST}};Port=${{postgres.PGPORT}};Username=${{postgres.PGUSER}};Password=${{postgres.PGPASSWORD}};Database=${{postgres.PGDATABASE}}`,
-     plus the product's own secrets (`Llm__ApiKey`, `Digest__LinkSigningKey`, …, see
-     job-radar's `.env.example`) typed into Railway, never into a repo.
-   - Deploy → Pre-deploy command: `dotnet JobRadar.Worker.dll migrate` (the migrations run before
-     the new code serves).
-   - No public domain.
-5. **The `api` service.** Same repo again, rename it `api`, automatic deploys **Disable**d,
-   `RAILWAY_DOCKERFILE_PATH=src/JobRadar.Api/Dockerfile`, the same `ConnectionStrings__JobRadar`
-   and the API's secrets. Deploy → Healthcheck path: `/health` (Railway switches traffic only when it
-   answers 200). Networking → Generate Domain, port `8080`, and edit the name to
-   `job-radar.up.railway.app`.
-6. **Deploy once by hand**, worker then api (Ctrl+K → Deploy Latest Commit): a rollback needs a
-   deployment that was live before the factory's first one. Open
-   `https://job-radar.up.railway.app/health`: `{"status":"Healthy",…}`.
-7. **Staging.** Environment dropdown → + New Environment → **Duplicate** `production`, name it
-   `staging`, and approve the staged changes. It gets its own Postgres and copies of the variables
-   (give staging its own secrets where they differ). Turn on `vector` in staging's Postgres too. In
-   staging's `api` service, Networking: set the domain to `job-radar-staging.up.railway.app`. Deploy
-   both services once by hand there as well.
-8. **The tokens.** Project → Settings → Tokens: create a token for environment **staging** (name it
+2. **The bootstrap**, from a job-radar checkout on a machine with the Railway CLI 5.42.1+
+   (`npm i -g @railway/cli`), Node 22+, git and openssl:
+
+   ```bash
+   railway login
+   bash scripts/railway-bootstrap.sh
+   ```
+
+   It creates the project `job-radar`, applies `.railway/railway.ts` to `production`, duplicates
+   it to `staging` and applies it there (asking before each apply), asks for the OpenRouter key in
+   a hidden prompt, generates the link-signing key, stores both in Railway only, names the api's
+   domains `job-radar.up.railway.app` and `job-radar-staging.up.railway.app` when free, and deploys
+   `origin/main` once in each environment, worker first. Safe to run again.
+3. **Automatic deploys off**, by hand (Railway's IaC has no switch for it yet): for `worker` and
+   `api` in both environments, Settings → Source → automatic deploys → **Disable**. Only the factory
+   deploys, at the commit it names.
+4. **The tokens.** Project → Settings → Tokens: create a token for environment **staging** (name it
    `factory-staging`) and one for **production** (`factory-production`). Each is a *project token*:
    Railway lets it act only in its own environment. Don't make an account or workspace token: those
    reach everything you own. On the VPS, type them into the hidden prompt:
@@ -839,22 +829,22 @@ Before you start, job-radar's Dockerfiles PR must be merged (`src/JobRadar.Api/D
    It writes `~/.config/factory/railway.env` (mode 600) and runs
    `factory deploy --product job-radar --check`: each token reaches its own environment, `worker` and
    `api` exist there, and Railway's API has every operation the deploy uses. `--check` changes nothing.
-9. **The allowlist.** The smoke tests run in the sandbox against staging, whose host is in
+5. **The allowlist.** The smoke tests run in the sandbox against staging, whose host is in
    `products/job-radar/allowlist.txt`. Apply it (root):
 
    ```bash
    sudo bash scripts/sandbox.sh lockdown
    ```
 
-10. **Names.** If Railway gave other domains than the two above, change both URLs in
-    `products/job-radar/deploy.yml` and the host in `products/job-radar/allowlist.txt` in one PR
-    (then step 9 again).
-11. **Switch it on** in a PR (risk:high) that sets `enabled: true` in `products/job-radar/deploy.yml`.
-    Before merging it, see what it would do:
+6. **Names.** If the bootstrap reported other domains than the two above, change both URLs in
+   `products/job-radar/deploy.yml` and the host in `products/job-radar/allowlist.txt` in one PR
+   (then step 5 again).
+7. **Switch it on** in a PR (risk:high) that sets `enabled: true` in `products/job-radar/deploy.yml`.
+   Before merging it, see what it would do:
 
-    ```bash
-    dotnet run --project src/Factory.Cli -- deploy --product job-radar
-    ```
+   ```bash
+   dotnet run --project src/Factory.Cli -- deploy --product job-radar
+   ```
 
 From then on, the tick deploys after each merge: staging, the smoke tests in the sandbox,
 production, the health check. Healthy: the issues go to `status:deployed`. A failure opens a
