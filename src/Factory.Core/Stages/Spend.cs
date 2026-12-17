@@ -58,8 +58,8 @@ public static class Spend
     public static FailureRate LastHour(IEnumerable<JsonObject> events, DateTimeOffset now)
     {
         var from = now - TimeSpan.FromHours(1);
-        // a chat turn (ADR-054) is no stage run: it counts against the day's runs and the spend, not this breaker
-        var runs = events.Where(e => e["stage"]?.ToString() is { } stage && stage != TickStage && stage != StatusRepair.Stage && stage != Chat.IssueChat.Role
+        // a chat turn (ADR-054, ADR-064) is no stage run: it counts against the day's runs and the spend, not this breaker
+        var runs = events.Where(e => e["stage"]?.ToString() is { } stage && stage != TickStage && stage != StatusRepair.Stage && !Chat.IssueChat.IsChat(stage)
                 && Ts(e) is { } ts && ts > from && ts <= now
                 && (e["outcome"]?.ToString() == Tick.Crashed
                     || (e["model"] is JsonValue && e["outcome"]?.ToString() is { } outcome && outcome != "budget_exceeded")))

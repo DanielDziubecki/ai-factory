@@ -36,7 +36,10 @@ public sealed record ChatMessage
     public double? CostUsd { get; init; }
     public string? Model { get; init; }
 
-    /// <summary>Set once Daniel applied this message's proposal (ADR-054).</summary>
+    /// <summary>The idea chat's draft in this reply (ADR-064), checked by the executor.</summary>
+    public IdeaDraft? Draft { get; init; }
+
+    /// <summary>Set once Daniel applied this message's proposal (ADR-054), or accepted or planned its draft (ADR-064).</summary>
     public ChatApplied? Applied { get; init; }
 }
 
@@ -54,6 +57,13 @@ public sealed record ChatConversation
     /// <summary>The commit the chat's read-only worktree is at, and what it is (main or a PR's head).</summary>
     public string? WorktreeSha { get; init; }
     public string? WorktreeOf { get; init; }
+
+    /// <summary>
+    /// The idea chat's current draft (ADR-064): the newest one any reply carried, since a reply without a block
+    /// keeps it; none once Daniel accepted or planned it.
+    /// </summary>
+    public IdeaDraft? CurrentDraft =>
+        Messages.LastOrDefault(m => m.Draft is not null) is { Draft: { } d, Applied: null } ? d : null;
 
     /// <summary>The newest proposal of the chat, if no newer agent message replaced it and it wasn't applied.</summary>
     public ChatProposal? OpenProposal =>

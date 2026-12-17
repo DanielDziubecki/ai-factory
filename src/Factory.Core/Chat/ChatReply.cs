@@ -80,18 +80,19 @@ public static class ChatReply
     /// What of the text so far the page may show: everything before the proposal block, less a tail that
     /// could still turn out to be the start of the block's marker.
     /// </summary>
-    public static string Visible(string soFar)
+    public static string Visible(string soFar, string marker = Marker)
     {
         ArgumentNullException.ThrowIfNull(soFar);
-        var at = soFar.IndexOf(Marker, StringComparison.Ordinal);
+        ArgumentNullException.ThrowIfNull(marker);
+        var at = soFar.IndexOf(marker, StringComparison.Ordinal);
         if (at >= 0)
         {
             return soFar[..at];
         }
 
-        for (var keep = Math.Min(Marker.Length - 1, soFar.Length); keep > 0; keep--)
+        for (var keep = Math.Min(marker.Length - 1, soFar.Length); keep > 0; keep--)
         {
-            if (Marker.StartsWith(soFar[^keep..], StringComparison.Ordinal))
+            if (marker.StartsWith(soFar[^keep..], StringComparison.Ordinal))
             {
                 return soFar[..^keep];
             }
@@ -101,10 +102,11 @@ public static class ChatReply
     }
 
     /// <summary>The prose (trimmed, cut at <see cref="TextMax"/>) and the proposal block's text, if any.</summary>
-    public static (string Text, string? Proposal) Split(string answer)
+    public static (string Text, string? Proposal) Split(string answer, string marker = Marker)
     {
         ArgumentNullException.ThrowIfNull(answer);
-        var at = answer.IndexOf(Marker, StringComparison.Ordinal);
+        ArgumentNullException.ThrowIfNull(marker);
+        var at = answer.IndexOf(marker, StringComparison.Ordinal);
         var text = (at < 0 ? answer : answer[..at]).Trim();
         if (text.Length > TextMax)
         {
@@ -116,7 +118,7 @@ public static class ChatReply
             return (text, null);
         }
 
-        var body = answer[(at + Marker.Length)..];
+        var body = answer[(at + marker.Length)..];
         var end = body.IndexOf("```", StringComparison.Ordinal);
         return (text, (end < 0 ? body : body[..end]).Trim());
     }

@@ -97,7 +97,7 @@ public static class Tick
     /// <summary>
     /// Whether an event can be an issue's last word for the plan: a status repair (ADR-037) only puts
     /// back a label, a tick's note that an issue waits is no run, and of the `ui` events only a run
-    /// request counts (ADR-043). A turn of `factory ui`'s issue chat moves nothing and runs no stage, so it never is (ADR-054).
+    /// request counts (ADR-043). A turn of `factory ui`'s issue chat or idea chat moves nothing and runs no stage, so it never is (ADR-054, ADR-064).
     /// </summary>
     public static bool IsLastWord(JsonObject e)
     {
@@ -107,7 +107,7 @@ public static class Tick
         return stage != StatusRepair.Stage
             && !EventReader.IsWait(e)
             && !(stage == Ui && outcome != RunRequested)
-            && stage != Chat.IssueChat.Role;
+            && !Chat.IssueChat.IsChat(stage);
     }
 
     /// <summary>The stage of a wait the tick journals (ADR-041).</summary>

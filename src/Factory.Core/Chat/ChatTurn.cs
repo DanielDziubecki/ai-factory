@@ -30,7 +30,7 @@ public sealed record ChatRole(string Sandbox, HarnessConfig Harness, ProviderCon
 /// A turn as it runs, for the page: what the agent has said so far (without the proposal block), the tool it
 /// uses now, and the turn's phase; then the message it ended with. Fed by Pi's JSON lines as they come.
 /// </summary>
-public sealed class ChatLive
+public sealed class ChatLive(string marker = ChatReply.Marker)
 {
     private readonly Lock _lock = new();
     private readonly StringBuilder _text = new();
@@ -47,7 +47,7 @@ public sealed class ChatLive
     {
         lock (_lock)
         {
-            return (ChatReply.Visible(_text.ToString()), _tool, _phase, _result is not null);
+            return (ChatReply.Visible(_text.ToString(), marker), _tool, _phase, _result is not null);
         }
     }
 
@@ -219,30 +219,8 @@ public sealed class ChatTurn(ChatRole role, IChatWorld world, IAgentRunner runne
         Update(repo, issue, c => c with { WorktreeSha = sha, WorktreeOf = of });
 
         var prompt = ChatPrompt.Build(role.Prompt, role.Schema, ChatContext.Facts(repo, issue, setup, worktree, of), setup.Inputs, history, message);
-        var call = new AgentCall(role.Sandbox, PiArguments.For(role.Harness, role.Provider, role.Model, role.Tools, prompt), role.Timeout, worktree, OnLine: live.Line);
-        live.Phase("thinking");
-        var watch = Stopwatch.StartNew();
-        var result = await runner.RunAsync(call, cancellationToken);
-        PiOutput? pi = null;
-        string? error = result.TimedOut ? $"timed out after {role.Timeout.TotalMinutes.ToString(CultureInfo.InvariantCulture)} min (budgets.yml timeouts_minutes.chat)"
-            : result.ExitCode != 0 ? $"pi exited {result.ExitCode.ToString(CultureInfo.InvariantCulture)}: {Cut(SecretMasker.Mask(result.Stderr.Trim()))}"
-            : null;
-        if (error is null)
-        {
-            try
-            {
-                pi = PiOutput.Parse(result.Stdout);
-                error = pi.ProviderFailed ? $"pi's provider stopped with {pi.StopReason}: {Cut(SecretMasker.Mask(pi.ErrorMessage ?? "no error message"))}"
-                    : pi.Text.Trim().Length == 0 ? "the agent gave no answer"
-                    : null;
-            }
-            catch (FormatException ex)
-            {
-                error = ex.Message;
-            }
-        }
-
-        Record(repo, issue, error is null ? IssueChat.Replied : IssueChat.Failed, IssueChat.Role, error: error, pi: pi, duration: watch.Elapsed);
+        var (pi, error, took) = await RunPiAsync(role, runner, prompt, worktree, live, cancellationToken);
+        Record(repo, issue, error is null ? IssueChat.Replied : IssueChat.Failed, IssueChat.Role, error: error, pi: pi, duration: took);
         if (error is not null)
         {
             return Error(error, pi);
@@ -266,6 +244,43 @@ public sealed class ChatTurn(ChatRole role, IChatWorld world, IAgentRunner runne
             CostUsd = pi.CostUsd,
             Model = role.Model,
         };
+    }
+
+    /// <summary>
+    /// One `pi -p` run of a chat role in its read-only worktree, streamed to <see cref="ChatLive"/>: Pi's output, or why
+    /// it gave no answer in the factory's words (secrets masked), and how long it took. Shared by the issue chat and
+    /// the idea chat (ADR-054, ADR-064).
+    /// </summary>
+    public static async Task<(PiOutput? Pi, string? Error, TimeSpan Took)> RunPiAsync(ChatRole role, IAgentRunner runner, string prompt, string worktree,
+        ChatLive live, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(role);
+        ArgumentNullException.ThrowIfNull(runner);
+        ArgumentNullException.ThrowIfNull(live);
+        var call = new AgentCall(role.Sandbox, PiArguments.For(role.Harness, role.Provider, role.Model, role.Tools, prompt), role.Timeout, worktree, OnLine: live.Line);
+        live.Phase("thinking");
+        var watch = Stopwatch.StartNew();
+        var result = await runner.RunAsync(call, cancellationToken);
+        PiOutput? pi = null;
+        string? error = result.TimedOut ? $"timed out after {role.Timeout.TotalMinutes.ToString(CultureInfo.InvariantCulture)} min (budgets.yml timeouts_minutes.chat)"
+            : result.ExitCode != 0 ? $"pi exited {result.ExitCode.ToString(CultureInfo.InvariantCulture)}: {Cut(SecretMasker.Mask(result.Stderr.Trim()))}"
+            : null;
+        if (error is null)
+        {
+            try
+            {
+                pi = PiOutput.Parse(result.Stdout);
+                error = pi.ProviderFailed ? $"pi's provider stopped with {pi.StopReason}: {Cut(SecretMasker.Mask(pi.ErrorMessage ?? "no error message"))}"
+                    : pi.Text.Trim().Length == 0 ? "the agent gave no answer"
+                    : null;
+            }
+            catch (FormatException ex)
+            {
+                error = ex.Message;
+            }
+        }
+
+        return (pi, error, watch.Elapsed);
     }
 
     private ChatMessage Error(string error, PiOutput? pi = null) => new()
@@ -303,5 +318,5 @@ public sealed class ChatTurn(ChatRole role, IChatWorld world, IAgentRunner runne
             Error = error is null ? null : Cut(SecretMasker.Mask(error)),
         });
 
-    private static string Cut(string text) => text.Length <= 500 ? text.Trim() : text[..500].Trim() + "…";
+    internal static string Cut(string text) => text.Length <= 500 ? text.Trim() : text[..500].Trim() + "…";
 }

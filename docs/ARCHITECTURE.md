@@ -100,6 +100,15 @@ description, in the product's main repo, by the factory's account, with `status:
    for a product plan (step 4 of §3.1) and closes the idea; `/answer <what to change>` sends it back
    to the planner; `/reject` ends it. The scheduler moves the new tickets.
 
+### 3.1b A drafted idea (ADR-064)
+"Draft with AI" in `factory ui` opens a conversation with the `idea_chat` agent (read-only tools on the
+product's main, the open and recent issues assembled by the executor and gated by Jev). It keeps a
+current draft (`schemas/idea-draft.schema.json`): title, type, size, problem, outcome, acceptance
+criteria, out of scope, open questions, related issues. Daniel's Accept opens it as an issue with
+`status:planned` and `source:human`, by the factory's account; the scheduler moves it into `refining`
+within the WIP limit, skipping the idea planner and the plan critic. A draft sized as several tickets
+is opened in `status:idea` instead and goes through §3.1a.
+
 ### 3.2 Discovered work (agent proposals)
 Any agent may output `proposals[]`. Each becomes an issue with `status:proposed`,
 `source:agent`. The triage agent (critic model) checks duplicates (search open issues)
@@ -319,6 +328,7 @@ command posted while one runs and another waits cancels the waiting one.
 | All of it in one place, and pause, run now, stop | `factory ui` on the VPS through an SSH tunnel or the tailnet (ADR-043, ADR-049; every product, with a switcher, ADR-060) |
 | What does this issue need from me, and what do I decide? | `factory ui`: Talk it through, then Apply (ADR-054) |
 | I have a new idea for a product | `factory ui`: New idea; it is planned and critiqued, then waits for `/approve` (ADR-061) |
+| I want to shape an idea with an agent first | `factory ui`: Draft with AI; Accept sends it to refinement (ADR-064) |
 | What is happening right now? | GitHub Projects board grouped by `status:*` |
 | What is the agent doing this minute? | `factory watch` on the VPS (Pi's events per run, live) |
 | Is the factory healthy and what does it cost? | Grafana dashboard "Factory" |

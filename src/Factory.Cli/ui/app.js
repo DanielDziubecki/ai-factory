@@ -110,6 +110,7 @@ function renderStatus(v) {
   const h = v.health;
   renderProducts(v);
   renderIdea(v);
+  renderDraftEntry(v);
   const shown = (v.products || []).find((p) => p.name === productFilter);
   $("repo").textContent = shown ? shown.name : many(v) ? "" : (v.repo || "").split("/").pop();
   $("repo").title = shown ? shown.repo : v.repo || (v.products || []).map((p) => p.repo).join(", ");
@@ -732,3 +733,208 @@ $("idea-open").addEventListener("click", openIdea);
 $("idea-cancel").addEventListener("click", closeIdea);
 $("idea-form").addEventListener("submit", sendIdea);
 $("idea-product").addEventListener("change", () => view && ideaNote(view));
+
+// ---- Draft with AI (ADR-064): shape a new idea with an agent that knows the product, then open the agreed
+// draft for the refiner (Accept), for the planner (Plan it), or nothing (Discard). One conversation per
+// product, kept on the server. Everything in it is model or GitHub text: textContent only, never HTML.
+
+let draftProduct = "";
+let draftFollow = null;   // the EventSource of a running turn
+let draftOpened = null;   // what the last Accept or Plan it opened, shown until the pane closes
+const draftPath = (product) => `${pp(product)}/draft`;
+
+function renderDraftEntry(v) {
+  const products = v.products || [];
+  $("draft-open").hidden = products.length === 0;
+  const select = $("draft-product");
+  const key = products.map((p) => p.name).join("|");
+  if (select.dataset.key !== key) {
+    select.replaceChildren(...products.map((p) => el("option", { value: p.name }, p.name)));
+    select.dataset.key = key;
+    if (draftProduct) select.value = draftProduct;
+  }
+  $("draft-product-row").hidden = products.length < 2;
+}
+
+function openDraft(product) {
+  const products = (view && view.products) || [];
+  const chosen = product || (products.some((p) => p.name === productFilter) ? productFilter : products.length ? products[0].name : "");
+  if (!chosen) return;
+  if (!$("chat").hidden) closeChat();
+  if (!$("idea").hidden) closeIdea();
+  draftProduct = chosen;
+  draftOpened = null;
+  $("draft-product").value = chosen;
+  $("draft-repo").textContent = view ? repoOf(view, chosen) : chosen;
+  $("draft-facts").textContent = "";
+  $("draft").hidden = false;
+  if (location.hash !== `#draft-${chosen}`) history.replaceState(null, "", `#draft-${chosen}`);
+  loadDraft();
+  setTimeout(() => $("draft-input").focus(), 50);
+}
+
+function closeDraft() {
+  draftProduct = "";
+  draftOpened = null;
+  if (draftFollow) { draftFollow.close(); draftFollow = null; }
+  $("draft").hidden = true;
+  history.replaceState(null, "", location.pathname);
+}
+
+async function loadDraft() {
+  const product = draftProduct;
+  if (!product) return;
+  try {
+    const res = await fetch(draftPath(product));
+    const d = await res.json();
+    if (product !== draftProduct) return;
+    renderDraft(d);
+    if (d.running) followDraft(product);
+  } catch (e) {
+    $("draft-log").replaceChildren(el("div", { class: "empty" }, `could not load the draft: ${e}`));
+  }
+}
+
+function draftCard(d, running) {
+  const x = d.draft;
+  const wait = running ? "the agent is still answering: decide when it has" : "";
+  const change = el("button", { type: "button", onclick: () => { $("draft-input").value = "Change the draft: "; $("draft-input").focus(); } }, "Change it");
+  return el("div", { class: "proposal draft-card" },
+    el("div", { class: "k" }, `Current draft · ${x.one_ticket ? "one ticket" : "several tickets"} · ${x.type}`),
+    el("strong", { class: "draft-title" }, x.title),
+    el("div", { class: "why" }, x.size_reason),
+    x.open_questions ? el("div", { class: "meta" }, `${plural(x.open_questions, "open question")} left for the refiner`) : null,
+    fold(`draft-body-${x.id}`, true, "draft-body", "The issue's text", el("pre", {}, x.body)),
+    el("div", { class: "actions" },
+      x.one_ticket
+        ? el("button", { type: "button", class: "primary big", disabled: !!running, title: wait || `opens it in ${d.repo} with status:planned: the refiner takes it next`,
+          onclick: (e) => decideDraft("accept", x, e.currentTarget) }, "✓ Accept → refinement")
+        : el("button", { type: "button", class: "primary big", disabled: !!running, title: wait || `opens it in ${d.repo} with status:idea: the planner splits it into tickets`,
+          onclick: (e) => decideDraft("plan", x, e.currentTarget) }, "Too big → plan it"),
+      change));
+}
+
+function renderDraft(d) {
+  const nodes = [];
+  $("draft-facts").textContent = `Opens in ${d.repo} through the factory's account`
+    + (d.worktree ? ` · the agent reads ${d.worktree} and the product's issues` : " · the agent reads the product's code, docs and issues");
+  if (draftOpened) {
+    nodes.push(el("div", { class: "proposal done" },
+      el("div", { class: "k" }, draftOpened.done === "accepted" ? "Accepted: it goes to refinement" : "Opened as an idea: the planner takes it"),
+      link(draftOpened.url, draftOpened.url) || draftOpened.url,
+      el("div", { class: "meta" }, `status:${draftOpened.to}`)));
+  }
+  if (!d.messages.length && !draftOpened) {
+    nodes.push(el("div", { class: "empty" },
+      "Describe the idea: who it is for and what should change. The agent knows the product's code, plan and issues; "
+      + "it asks what the refiner would need and keeps a draft below. Accept opens it as a ticket that goes straight to refinement; "
+      + "nothing is opened until you press it."));
+  }
+  for (const m of d.messages) {
+    if (m.from === "daniel") {
+      nodes.push(el("div", { class: "msg daniel" }, m.text, el("span", { class: "meta" }, hhmm(m.ts))));
+      continue;
+    }
+    nodes.push(el("div", { class: "msg agent" },
+      m.text ? rich(m.text) : (m.error ? "" : "…"),
+      m.error ? el("span", { class: "err" }, m.error) : null,
+      el("span", { class: "meta" }, `${hhmm(m.ts)}${m.drafted ? " · draft updated" : ""}${m.cost_usd ? " · " + usd(m.cost_usd) : ""}`)));
+  }
+  if (d.draft) nodes.push(draftCard(d, d.running));
+  if (d.running) nodes.push(el("div", { id: "draft-live", class: "msg agent live" }, el("span", { class: "meta" }, "the agent is reading…")));
+  $("draft-log").replaceChildren(...nodes);
+  $("draft-log").scrollTop = $("draft-log").scrollHeight;
+  $("draft-send").disabled = !!d.running;
+  $("draft-discard").disabled = !d.messages.length || !!d.running;
+}
+
+/** Follows a running turn: what the agent has said so far, and the file it reads now. */
+function followDraft(product) {
+  if (draftFollow) draftFollow.close();
+  $("draft-send").disabled = true;
+  const source = new EventSource(`${draftPath(product)}/stream`);
+  draftFollow = source;
+  source.onmessage = (m) => {
+    if (product !== draftProduct) { source.close(); return; }
+    const s = JSON.parse(m.data);
+    let live = $("draft-live");
+    if (!live) {
+      live = el("div", { id: "draft-live", class: "msg agent live" });
+      $("draft-log").append(live);
+    }
+    const near = $("draft-log").scrollHeight - $("draft-log").scrollTop - $("draft-log").clientHeight < 80;
+    live.replaceChildren(...rich(s.text), el("span", { class: "meta" }, s.tool ? `${s.phase}: ${s.tool}` : `${s.phase}…`));
+    if (near) $("draft-log").scrollTop = $("draft-log").scrollHeight;
+    if (s.done) {
+      source.close();
+      draftFollow = null;
+      loadDraft();
+    }
+  };
+  source.onerror = () => {
+    source.close();
+    draftFollow = null;
+    setTimeout(loadDraft, 2000);   // the turn goes on on the server; look again
+  };
+}
+
+async function sendDraft(e) {
+  e.preventDefault();
+  const product = draftProduct;
+  const text = $("draft-input").value.trim();
+  if (!product || !text) return;
+  $("draft-send").disabled = true;
+  draftOpened = null;
+  try {
+    await post(draftPath(product), { message: text });
+    $("draft-input").value = "";
+    await loadDraft();
+    followDraft(product);
+  } catch (err) {
+    alert(`not sent: ${err.message}`);
+    $("draft-send").disabled = false;
+  }
+}
+
+async function decideDraft(kind, x, button) {
+  // the button is the decision: the draft's text is on screen; one press only
+  if (button) button.disabled = true;
+  const product = draftProduct;
+  try {
+    draftOpened = await post(`${draftPath(product)}/${kind}`, { draft: x.id });
+    toast(`opened ${draftOpened.url}`);
+  } catch (err) {
+    alert(err.message);
+  }
+  loadDraft();
+}
+
+$("draft-open").addEventListener("click", () => openDraft(""));
+$("idea-draft").addEventListener("click", () => openDraft($("idea-product").value));
+$("draft-form").addEventListener("submit", sendDraft);
+$("draft-input").addEventListener("keydown", (e) => {
+  // Enter sends, Shift+Enter adds a line; not while an IME composes, and not on a touch keyboard
+  if (e.key !== "Enter" || e.shiftKey || e.isComposing || matchMedia("(pointer: coarse)").matches) return;
+  e.preventDefault();
+  if (!$("draft-send").disabled) sendDraft(e);
+});
+$("draft-product").addEventListener("change", () => openDraft($("draft-product").value));
+$("draft-close").addEventListener("click", closeDraft);
+$("draft-discard").addEventListener("click", async () => {
+  if (!draftProduct || !confirm("Discard this draft? Nothing is opened; the conversation is kept on the server.")) return;
+  try { await post(`${draftPath(draftProduct)}/discard`); } catch (err) { alert(err.message); }
+  draftOpened = null;
+  loadDraft();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("draft").hidden) closeDraft(); });
+// a click outside the pane closes it, like the issue chat's; the buttons that open it don't
+document.addEventListener("click", (e) => {
+  if ($("draft").hidden) return;
+  const path = e.composedPath();
+  if (path.includes($("draft")) || path.some((n) => n.classList?.contains("draft-open"))) return;
+  closeDraft();
+});
+{
+  const m = /^#draft-([a-z][a-z0-9-]{1,30})$/.exec(location.hash);
+  if (m) openDraft(m[1]);
+}

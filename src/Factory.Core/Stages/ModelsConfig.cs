@@ -71,6 +71,12 @@ public sealed class ModelsConfig
                 throw new FormatException($"models.yml: role {name} reads a friction issue (input: friction), so it needs read-only tools ({string.Join(", ", RoleConfig.ReadOnlyTools)}) and no `tick`");
             }
 
+            // the idea chat reads the product and writes nothing; only `factory ui` runs it, never the tick (ADR-064)
+            if (role.Input == RoleConfig.DraftInput && (role.Tick || role.Tools is not { } draftSet || !config.Tools[draftSet].All(RoleConfig.ReadOnlyTools.Contains)))
+            {
+                throw new FormatException($"models.yml: role {name} drafts an idea (input: draft), so it needs read-only tools ({string.Join(", ", RoleConfig.ReadOnlyTools)}) and no `tick`");
+            }
+
             // ADR-063: an MCP server is web content for one role's design work, never a writer's or a reviewer's
             if (role.Mcp.Count > 0)
             {
@@ -172,6 +178,7 @@ public sealed class ModelsConfig
             RoleConfig.PrInput => StageWorkspace.PullRequestHead,
             RoleConfig.IssueInput => Tools[set].All(RoleConfig.ReadOnlyTools.Contains) ? StageWorkspace.MainCheckout : StageWorkspace.Development,
             RoleConfig.FrictionInput => StageWorkspace.MainCheckout,
+            RoleConfig.DraftInput => StageWorkspace.MainCheckout,
             _ => throw new FormatException($"models.yml: a role with input '{role.Input}' has no workspace for its tools"),
         };
     }
@@ -248,12 +255,15 @@ public sealed class RoleConfig
     /// <summary>A friction issue the judge filed in the factory's own repo, its evidence, and a checkout of that repo's main (factory-ops, ADR-057).</summary>
     public const string FrictionInput = "friction";
 
-    public static readonly IReadOnlyList<string> Inputs = [PlanInput, IssueInput, PrInput, FrictionInput];
+    /// <summary>No issue: a conversation about a new idea for the product, and a checkout of its main (the idea chat, ADR-064).</summary>
+    public const string DraftInput = "draft";
+
+    public static readonly IReadOnlyList<string> Inputs = [PlanInput, IssueInput, PrInput, FrictionInput, DraftInput];
 
     /// <summary>Pi's tools that read and change nothing: the only ones a PR's reviewer may have.</summary>
     public static readonly IReadOnlySet<string> ReadOnlyTools = new HashSet<string>(StringComparer.Ordinal) { "read", "grep", "find", "ls" };
 
-    /// <summary>`plan`, `issue`, `pr` or `friction`: what the stage reads.</summary>
+    /// <summary>`plan`, `issue`, `pr`, `friction` or `draft`: what the stage reads.</summary>
     public string Input { get; init; } = IssueInput;
 
     /// <summary>The stage works on one issue: `issue`, or `pr` (the issue and its PR).</summary>
