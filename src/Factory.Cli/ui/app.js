@@ -109,6 +109,7 @@ function renderStatus(v) {
   const o = v.overall;
   const h = v.health;
   renderProducts(v);
+  renderIdea(v);
   const shown = (v.products || []).find((p) => p.name === productFilter);
   $("repo").textContent = shown ? shown.name : many(v) ? "" : (v.repo || "").split("/").pop();
   $("repo").title = shown ? shown.repo : v.repo || (v.products || []).map((p) => p.repo).join(", ");
@@ -655,3 +656,65 @@ document.addEventListener("click", (e) => {
   const m = /^#chat-([a-z][a-z0-9-]{1,30})-(\d+)$/.exec(location.hash);
   if (m) openChat(m[1], Number(m[2]), "");
 }
+
+// ---- a new idea (ADR-061): Daniel's title and description become an issue in status:idea
+
+function renderIdea(v) {
+  const products = v.products || [];
+  $("idea-open").hidden = products.length === 0 || !$("idea").hidden;
+  const select = $("idea-product");
+  const key = products.map((p) => p.name + "=" + p.repo).join("|");
+  if (select.dataset.key !== key) {
+    const was = select.value;
+    select.replaceChildren(...products.map((p) => el("option", { value: p.name }, `${p.name} (${p.repo})`)));
+    select.dataset.key = key;
+    if (products.some((p) => p.name === was)) select.value = was;
+  }
+  $("idea-product-row").hidden = products.length < 2;
+  ideaNote(v);
+}
+
+function ideaNote(v) {
+  const p = (v.products || []).find((x) => x.name === $("idea-product").value);
+  $("idea-note").textContent = p
+    ? `Opens an issue in ${p.repo} through the factory's account, in status:idea. The planner plans it, the plan critic reviews the plan, then it waits for your /approve.`
+    : "";
+}
+
+function openIdea() {
+  const products = (view && view.products) || [];
+  if (products.some((p) => p.name === productFilter)) $("idea-product").value = productFilter;
+  $("idea").hidden = false;
+  $("idea-open").hidden = true;
+  if (view) ideaNote(view);
+  $("idea-title").focus();
+}
+
+function closeIdea() {
+  $("idea").hidden = true;
+  $("idea-open").hidden = !view || !(view.products || []).length;
+}
+
+async function sendIdea(e) {
+  e.preventDefault();
+  const product = $("idea-product").value;
+  const title = $("idea-title").value.trim();
+  if (!product || !title) return;
+  $("idea-send").disabled = true;
+  try {
+    const r = await post(`${pp(product)}/ideas`, { title, description: $("idea-description").value });
+    $("idea-title").value = "";
+    $("idea-description").value = "";
+    closeIdea();
+    toast(`opened ${r.url}: the planner takes it from here`);
+  } catch (err) {
+    alert(`not opened: ${err.message}`);
+  } finally {
+    $("idea-send").disabled = false;
+  }
+}
+
+$("idea-open").addEventListener("click", openIdea);
+$("idea-cancel").addEventListener("click", closeIdea);
+$("idea-form").addEventListener("submit", sendIdea);
+$("idea-product").addEventListener("change", () => view && ideaNote(view));

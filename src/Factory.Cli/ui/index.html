@@ -15,6 +15,7 @@
   <span id="conn" class="conn" title="connecting">●</span>
   <label class="products"><span class="sr">product</span> <select id="product-filter" hidden aria-label="Show one product or all of them"></select></label>
   <div class="spacer"></div>
+  <button id="idea-open" type="button" class="big" hidden>💡 New idea</button>
   <button id="pause-product" type="button" class="big" hidden></button>
   <button id="pause" type="button" class="big" hidden></button>
 </header>
@@ -24,6 +25,20 @@
     <ul id="holds" class="notes bad"></ul>
     <ul id="warnings" class="notes warn"></ul>
     <div id="stats" class="stats"></div>
+  </section>
+
+  <section id="idea" class="card idea" hidden aria-label="A new idea">
+    <form id="idea-form" class="idea-form">
+      <h2>New idea</h2>
+      <label id="idea-product-row">product <select id="idea-product"></select></label>
+      <label>title <input id="idea-title" type="text" maxlength="120" required autocomplete="off" placeholder="What should the product do?"></label>
+      <label>description <textarea id="idea-description" rows="6" maxlength="8000" placeholder="Why, for whom, what done looks like. The planner reads exactly this."></textarea></label>
+      <p id="idea-note" class="muted"></p>
+      <div class="idea-do">
+        <button id="idea-send" type="submit" class="primary big">Open the idea</button>
+        <button id="idea-cancel" type="button" class="big">Cancel</button>
+      </div>
+    </form>
   </section>
 
   <div class="duo">

@@ -420,6 +420,35 @@ public sealed class DashboardTests
     }
 
     [Fact]
+    public void An_ideas_plan_the_critic_approved_waits_for_approve_or_answer()
+    {
+        var view = Build([I(30, "needs-human", "Saved searches")],
+            [E(30, "idea_planner", "done", 20, "idea", "plan-review"), E(30, "plan_critic", "approve", 5, "plan-review", "needs-human")]);
+
+        var wait = Assert.Single(view.WaitsForYou);
+        Assert.Equal("plan", wait.Kind);
+        Assert.Equal("/approve · /answer <what to change> · /reject <reason>", wait.Hint);
+        Assert.Contains("approved the plan for your idea", wait.Summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_idea_the_planner_escalated_waits_for_an_answer()
+    {
+        var wait = Assert.Single(Build([I(31, "needs-human", "Dark mode")], [E(31, "idea_planner", "escalate", 5, "idea", "needs-human")]).WaitsForYou);
+        Assert.Equal("escalation", wait.Kind);
+        Assert.StartsWith("/answer", wait.Hint, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_idea_and_its_plan_review_are_due_for_their_roles()
+    {
+        var view = Build([I(32, "idea"), I(33, "plan-review")], [],
+            plan: [new TickStep(32, "idea_planner", "status:idea"), new TickStep(33, "plan_critic", "status:plan-review")]);
+
+        Assert.All(view.Pipeline, r => Assert.Equal("due", r.State));
+    }
+
+    [Fact]
     public void An_approved_review_waits_for_your_merge_of_its_pr()
     {
         var view = Build([I(9, "in-review")], [E(9, "reviewer", Tick.Approved, 5, model: "m/y")],
