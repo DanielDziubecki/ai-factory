@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Factory.Core.Tests;
 
-// Tests for the UX designer stage (ADR-057): the config that gives one role an MCP server and every
+// Tests for the UX designer stage (ADR-063): the config that gives one role an MCP server and every
 // other role none, Pi's arguments, the tokens as files, what a designer may leave in its worktree,
 // the comment Daniel approves, the moves (design → needs-human → ready, and back to design on
 // /answer), the approved design in the event log, the scheduler's routing of area:ui tickets, and
@@ -114,11 +114,24 @@ public sealed class DesignTests : IDisposable
     [InlineData("/usr/bin/node", "[~/s.js]", "[look]", "absolute command")]
     [InlineData("/usr/bin/node", "[/opt/s.js]", "[]", "needs `tools`")]
     [InlineData("/usr/bin/node", "[/opt/s.js]", "[Look-Up]", "needs `tools`")]
+    [InlineData("/usr/bin/node", "[/opt/s.js]", "[look], fresh: [/tmp/x]", "may empty only folders under")]
+    [InlineData("/usr/bin/node", "[/opt/s.js]", "[look], fresh: [/home/agent/.cache/]", "may empty only folders under")]
+    [InlineData("/usr/bin/node", "[/opt/s.js]", "[look], fresh: [/home/agent/.cache/../.ssh]", "may empty only folders under")]
     public void An_mcp_server_needs_an_absolute_command_and_named_tools(string command, string args, string tools, string message)
     {
         var yaml = $"providers: {{p: {{provider: x, model: m}}}}\nmcp_servers:\n  web: {{command: {command}, args: {args}, tools: {tools}}}\n";
         var ex = Assert.Throws<FormatException>(() => ModelsConfig.Parse(yaml));
         Assert.Contains(message, ex.Message, StringComparison.Ordinal);
+    }
+
+
+    [Fact]
+    public void The_designer_gets_no_pictures_from_awwwards()
+    {
+        // the server labels every thumbnail image/jpeg, PNGs too, and the model's API refuses such a run
+        var aw = Models.McpServers["awwwards"];
+        Assert.Equal("1", aw.Env["AWWWARDS_MCP_IMAGE_MAX_BYTES"]);
+        Assert.Equal(["/home/agent/.cache/awwwards-mcp/images"], aw.Fresh);
     }
 
     // --- Pi's arguments ---
@@ -757,6 +770,9 @@ public sealed class DesignTests : IDisposable
         Assert.Contains("npm ci --ignore-scripts --omit=dev --omit=optional --no-audit --no-fund --loglevel=error", lines);
         Assert.Contains(lines, l => l.Contains(DesignTools.McpConfig, StringComparison.Ordinal) && l.Contains("\"mcpServers\"", StringComparison.Ordinal));
         Assert.Contains($"docker image inspect --format {{{{.Id}}}} {DesignTools.Image}", lines);
+        // cached pictures would skip the image cap, so the folder is emptied before the config is written
+        var emptied = lines.IndexOf("rm -rf -- /home/agent/.cache/awwwards-mcp/images");
+        Assert.InRange(emptied, 0, lines.FindIndex(l => l.Contains(DesignTools.McpConfig, StringComparison.Ordinal)) - 1);
 
         box.Rules["docker image inspect"] = Exit(1, "No such image");
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => tools.PrepareAsync("shop", Models, Models.Roles["ux_designer"], CancellationToken.None));

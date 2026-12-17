@@ -70,7 +70,7 @@ public sealed class EventReader(string path)
     }
 
     /// <summary>
-    /// The design decision of an issue (ADR-057), from the factory's own moves: Daniel approved a design
+    /// The design decision of an issue (ADR-063), from the factory's own moves: Daniel approved a design
     /// when the issue left needs-human for <c>ready</c> while the escalation had come from <c>design</c>,
     /// and the design he approved is the commit recorded with that move into needs-human (null when the
     /// designer had asked a question instead, and Daniel approved going on without one). A later move
@@ -105,7 +105,7 @@ public sealed class EventReader(string path)
         return approved;
     }
 
-    /// <summary>The status a ticket's design is drafted in (labels.yml, ADR-057).</summary>
+    /// <summary>The status a ticket's design is drafted in (labels.yml, ADR-063).</summary>
     public const string DesignStatus = "design";
 
     /// <summary>
@@ -149,5 +149,5 @@ public sealed class EventReader(string path)
             .Count(e => e["model"] is JsonValue && e["outcome"]?.ToString() != "budget_exceeded" && !IsWait(e)) < limit;
 }
 
-/// <summary>Daniel approved the ticket's design (ADR-057); <c>Commit</c> is the design he saw, or null when he went on without one.</summary>
+/// <summary>Daniel approved the ticket's design (ADR-063); <c>Commit</c> is the design he saw, or null when he went on without one.</summary>
 public sealed record DesignDecision(string? Commit);

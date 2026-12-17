@@ -57,7 +57,7 @@ public sealed class TickTests : IDisposable
 
         Assert.Equal(["developer", "refiner", "reviewer", "spec_critic", "ux_designer"], roles);
         Assert.Equal(1, Models.Roles["developer"].TickMax);   // up to an hour per attempt: one per tick (ADR-032)
-        Assert.Equal(1, Models.Roles["ux_designer"].TickMax);   // installs its tools and takes screenshots: one per tick (ADR-057)
+        Assert.Equal(1, Models.Roles["ux_designer"].TickMax);   // installs its tools and takes screenshots: one per tick (ADR-063)
     }
 
     [Fact]

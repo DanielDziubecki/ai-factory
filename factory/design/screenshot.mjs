@@ -1,4 +1,4 @@
-// The UX designer's screenshots (ADR-057): each page of a design's mockup, full page, at desktop
+// The UX designer's screenshots (ADR-063): each page of a design's mockup, full page, at desktop
 // and mobile size. The executor runs it in the pinned Playwright image inside the product's sandbox,
 // with `--network none` and the design folder mounted read-only, so a page reaches nothing; requests
 // for anything outside the design folder (its mockup/ and the tokens.css next to it) are aborted

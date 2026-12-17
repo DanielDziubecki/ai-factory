@@ -41,7 +41,7 @@ the branch and opens the PR with your title and summary. So:
   describe that change exactly in `protected_changes` (the path, and the steps or a diff). Daniel
   adds it to the PR himself.
 
-The approved design (ADR-057)
+The approved design (ADR-063)
 When the ticket changes a screen, Daniel approved its design first, and that design is already the
 first commit on your branch, in `design/issue-<N>/`: `brief.md` (read it first), `tokens.css` and
 `tokens.json` (colours, type, spacing, radii), `mockup/` (the HTML and CSS of each screen) and

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "factory/design.schema.json",
-  "title": "UX designer result: the brief, the tokens and the screens of a mockup the model wrote (ADR-057)",
+  "title": "UX designer result: the brief, the tokens and the screens of a mockup the model wrote (ADR-063)",
   "description": "The model writes only the mockup's files (design/issue-<N>/mockup/). The executor writes brief.md, tokens.json and tokens.css from this output, takes the screenshots, commits and pushes the design branch, and asks Daniel to approve it.",
   "type": "object",
   "additionalProperties": false,

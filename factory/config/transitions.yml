@@ -27,11 +27,11 @@ transitions:
   # implementation loop
   - {from: ready,     to: in-dev,      by: system,      on: picked}
 
-  # design (ADR-057): a ticket labelled area:ui goes to the UX designer first, and Daniel approves its screens
+  # design (ADR-063): a ticket labelled area:ui goes to the UX designer first, and Daniel approves its screens
   - {from: ready,     to: design,      by: system,      on: picked_for_design}   # scheduler: area:ui and no approved design yet
   - {from: design,    to: needs-human, by: ux_designer, on: done}       # the design always waits for Daniel: /approve, or /answer with changes
   - {from: design,    to: needs-human, by: ux_designer, on: escalate}
-  - {from: design,    to: needs-human, by: system,      on: checks_failed}         # the executor's own checks of the design (ADR-057)
+  - {from: design,    to: needs-human, by: system,      on: checks_failed}         # the executor's own checks of the design (ADR-063)
   - {from: design,    to: needs-human, by: system,      on: injection_suspected}
   - {from: design,    to: ready,       by: human,       on: approve}    # taken only out of needs-human (a command acts on nothing else): an approved design goes back to the scheduler
   - {from: in-dev,    to: in-review,   by: developer,   on: pr_opened}   # the executor pushed the branch and opened the PR (ADR-026)
@@ -71,10 +71,10 @@ transitions:
 
   # human decisions (comment commands from FACTORY_HUMANS)
   - {from: needs-human, to: planned,  by: human, on: approve}   # e.g. proposal approved
-  - {from: needs-human, to: ready,    by: human, on: approve}   # a spec approved after the critic escalated, or a design Daniel approved (ADR-057)
+  - {from: needs-human, to: ready,    by: human, on: approve}   # a spec approved after the critic escalated, or a design Daniel approved (ADR-063)
   - {from: needs-human, to: refining, by: human, on: answer}    # answer resolves a spec question
   - {from: needs-human, to: in-dev,   by: human, on: answer}    # answer resolves a dev question
-  - {from: needs-human, to: design,   by: human, on: answer}    # changes to a design: the UX designer redraws it (ADR-057)
+  - {from: needs-human, to: design,   by: human, on: answer}    # changes to a design: the UX designer redraws it (ADR-063)
   - {from: needs-human, to: merged,   by: human, on: approve}   # high-risk merge approved
   - {from: needs-human, to: rejected, by: human, on: reject}
 

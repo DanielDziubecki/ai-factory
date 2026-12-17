@@ -204,7 +204,7 @@ public static class OutputMarkdown
         sb.AppendLine(CultureInfo.InvariantCulture, $"**Proposed risk:** {S(output, "proposed_risk")}").AppendLine();
         if (output["touches_ui"]?.GetValue<bool>() == true)
         {
-            sb.AppendLine("**Touches the UI:** yes, so the UX designer drafts the screens for approval before development (`area:ui`, ADR-057).").AppendLine();
+            sb.AppendLine("**Touches the UI:** yes, so the UX designer drafts the screens for approval before development (`area:ui`, ADR-063).").AppendLine();
         }
 
 

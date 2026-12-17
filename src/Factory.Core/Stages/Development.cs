@@ -104,7 +104,7 @@ public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceCo
     }
 
     /// <summary>
-    /// The design Daniel approved (ADR-057) as the first commit on the developer's branch: its commit,
+    /// The design Daniel approved (ADR-063) as the first commit on the developer's branch: its commit,
     /// recorded by the executor when it asked for the approval, fetched from the design branch and
     /// cherry-picked onto main. Returns the worktree's new head, from which the developer's own
     /// commits count; the PR carries the design's files, so the reviewer reads them too.
@@ -158,7 +158,7 @@ public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceCo
             return Fail(onlyUnder is null ? "the developer made no commit" : "the designer's work has no commit");
         }
 
-        // a design is HTML, CSS and pictures in its own folder: no product code to check (ADR-057)
+        // a design is HTML, CSS and pictures in its own folder: no product code to check (ADR-063)
         var check = onlyUnder is null
             ? await sandbox.ExecAsync(box, config.Check, w.Worktree, checkTimeout, cancellationToken)
             : new AgentResult(0, "", "", false, TimeSpan.Zero);
