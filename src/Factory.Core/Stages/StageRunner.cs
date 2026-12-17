@@ -86,7 +86,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
         string? error = null;
         for (var attempt = 1; attempt <= attempts; attempt++)
         {
-            var call = new AgentCall(request.Product.Sandbox, PiArguments.For(models.Harness, provider, model, tools, prompt), timeout, request.WorkingDirectory,
+            var call = new AgentCall(request.Product.Sandbox, PiArguments.For(models.Harness, provider, model, tools, prompt, models.McpToolsOf(role)), timeout, request.WorkingDirectory,
                 StartStream(request, record, model, attempt, traceId));
             using var generation = Source.StartActivity("model", ActivityKind.Client);
             generation?.SetTag("langfuse.observation.type", "generation");

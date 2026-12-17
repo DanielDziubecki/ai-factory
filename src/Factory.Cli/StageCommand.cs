@@ -10,7 +10,7 @@ using OpenTelemetry.Trace;
 namespace Factory.Cli;
 
 /// <summary>
-/// factory stage &lt;role&gt; --product &lt;name&gt; [--issue N] [--post] [--dry-run] [--started-by tick|human|command] [--job ID] [--root DIR]
+/// factory stage &lt;role&gt; --product &lt;name&gt; [--issue N] [--post] [--dry-run] [--started-by tick|human|command] [--job ID] [--as-status S] [--root DIR]
 ///
 /// Runs one stage of the factory for a product (ADR-017): on the VPS, outside the sandbox; the
 /// model work inside the product's sandbox. --dry-run prints the prompt and Pi's arguments and
@@ -20,6 +20,8 @@ namespace Factory.Cli;
 /// moves the label. A role with `input: pr` (the reviewer, ADR-030) works on the issue's open PR by
 /// the factory, in a worktree at the PR's head; --post comments the review on the PR and the issue.
 /// Its events share one job id (--job, else a new one) and say who started it (--started-by, else human; ADR-041).
+/// --as-status S runs the role on the issue as if it were in status S, without --post only: a trial of a
+/// role on a real ticket that comments, pushes and moves nothing (ADR-057).
 /// Exit 0 for a valid output (including a question for Daniel), 1 when a human
 /// has to look.
 /// </summary>
@@ -72,6 +74,7 @@ public static class StageCommand
         var space = models.WorkspaceOf(roleConfig);
         var develops = space == StageWorkspace.Development;
         var readsMain = space == StageWorkspace.MainCheckout;
+        var designs = space == StageWorkspace.Design;
 
         // the injection gate's key (ADR-024): an issue stage never runs without the gate
         string? openRouterKey = null;
@@ -100,7 +103,9 @@ public static class StageCommand
 
                 issueStage = new IssueStage(TransitionRules.Load(paths), budgets.Loops, gh!, events, factoryLogin: tokens!.Login);
                 var snapshot = await issueStage.ReadAsync(product.MainRepo, issue, cancellationToken);
-                status = issueStage.RequireStatus(snapshot, role);
+                status = o.TryGetValue("as-status", out var trial)
+                    ? issueStage.TrialStatus(role, trial, o.ContainsKey("post"))
+                    : issueStage.RequireStatus(snapshot, role);
                 issueTitle = snapshot.Title;
                 issueLabels = snapshot.Labels;
                 // ADR-027: what accounts with write access wrote goes to the model, not to the injection gate
@@ -139,8 +144,9 @@ public static class StageCommand
             var rolePrompt = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, roleConfig.Prompt), cancellationToken);
             var skills = SkillLibrary.For(paths.Skills, roleConfig, issueLabels);
             var prompt = PromptBuilder.Build(common, rolePrompt, roleConfig.Schema is null ? null : schemas.Text(roleConfig.Schema), inputs, skills: skills);
-            var args = PiArguments.For(models.Harness, provider, model, roleConfig.Tools is { } set ? models.Tools[set] : null, "<prompt>");
-            var where = develops ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} on {Workspace.For(product, issue, issueTitle).Branch}"
+            var args = PiArguments.For(models.Harness, provider, model, roleConfig.Tools is { } set ? models.Tools[set] : null, "<prompt>", models.McpToolsOf(roleConfig));
+            var where = designs ? $"\nworktree: {DesignFiles.Work(product, issue).Worktree} on {DesignFiles.Work(product, issue).Branch}, from main; the design in {DesignFiles.Dir(issue)}/"
+                : develops ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} on {Workspace.For(product, issue, issueTitle).Branch}"
                 : pr is not null ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} at {pr.Url} head {pr.HeadSha}"
                 : readsMain ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} at origin/main, read-only" : "";
             Console.WriteLine($"sandbox: {product.Sandbox}\nmodel:   {model}\ntimeout: {budgets.Timeout(roleConfig.Budget)}\nskills:  {(skills.Count == 0 ? "none" : string.Join(", ", skills.Select(s => s.Name)))}{where}\npi {string.Join(' ', args)}\n\n{prompt}");
@@ -239,6 +245,27 @@ public static class StageCommand
             Console.Error.WriteLine($"worktree: {work.Worktree} on {work.Branch}, from main at {baseSha[..12]}");
         }
 
+        // ADR-057: the developer builds on the design Daniel approved, its commit first on the branch
+        string? startSha = null;
+        if (develops && new EventReader(events.Path).DesignOf(product.MainRepo, issue) is { Commit: { } design })
+        {
+            startSha = await workspace!.ApplyDesignAsync(product, work!, issue, design, cancellationToken);
+            Console.Error.WriteLine($"design: the approved design {design[..12]} is the branch's first commit");
+        }
+
+        // ADR-057: the designer's worktree on factory/N-design from main, its pinned tools and its MCP config
+        DesignTools? designTools = null;
+        if (designs)
+        {
+            workspace = new DevelopmentWorkspace(new IncusSandbox(), new LocalGit(), models.Workspace.Required(), FactoryState.ReposPath());
+            work = DesignFiles.Work(product, issue);
+            baseSha = await workspace.PrepareAsync(product, work, tokens!.Login, cancellationToken);
+            designTools = new DesignTools(new IncusSandbox(), Path.Combine(paths.Root, "factory", "design"));
+            await designTools.PrepareAsync(product.Sandbox, models, roleConfig, cancellationToken);
+            request = request with { WorkingDirectory = work.Worktree };
+            Console.Error.WriteLine($"worktree: {work.Worktree} on {work.Branch}, from main at {baseSha[..12]}; design tools ready");
+        }
+
         // ADR-030: the issue's worktree rebuilt at the PR's head, where the reviewer reads with its tools
         if (pr is not null)
         {
@@ -290,9 +317,15 @@ public static class StageCommand
         }
 
         var body = OutputMarkdown.Render(role, result.Output, result.TraceId);
-        if (workspace is not null && result.Outcome == StageOutcome.Done)
+        if (designTools is not null && result.Outcome == StageOutcome.Done)
         {
-            var development = new DevelopmentRun(TransitionRules.Load(paths), issueStage!, gh!, tokens!, workspace, work!, baseSha!, budgets.Timeout("check"));
+            var designRun = new DesignRun(TransitionRules.Load(paths), issueStage!, new IncusSandbox(), tokens, workspace!, designTools, work!, baseSha!);
+            return await FinishDesignAsync(designRun, request, result, status!, o.ContainsKey("post"), notifier, model, cancellationToken);
+        }
+
+        if (develops && workspace is not null && result.Outcome == StageOutcome.Done)
+        {
+            var development = new DevelopmentRun(TransitionRules.Load(paths), issueStage!, gh!, tokens!, workspace, work!, baseSha!, budgets.Timeout("check"), startSha);
             return await FinishDevelopmentAsync(development, request, result, status!, o.ContainsKey("post"), notifier, model, cancellationToken);
         }
 
@@ -434,6 +467,33 @@ public static class StageCommand
         var link = new Uri($"https://github.com/{repo}/issues/{request.Issue.ToString(CultureInfo.InvariantCulture)}");
         var stopped = new Diagnosis(request.Product.Name, repo, request.Role, Spend.TicketOutcome, null, "none", decision.Reason, null, null, null, null, []);
         await FactoryState.NotifyAsync(notifier, stopped.ToNotification(link, request.Issue, request.Title), Console.Error, cancellationToken);
+        return 0;
+    }
+
+    /// <summary>
+    /// A designer run's end (ADR-057): the executor's checks, the screenshots, the push of the design
+    /// branch and the question to Daniel; without --post only the checks, and what --post would do.
+    /// </summary>
+    private static async Task<int> FinishDesignAsync(DesignRun design, StageRequest request, StageResult result, string from,
+        bool post, INotifier? notifier, string model, CancellationToken cancellationToken)
+    {
+        var repo = request.Product.MainRepo;
+        var outcome = await design.FinishAsync(request, result, from, post, cancellationToken);
+        var move = outcome.Decision.To is { } to ? $"status:{from} → status:{to}" : $"no move ({outcome.Decision.Reason})";
+        Console.Error.WriteLine($"factory checks: {(outcome.Check.Passed ? "passed" : "failed")}, {outcome.Check.Reason}");
+        if (!post)
+        {
+            Console.WriteLine(outcome.Comment);
+            Console.Error.WriteLine(outcome.Check.Passed
+                ? $"with --post: push {DesignFiles.Branch(request.Issue)} at {outcome.Check.Head![..12]}, comment on {repo}#{request.Issue}, {move}"
+                : $"with --post: comment on {repo}#{request.Issue}, {move}");
+            return outcome.Check.Passed ? 0 : 1;
+        }
+
+        Console.Error.WriteLine($"{repo}#{request.Issue}: design pushed and commented, {move}");
+        var link = new Uri($"https://github.com/{repo}/issues/{request.Issue.ToString(CultureInfo.InvariantCulture)}");
+        var why = outcome.Check.Passed ? result : result with { Error = outcome.Check.Reason };
+        await FactoryState.NotifyAsync(notifier, Diagnosis.FromResult(request, why, model).ToNotification(link, request.Issue, request.Title), Console.Error, cancellationToken);
         return 0;
     }
 

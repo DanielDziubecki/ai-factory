@@ -202,6 +202,11 @@ public static class OutputMarkdown
         List(sb, "Affected areas", output["affected_areas"] as JsonArray, level: "###");
         List(sb, "Non-goals", output["non_goals"] as JsonArray, level: "###");
         sb.AppendLine(CultureInfo.InvariantCulture, $"**Proposed risk:** {S(output, "proposed_risk")}").AppendLine();
+        if (output["touches_ui"]?.GetValue<bool>() == true)
+        {
+            sb.AppendLine("**Touches the UI:** yes, so the UX designer drafts the screens for approval before development (`area:ui`, ADR-057).").AppendLine();
+        }
+
 
         var questions = (output["open_questions"] as JsonArray ?? []).OfType<JsonObject>().ToList();
         if (questions.Count > 0)

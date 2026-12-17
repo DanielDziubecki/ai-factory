@@ -19,8 +19,12 @@ public sealed record SchedulerLane(string From, string To, IReadOnlySet<string> 
     /// <summary>planned → refining, while the spec loop (refining, critique) has room.</summary>
     public static readonly SchedulerLane Spec = new("planned", "refining", new HashSet<string>(StringComparer.Ordinal) { "refining", "critique" }, "wip_refining");
 
-    /// <summary>ready → in-dev, while the implementation loop (in-dev, in-review) has room (ADR-026).</summary>
-    public static readonly SchedulerLane Development = new("ready", "in-dev", new HashSet<string>(StringComparer.Ordinal) { "in-dev", "in-review" }, "wip_in_dev");
+    /// <summary>
+    /// ready → in-dev, while the implementation loop (in-dev, in-review) has room (ADR-026); a ticket
+    /// labelled area:ui without an approved design goes to design instead, which counts in the same
+    /// limit (ADR-057).
+    /// </summary>
+    public static readonly SchedulerLane Development = new("ready", "in-dev", new HashSet<string>(StringComparer.Ordinal) { "design", "in-dev", "in-review" }, "wip_in_dev");
 }
 
 /// <summary>
@@ -36,6 +40,9 @@ public sealed record SchedulerLane(string From, string To, IReadOnlySet<string> 
 public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, EventLog events, int wipLimit, TimeProvider? clock = null, SchedulerLane? lane = null, string? factoryLogin = null)
 {
     public const string On = "picked";
+    public const string DesignOn = "picked_for_design";
+    public const string DesignStatus = Notify.EventReader.DesignStatus;
+    public const string UiLabel = "area:ui";
     public const string FactoryTicketKey = "factory";
     public const string AgentLabel = "source:agent";
     public static readonly IReadOnlySet<string> Done = new HashSet<string>(StringComparer.Ordinal) { "merged", "deployed" };
@@ -46,7 +53,7 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
 
     private string To => _lane.To;
 
-    private sealed record IssueState(bool Open, IReadOnlyList<string> Statuses, string? Author = null, bool FromAgent = false)
+    private sealed record IssueState(bool Open, IReadOnlyList<string> Statuses, string? Author = null, bool FromAgent = false, bool Ui = false)
     {
         public string? Status => Statuses.Count == 1 ? Statuses[0] : null;
     }
@@ -59,6 +66,10 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
             throw new InvalidOperationException($"transitions.yml doesn't let the scheduler move {From} tickets: {allowed.Reason}");
         }
 
+        // ADR-057: in the development lane, a ticket labelled area:ui waits for Daniel's approved design first
+        var designs = _lane == SchedulerLane.Development && rules.Check(From, DesignStatus, TransitionRules.SystemActor, DesignOn).Allowed
+            ? new Notify.EventReader(events.Path)
+            : null;
         var issues = await IssuesAsync(repo, cancellationToken);
         var wip = issues.Values.Count(i => i.Open && i.Status is { } s && _lane.Wip.Contains(s));
         var decisions = new List<ScheduleDecision>();
@@ -85,13 +96,14 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
                     continue;
                 }
 
+                var (to, on) = Target(designs, repo, number, state);
                 if (apply)
                 {
-                    await MoveAsync(repo, number, cancellationToken);
+                    await MoveAsync(repo, number, to, on, cancellationToken);
                 }
 
                 wip++;
-                decisions.Add(new(number, ticket.Key, true, $"status:{From} → status:{To}"));
+                decisions.Add(new(number, ticket.Key, true, $"status:{From} → status:{to}"));
             }
         }
 
@@ -113,13 +125,14 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
                     continue;
                 }
 
+                var (to, on) = Target(designs, repo, number, state);
                 if (apply)
                 {
-                    await MoveAsync(repo, number, cancellationToken);
+                    await MoveAsync(repo, number, to, on, cancellationToken);
                 }
 
                 wip++;
-                decisions.Add(new(number, FactoryTicketKey, true, $"status:{From} → status:{To}"));
+                decisions.Add(new(number, FactoryTicketKey, true, $"status:{From} → status:{to}"));
             }
         }
 
@@ -139,10 +152,17 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
             : $"#{Num(number)} ({dependency})";
     }
 
-    private async Task MoveAsync(string repo, int issue, CancellationToken cancellationToken)
+    /// <summary>
+    /// Where a picked ticket goes: the lane's target, or design for an area:ui ticket whose design
+    /// Daniel hasn't approved since it last went into design (ADR-057).
+    /// </summary>
+    private (string To, string On) Target(Notify.EventReader? designs, string repo, int issue, IssueState state) =>
+        designs is not null && state.Ui && designs.DesignOf(repo, issue) is null ? (DesignStatus, DesignOn) : (To, On);
+
+    private async Task MoveAsync(string repo, int issue, string to, string on, CancellationToken cancellationToken)
     {
         var edit = await gh.RunAsync(repo,
-            ["issue", "edit", Num(issue), "--repo", repo, "--remove-label", "status:" + From, "--add-label", "status:" + To], null, cancellationToken);
+            ["issue", "edit", Num(issue), "--repo", repo, "--remove-label", "status:" + From, "--add-label", "status:" + to], null, cancellationToken);
         if (edit.ExitCode != 0)
         {
             throw new InvalidOperationException($"gh issue edit failed for #{Num(issue)}: {SecretMasker.Mask(edit.Stderr.Trim())}");
@@ -155,9 +175,9 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
             Issue = issue,
             Stage = "schedule",
             Actor = TransitionRules.SystemActor,
-            Outcome = On,
+            Outcome = on,
             FromStatus = From,
-            ToStatus = To,
+            ToStatus = to,
         });
     }
 
@@ -182,7 +202,8 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
                         .ToList(),
                     i.TryGetProperty("author", out var a) && a.ValueKind == JsonValueKind.Object && a.TryGetProperty("login", out var l)
                         ? l.GetString() : null,
-                    Labels(i).Contains(AgentLabel)));
+                    Labels(i).Contains(AgentLabel),
+                    Labels(i).Contains(UiLabel)));
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {
