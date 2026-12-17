@@ -28,11 +28,16 @@ public sealed record SchedulerLane(string From, string To, IReadOnlySet<string> 
 /// spec loop, or ready ones into development (ADR-026), in the plan's order, while the lane's
 /// budgets.yml WIP limit allows. A ticket waits until every ticket it depends on is merged or
 /// deployed. Which tickets exist and what they depend on comes from the factory's plan records,
-/// never from issue text; their statuses are read from GitHub at that moment.
+/// never from issue text; their statuses are read from GitHub at that moment. After the plan's
+/// tickets come the issues the factory opened itself (author is the factory's account, label
+/// source:agent, in no plan), such as ADR-053's follow-ups, oldest first and with no dependencies
+/// (ADR-056). Who authored an issue is GitHub's record, not issue text.
 /// </summary>
-public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, EventLog events, int wipLimit, TimeProvider? clock = null, SchedulerLane? lane = null)
+public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, EventLog events, int wipLimit, TimeProvider? clock = null, SchedulerLane? lane = null, string? factoryLogin = null)
 {
     public const string On = "picked";
+    public const string FactoryTicketKey = "factory";
+    public const string AgentLabel = "source:agent";
     public static readonly IReadOnlySet<string> Done = new HashSet<string>(StringComparer.Ordinal) { "merged", "deployed" };
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly SchedulerLane _lane = lane ?? SchedulerLane.Spec;
@@ -41,7 +46,7 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
 
     private string To => _lane.To;
 
-    private sealed record IssueState(bool Open, IReadOnlyList<string> Statuses)
+    private sealed record IssueState(bool Open, IReadOnlyList<string> Statuses, string? Author = null, bool FromAgent = false)
     {
         public string? Status => Statuses.Count == 1 ? Statuses[0] : null;
     }
@@ -90,6 +95,34 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
             }
         }
 
+        // then what the factory opened itself and no plan lists (ADR-056)
+        if (factoryLogin is { Length: > 0 } login)
+        {
+            var planned = plans.All(repo).SelectMany(r => r.Tickets.Values).ToHashSet();
+            foreach (var (number, state) in issues.OrderBy(i => i.Key))
+            {
+                if (!state.Open || state.Status != From || !state.FromAgent || planned.Contains(number)
+                    || !string.Equals(state.Author, login, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (wip >= wipLimit)
+                {
+                    decisions.Add(new(number, FactoryTicketKey, false, $"{string.Join(" and ", _lane.Wip.Order(StringComparer.Ordinal))} are full ({Num(wip)} of {Num(wipLimit)}, budgets.yml {_lane.LimitName})"));
+                    continue;
+                }
+
+                if (apply)
+                {
+                    await MoveAsync(repo, number, cancellationToken);
+                }
+
+                wip++;
+                decisions.Add(new(number, FactoryTicketKey, true, $"status:{From} → status:{To}"));
+            }
+        }
+
         return decisions;
     }
 
@@ -131,7 +164,7 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
     /// <summary>Every issue of the repo, open or closed, with its status labels, read from GitHub now.</summary>
     private async Task<Dictionary<int, IssueState>> IssuesAsync(string repo, CancellationToken cancellationToken)
     {
-        var list = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "all", "--limit", "1000", "--json", "number,state,labels"], null, cancellationToken);
+        var list = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "all", "--limit", "1000", "--json", "number,state,labels,author"], null, cancellationToken);
         if (list.ExitCode != 0)
         {
             throw new InvalidOperationException($"gh issue list failed: {SecretMasker.Mask(list.Stderr.Trim())}");
@@ -144,17 +177,21 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
                 i => i.GetProperty("number").GetInt32(),
                 i => new IssueState(
                     i.GetProperty("state").GetString() == "OPEN",
-                    i.GetProperty("labels").EnumerateArray()
-                        .Select(l => l.GetProperty("name").GetString() ?? "")
-                        .Where(n => n.StartsWith("status:", StringComparison.Ordinal))
+                    Labels(i).Where(n => n.StartsWith("status:", StringComparison.Ordinal))
                         .Select(n => n["status:".Length..])
-                        .ToList()));
+                        .ToList(),
+                    i.TryGetProperty("author", out var a) && a.ValueKind == JsonValueKind.Object && a.TryGetProperty("login", out var l)
+                        ? l.GetString() : null,
+                    Labels(i).Contains(AgentLabel)));
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {
             throw new InvalidOperationException("gh issue list returned no issue list", ex);
         }
     }
+
+    private static List<string> Labels(JsonElement issue) =>
+        issue.GetProperty("labels").EnumerateArray().Select(l => l.GetProperty("name").GetString() ?? "").ToList();
 
     private static string Num(int n) => n.ToString(CultureInfo.InvariantCulture);
 }

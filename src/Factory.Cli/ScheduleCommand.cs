@@ -29,7 +29,7 @@ public static class ScheduleCommand
         foreach (var (lane, limit) in Lanes(budgets))
         {
             decisions.AddRange(await new Scheduler(rules, new PlanStore(FactoryState.PlansPath()), new GhCli(tokens),
-                    new EventLog(FactoryState.EventsPath()), limit, lane: lane)
+                    new EventLog(FactoryState.EventsPath()), limit, lane: lane, factoryLogin: tokens.Login)
                 .RunAsync(product.MainRepo, apply, cancellationToken));
         }
 

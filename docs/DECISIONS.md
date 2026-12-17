@@ -1434,3 +1434,23 @@ Consequences: ordinary job-radar PRs that pass review and checks merge without D
 the daily summary. A feature with tests still waits (p(needs_human) 0.32–0.39 in the key). The rename
 case came closest to the line (0.08–0.13); if a routine PR holds, add it to the key rather than raise
 `needs_human_max`. `enabled: false` or removing job-radar from `products` stops it at once.
+
+## ADR-056 The scheduler also moves the issues the factory opened itself — amends ADR-026, ADR-053
+
+Status: accepted (2026-12-17)
+
+Context: ADR-053 opens a follow-up issue in `status:planned` "so the scheduler takes it through", but
+the scheduler only moved tickets listed in a plan record. Once job-radar's plan was done, six
+follow-ups sat in `planned` and the factory went idle with nothing on Daniel.
+
+Decision: after the plan's tickets, each scheduler lane (planned → refining, ready → in-dev) also
+moves open issues in its `from` status that the factory's own GitHub account authored and that carry
+`source:agent`, unless a plan lists them. They go oldest first, have no dependencies and count
+against the same WIP limits. The author is GitHub's record, not issue text: `source:agent` alone
+is a label anyone with triage can add, so it is not enough; the factory's account without the label
+is not enough either. The tick and `factory schedule` pass the factory's login; without it only
+plan tickets move, as before.
+
+Consequences: follow-ups go through the spec and development loops on their own. An approved
+agent proposal moved to `planned` is picked the same way. Duplicate follow-ups for one issue are
+each picked; the refiner sees the other ticket and Daniel can `/reject` one.
