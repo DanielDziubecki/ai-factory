@@ -183,11 +183,21 @@ public static class OpsMarkdown
 {
     public const string Warning = "⚠️ **factory-ops wanted to change a brake.** The executor refused these edits and applied none of them (ADR-057). They are questions for Daniel, never part of the fix:";
 
-    public static string PrTitle(OpsProposal p)
+    /// <summary>What labels would say, in text: the factory's account sets no labels in its own repo (ADR-057), so nothing may depend on them.</summary>
+    public const string RiskTag = "[risk:high]";
+    public const string BrakeTag = "[touches-brake]";
+
+    /// <summary>True when the role wanted a brake changed: the executor refused it, and the PR says so first.</summary>
+    public static bool TouchesBrake(OpsProposal p, GuardVerdict guard)
     {
         ArgumentNullException.ThrowIfNull(p);
-        return "factory-ops: " + Detectors.OneLine(p.Title, 72);
+        ArgumentNullException.ThrowIfNull(guard);
+        return guard.TouchedBrake || p.BrakeQuestions.Count > 0;
     }
+
+    public static string Tags(OpsProposal p, GuardVerdict guard) => TouchesBrake(p, guard) ? RiskTag + BrakeTag : RiskTag;
+
+    public static string PrTitle(OpsProposal p, GuardVerdict guard) => Tags(p, guard) + " factory-ops: " + Detectors.OneLine(p.Title, 72);
 
     public static string PrBody(OpsProposal p, string repo, int frictionIssue, string fingerprint, GuardVerdict guard, IReadOnlyList<EvalNeed> needs, string? traceId)
     {
@@ -195,7 +205,8 @@ public static class OpsMarkdown
         ArgumentNullException.ThrowIfNull(guard);
         ArgumentNullException.ThrowIfNull(needs);
         var sb = new StringBuilder();
-        if (guard.TouchedBrake || p.BrakeQuestions.Count > 0)
+        sb.AppendLine(CultureInfo.InvariantCulture, $"**{Tags(p, guard)}** (no labels: the factory's account sets none here; Daniel may add them by hand)").AppendLine();
+        if (TouchesBrake(p, guard))
         {
             sb.AppendLine(Warning).AppendLine();
             AppendBrakes(sb, guard, p);
