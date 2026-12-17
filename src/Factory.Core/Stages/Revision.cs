@@ -60,7 +60,7 @@ public sealed record Revision(string Hash, IReadOnlyList<RevisionPart> Parts)
             ["loops"] = Get(budgets, "loops"),
         }))));
 
-        // ADR-057: a role with MCP servers also ran with their config and the pinned tools of factory/design
+        // ADR-063: a role with MCP servers also ran with their config and the pinned tools of factory/design
         if (Get(role, "mcp") is List<object?> { Count: > 0 } mcp)
         {
             parts.Add(new RevisionPart("models.yml:mcp_servers", Sha(Canonical(mcp.Select(s => s?.ToString() ?? "")

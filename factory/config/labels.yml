@@ -29,7 +29,7 @@ labels:
   - {name: "type:bug",     color: "d73a4a", description: "Something is broken"}
   - {name: "type:chore",   color: "e4e669", description: "Maintenance"}
   - {name: "type:spike",   color: "d876e3", description: "Time-boxed investigation, no production code"}
-  # area (ADR-057): set by the refiner when the spec changes what users see; Daniel may add or remove it
+  # area (ADR-063): set by the refiner when the spec changes what users see; Daniel may add or remove it
   - {name: "area:ui", color: "f7c6e0", description: "Changes a screen: the UX designer drafts it and Daniel approves before development"}
   # attention (ADR-012): set by Jev, can only add attention
   - {name: "attention:needs-human", color: "b60205", description: "Daniel should look at this now (push)"}

@@ -6,7 +6,7 @@ namespace Factory.Core.Stages;
 /// (`--tools a,b,c`, ADR-026), and the prompt last. The sandbox runner sends that last item on Pi's stdin
 /// (<see cref="IncusAgentRunner.PiCommand"/>), so its size has no limit and no shell parses it.
 /// The model check before a run lists models with the same load flags as the run (ADR-018).
-/// MCP is off (`--no-mcp`) unless the role has MCP tools (ADR-057): then Pi's built-in MCP support is
+/// MCP is off (`--no-mcp`) unless the role has MCP tools (ADR-063): then Pi's built-in MCP support is
 /// loaded explicitly, the checkout's own `.pi/` files are ignored, and the MCP tools join the role's
 /// tool list, which keeps every other tool of the servers away from the model.
 /// </summary>

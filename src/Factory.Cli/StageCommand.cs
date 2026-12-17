@@ -21,7 +21,7 @@ namespace Factory.Cli;
 /// the factory, in a worktree at the PR's head; --post comments the review on the PR and the issue.
 /// Its events share one job id (--job, else a new one) and say who started it (--started-by, else human; ADR-041).
 /// --as-status S runs the role on the issue as if it were in status S, without --post only: a trial of a
-/// role on a real ticket that comments, pushes and moves nothing (ADR-057).
+/// role on a real ticket that comments, pushes and moves nothing (ADR-063).
 /// Exit 0 for a valid output (including a question for Daniel), 1 when a human
 /// has to look.
 /// </summary>
@@ -154,7 +154,8 @@ public static class StageCommand
         }
 
         var runner = new IncusAgentRunner();
-        var notifier = FactoryState.Notifier(http, Console.Error);
+        // a trial (--as-status) tells no phone: nothing in it waits for Daniel (ADR-063)
+        var notifier = o.ContainsKey("as-status") ? null : FactoryState.Notifier(http, Console.Error);
         var request = new StageRequest(role, product, issue, inputs, Labels: issueLabels, Title: issueTitle);
 
         // ADR-040: a ticket whose stages reached budgets.yml per_ticket_usd goes to a human before any gate or model runs
@@ -245,7 +246,7 @@ public static class StageCommand
             Console.Error.WriteLine($"worktree: {work.Worktree} on {work.Branch}, from main at {baseSha[..12]}");
         }
 
-        // ADR-057: the developer builds on the design Daniel approved, its commit first on the branch
+        // ADR-063: the developer builds on the design Daniel approved, its commit first on the branch
         string? startSha = null;
         if (develops && new EventReader(events.Path).DesignOf(product.MainRepo, issue) is { Commit: { } design })
         {
@@ -253,7 +254,7 @@ public static class StageCommand
             Console.Error.WriteLine($"design: the approved design {design[..12]} is the branch's first commit");
         }
 
-        // ADR-057: the designer's worktree on factory/N-design from main, its pinned tools and its MCP config
+        // ADR-063: the designer's worktree on factory/N-design from main, its pinned tools and its MCP config
         DesignTools? designTools = null;
         if (designs)
         {
@@ -471,7 +472,7 @@ public static class StageCommand
     }
 
     /// <summary>
-    /// A designer run's end (ADR-057): the executor's checks, the screenshots, the push of the design
+    /// A designer run's end (ADR-063): the executor's checks, the screenshots, the push of the design
     /// branch and the question to Daniel; without --post only the checks, and what --post would do.
     /// </summary>
     private static async Task<int> FinishDesignAsync(DesignRun design, StageRequest request, StageResult result, string from,

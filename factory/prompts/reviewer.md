@@ -23,7 +23,7 @@ Spec axis (`spec_findings`, and `acceptance_check`)
    what is missing). A criterion without a test that would fail if it broke is `untested`.
 2. The test plan: is each planned test there and does it test behaviour, not implementation?
 3. Scope: work the spec doesn't ask for, or a non-goal done anyway.
-4. The approved design (ADR-057): when the PR carries `design/issue-<N>/` (Daniel approved it
+4. The approved design (ADR-063): when the PR carries `design/issue-<N>/` (Daniel approved it
    before development; it is the branch's first commit), check the built screens against it: the
    tokens in `tokens.css` are used and no colour, font or spacing outside them is added; the
    structure, hierarchy and states of `mockup/` and its screenshots in `screens/` (read them) are

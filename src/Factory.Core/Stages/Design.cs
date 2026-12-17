@@ -10,7 +10,7 @@ using Factory.Core.Transitions;
 namespace Factory.Core.Stages;
 
 /// <summary>
-/// Where a design lives (ADR-057): a folder of the product repo for the issue, on the issue's own
+/// Where a design lives (ADR-063): a folder of the product repo for the issue, on the issue's own
 /// design branch. The names come from the issue number only, so no issue text reaches a path.
 /// </summary>
 public static class DesignFiles
@@ -44,7 +44,7 @@ public static class DesignFiles
 }
 
 /// <summary>
-/// The design's tokens as files (ADR-057): the schema-checked output as tokens.json, and as CSS
+/// The design's tokens as files (ADR-063): the schema-checked output as tokens.json, and as CSS
 /// custom properties in tokens.css, which the developer's code uses. Every name and value is
 /// checked again here, so nothing the model wrote can close a declaration or a rule.
 /// </summary>
@@ -76,7 +76,7 @@ public static partial class DesignTokens
     {
         ArgumentNullException.ThrowIfNull(tokens);
         var sb = new StringBuilder();
-        sb.Append(CultureInfo.InvariantCulture, $"/* Design tokens for #{issue.ToString(CultureInfo.InvariantCulture)}, written by the factory from the design (ADR-057). Use these; don't add raw values. */\n");
+        sb.Append(CultureInfo.InvariantCulture, $"/* Design tokens for #{issue.ToString(CultureInfo.InvariantCulture)}, written by the factory from the design (ADR-063). Use these; don't add raw values. */\n");
         sb.Append(":root {\n");
         foreach (var (group, prefix) in Groups)
         {
@@ -124,7 +124,7 @@ public static partial class DesignTokens
 }
 
 /// <summary>
-/// The UX designer's tools in the product's sandbox (ADR-057): factory/design's pinned packages (the
+/// The UX designer's tools in the product's sandbox (ADR-063): factory/design's pinned packages (the
 /// Awwwards MCP server and Playwright) installed with `npm ci` before every run, so what a developer's
 /// bash may have changed there since never runs; the role's MCP servers written into the agent's Pi
 /// `mcp.json`; and the screenshots, in the pinned Playwright image without a network.
@@ -161,6 +161,11 @@ public sealed class DesignTools(ISandbox sandbox, string designFolder)
         }
 
         await RequireAsync(box, ["npm", "ci", "--ignore-scripts", "--omit=dev", "--omit=optional", "--no-audit", "--no-fund", "--loglevel=error"], Folder, Install, "npm ci of factory/design", cancellationToken);
+        foreach (var folder in role.Mcp.SelectMany(s => models.McpServers[s].Fresh))
+        {
+            await RequireAsync(box, ["rm", "-rf", "--", folder], IncusAgentRunner.AgentHome, Short, $"emptying {folder}", cancellationToken);
+        }
+
         await WriteAsync(box, McpConfig, McpJson(models, role), cancellationToken);
         await RequireAsync(box, ["docker", "image", "inspect", "--format", "{{.Id}}", Image], IncusAgentRunner.AgentHome, Short,
             "the Playwright image isn't in the sandbox's Docker (docs/SETUP.md: load it with `docker save | incus exec … docker load`); checking it", cancellationToken);
@@ -168,7 +173,7 @@ public sealed class DesignTools(ISandbox sandbox, string designFolder)
 
     /// <summary>
     /// Pi's `mcp.json` with only the role's servers: their tools are declared directly and every other
-    /// tool of theirs is hidden, on top of the run's `--tools` list (ADR-057).
+    /// tool of theirs is hidden, on top of the run's `--tools` list (ADR-063).
     /// </summary>
     public static string McpJson(ModelsConfig models, RoleConfig role)
     {
@@ -226,7 +231,7 @@ public sealed class DesignTools(ISandbox sandbox, string designFolder)
 public sealed record DesignOutcome(WorkCheck Check, IssueDecision Decision, string Comment, bool Posted);
 
 /// <summary>
-/// The end of a UX designer run with a valid output (ADR-057). The model wrote only the mockup; the
+/// The end of a UX designer run with a valid output (ADR-063). The model wrote only the mockup; the
 /// executor checks that nothing else changed and the screens it names exist, writes the brief and
 /// the tokens from the output, takes the screenshots, commits all of it on `factory/N-design`, runs
 /// the workspace's checks (the secret scan; only the design's folder), pushes the branch and asks
@@ -332,7 +337,7 @@ public sealed class DesignRun(TransitionRules rules, IssueStage stage, ISandbox 
 
         var add = await sandbox.ExecAsync(box, ["git", "add", "--", dir], work.Worktree, GitTimeout, cancellationToken);
         var commit = add.ExitCode == 0
-            ? await sandbox.ExecAsync(box, ["git", "commit", "-q", "-m", $"Design for #{request.Issue.ToString(CultureInfo.InvariantCulture)} (ux_designer, ADR-057)"], work.Worktree, GitTimeout, cancellationToken)
+            ? await sandbox.ExecAsync(box, ["git", "commit", "-q", "-m", $"Design for #{request.Issue.ToString(CultureInfo.InvariantCulture)} (ux_designer, ADR-063)"], work.Worktree, GitTimeout, cancellationToken)
             : add;
         return commit.ExitCode == 0
             ? new WorkCheck(true, "the design is committed", null, [])
@@ -342,7 +347,7 @@ public sealed class DesignRun(TransitionRules rules, IssueStage stage, ISandbox 
     private static WorkCheck Fail(string reason, string? output = null) => new(false, reason, null, [], output);
 }
 
-/// <summary>The deterministic rules for what a designer may leave in its worktree (ADR-057).</summary>
+/// <summary>The deterministic rules for what a designer may leave in its worktree (ADR-063).</summary>
 public static class DesignCheck
 {
     /// <summary>
@@ -420,7 +425,7 @@ public static partial class DesignMarkdown
         ArgumentNullException.ThrowIfNull(output);
         var sb = new StringBuilder();
         sb.AppendLine(CultureInfo.InvariantCulture, $"# Design brief for #{issue.ToString(CultureInfo.InvariantCulture)}").AppendLine();
-        sb.AppendLine("Written by the factory's UX designer (ADR-057). Build the screens in `mockup/` with the tokens in `tokens.css`; the screenshots are in `screens/`.").AppendLine();
+        sb.AppendLine("Written by the factory's UX designer (ADR-063). Build the screens in `mockup/` with the tokens in `tokens.css`; the screenshots are in `screens/`.").AppendLine();
         sb.AppendLine(Text(output["design_brief"])).AppendLine();
         Screens(sb, output, null, issue, null);
         References(sb, output);

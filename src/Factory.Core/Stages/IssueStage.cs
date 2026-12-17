@@ -28,7 +28,7 @@ public sealed record IssueDecision(string? On, string? To, string Reason, IReadO
     /// <summary>The body of a follow-up issue to open before the move: what a loop that ran out left open (ADR-053).</summary>
     public string? FollowUp { get; init; }
 
-    /// <summary>The commit the move is about, recorded with it: a design's commit, which /approve approves (ADR-057).</summary>
+    /// <summary>The commit the move is about, recorded with it: a design's commit, which /approve approves (ADR-063).</summary>
     public string? HeadSha { get; init; }
 }
 
@@ -198,7 +198,7 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
     }
 
     /// <summary>
-    /// A trial run's status (ADR-057, `factory stage --as-status`): the role runs on the issue as if it
+    /// A trial run's status (ADR-063, `factory stage --as-status`): the role runs on the issue as if it
     /// were in <paramref name="status"/>, whatever its labels say, open or closed. Only without --post,
     /// so nothing is commented, pushed or moved; the status must be one the role acts on.
     /// </summary>
@@ -267,7 +267,7 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
         }
 
         List<string> flags = [];
-        // ADR-057: a spec that changes what users see labels the ticket, so the UX designer drafts it before development
+        // ADR-063: a spec that changes what users see labels the ticket, so the UX designer drafts it before development
         if (result.Output?["touches_ui"] is JsonValue ui && ui.TryGetValue<bool>(out var touches) && touches)
         {
             flags.Add(Plans.Scheduler.UiLabel);

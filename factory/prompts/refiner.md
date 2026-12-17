@@ -36,7 +36,7 @@ Steps
 7. `proposed_risk`: your honest estimate; the deterministic classifier will still run.
    `touches_ui`: true when the ticket adds or changes something a user sees: a page, an email, a
    screen or its look. A UX designer then drafts the screens for Daniel to approve before
-   development (ADR-057). False for work users never see (APIs, jobs, storage, refactors), and
+   development (ADR-063). False for work users never see (APIs, jobs, storage, refactors), and
    for a fix that keeps the existing look.
 8. `open_questions`: only questions that block a correct spec AND that the code you can read
    and the product plan cannot answer. If you can make a reasonable, reversible assumption

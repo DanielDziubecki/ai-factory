@@ -22,7 +22,7 @@ public sealed record SchedulerLane(string From, string To, IReadOnlySet<string> 
     /// <summary>
     /// ready → in-dev, while the implementation loop (in-dev, in-review) has room (ADR-026); a ticket
     /// labelled area:ui without an approved design goes to design instead, which counts in the same
-    /// limit (ADR-057).
+    /// limit (ADR-063).
     /// </summary>
     public static readonly SchedulerLane Development = new("ready", "in-dev", new HashSet<string>(StringComparer.Ordinal) { "design", "in-dev", "in-review" }, "wip_in_dev");
 }
@@ -66,7 +66,7 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
             throw new InvalidOperationException($"transitions.yml doesn't let the scheduler move {From} tickets: {allowed.Reason}");
         }
 
-        // ADR-057: in the development lane, a ticket labelled area:ui waits for Daniel's approved design first
+        // ADR-063: in the development lane, a ticket labelled area:ui waits for Daniel's approved design first
         var designs = _lane == SchedulerLane.Development && rules.Check(From, DesignStatus, TransitionRules.SystemActor, DesignOn).Allowed
             ? new Notify.EventReader(events.Path)
             : null;
@@ -154,7 +154,7 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
 
     /// <summary>
     /// Where a picked ticket goes: the lane's target, or design for an area:ui ticket whose design
-    /// Daniel hasn't approved since it last went into design (ADR-057).
+    /// Daniel hasn't approved since it last went into design (ADR-063).
     /// </summary>
     private (string To, string On) Target(Notify.EventReader? designs, string repo, int issue, IssueState state) =>
         designs is not null && state.Ui && designs.DesignOf(repo, issue) is null ? (DesignStatus, DesignOn) : (To, On);
