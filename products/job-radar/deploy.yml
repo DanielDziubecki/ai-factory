@@ -1,0 +1,38 @@
+# How the factory deploys Job Radar after a merge (ADR-062, src/Factory.Core/Deploy). Read as data,
+# never run; an unknown key or a bad value stops every deploy (fail closed). risk:high: changes
+# only by PR with Daniel's approval. No secrets here: the Railway project tokens are in
+# ~/.config/factory/railway.env on the VPS (bash scripts/setup-railway.sh job-radar).
+
+# The switch: false until the Railway project exists (docs/SETUP.md, "Railway"). false stops every deploy.
+enabled: false
+
+railway:
+  # Railway service names in the project, deployed in this order from the merged commit of
+  # DanielDziubecki/job-radar (each service is connected to the repo with automatic deploys off).
+  # worker first: its pre-deploy command (`migrate`) applies the migrations before the api runs on them.
+  # The Postgres service is not deployed by the factory.
+  services: [worker, api]
+
+environments:
+  staging:
+    railway_environment: staging
+    # the api service's public domain in staging; the sandbox reaches it (products/job-radar/allowlist.txt)
+    url: https://job-radar-staging.up.railway.app
+  production:
+    railway_environment: production
+    url: https://job-radar.up.railway.app
+
+# Checked from the VPS after the production deploy, and again after a rollback: healthy on a 2xx.
+health:
+  path: /health
+  attempts: 10
+  interval_seconds: 15
+
+# Runs in the sandbox at the deployed commit with E2E_BASE_URL set to the staging url above, as an
+# argument list (no shell). job-radar's `make e2e` runs its Playwright smoke suite against it.
+smoke:
+  command: [make, e2e]
+
+timeouts_minutes:
+  deploy: 20   # one service's build and deploy on Railway, and a rollback
+  smoke: 10

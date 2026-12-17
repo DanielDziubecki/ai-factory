@@ -604,6 +604,8 @@ public sealed class OpsGuardTests
     [InlineData("src/Factory.Core/Stages/Brakes.cs")]
     [InlineData("scripts/sandbox.sh")]
     [InlineData("products/job-radar/sandbox.env")]
+    [InlineData("products/job-radar/deploy.yml")]
+    [InlineData("src/Factory.Core/Deploy/DeployRun.cs")]
     public void An_edit_to_a_brake_is_refused(string path)
     {
         var verdict = OpsGuard.Check([Edit(path)]);

@@ -51,8 +51,8 @@ a change to one in `edits`:
 - analyzers and warnings (`Directory.Build.props`, `.editorconfig`, `#pragma warning disable`,
   `SuppressMessage`, `NoWarn`), CI (`.github/`), the answer keys (`factory/evals/`);
 - existing tests (removing, weakening or skipping one), and the code of the brakes themselves
-  (the risk classifier, the transitions, the merge and injection gates, spend and stalls, the
-  secret masker, this role's own guard);
+  (the risk classifier, the transitions, the merge and injection gates, deploys and rollback, spend
+  and stalls, the secret masker, this role's own guard);
 - `AGENTS.md`, `factory/prompts/_common.md`, this prompt and its schema.
 
 When you think a brake itself causes the friction (a timeout too short for real work, a threshold

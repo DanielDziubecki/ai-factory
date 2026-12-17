@@ -31,7 +31,7 @@ public static class SummaryCommand
 
         var cost = runs.Sum(e => e["cost_usd"]?.GetValue<double>() ?? 0);
         sb.AppendLine(CultureInfo.InvariantCulture, $"Estimated cost at API prices: ${cost:0.00} (billed to the subscriptions).");
-        var attention = runs.Where(e => e["outcome"]?.ToString() is "needs_human" or "escalate" or "budget_exceeded").ToList();
+        var attention = runs.Where(e => e["outcome"]?.ToString() is "needs_human" or "escalate" or "budget_exceeded" or Factory.Core.Deploy.DeployRun.OnRollbackFailed).ToList();
         if (attention.Count > 0)
         {
             sb.AppendLine("Needed a human:");
@@ -56,6 +56,12 @@ public static class SummaryCommand
             {
                 sb.AppendLine(line);
             }
+        }
+
+        // ADR-062: what each deploy came to
+        foreach (var line in Factory.Core.Deploy.DeployRun.Summary(runs))
+        {
+            sb.AppendLine(line);
         }
 
         var text = SecretMasker.Mask(sb.ToString());

@@ -130,7 +130,16 @@ public sealed record DashboardView(
 {
     /// <summary>The factory's own friction issues and factory-ops PRs of the last week (ADR-057), from the event log; set by `factory ui`.</summary>
     public IReadOnlyList<global::Factory.Core.Friction.FrictionRow> Friction { get; init; } = [];
+
+    /// <summary>The product's last deploy (ADR-062), or null when it has none.</summary>
+    public DeployView? Deploy { get; init; }
 }
+
+/// <summary>
+/// The last deploy of the product: <c>deployed</c> (live and healthy), <c>failed</c> (a bug was opened, production as
+/// before), <c>error</c> (Railway or the sandbox failed) or <c>rollback_failed</c> (production may be broken; Daniel's).
+/// </summary>
+public sealed record DeployView(string Sha, string State, string Phase, DateTimeOffset? At, IReadOnlyList<int> Issues, int? BugIssue, string? BugUrl, string Text);
 
 /// <summary>
 /// What `factory ui` shows (ADR-043), from GitHub's open issues and PRs, the event log, the tick's
@@ -208,6 +217,17 @@ public static class Dashboard
         foreach (var issue in input.Closed.Where(i => i.Statuses is [var s] && !Settled.Contains(s)).OrderBy(i => i.Number))
         {
             var status = issue.Statuses[0];
+            // a deploy whose rollback failed moved it here (ADR-062): production may be broken
+            if (status == "needs-human" && byIssue.GetValueOrDefault(issue.Number)?.LastOrDefault(e => e["to_status"] is JsonValue) is { } moved
+                && moved["stage"]?.ToString() == Deploy.DeployRun.Stage && moved["outcome"]?.ToString() == Deploy.DeployRun.OnRollbackFailed)
+            {
+                waits.Add(new WaitItem(issue.Number, Clean(issue.Title, TitleMax), "deploy",
+                    Clean("its deploy failed in production and the rollback failed: " + (moved["reason"]?.ToString() ?? "see the issue"), TextMax),
+                    "fix production in Railway, then /approve · /reject <reason>", IssueUrl(repo, issue.Number), PrOf(issue.Number), PrOf(issue.Number) is { } p ? PrUrl(repo, p) : null,
+                    Clean(moved["summary"]?.ToString() ?? HumanBrief.RollbackFailed(moved["head_sha"]?.ToString() ?? "?", "see the issue"), SummaryMax)));
+                continue;
+            }
+
             waits.Add(new WaitItem(issue.Number, Clean(issue.Title, TitleMax), "closed",
                 Clean($"closed with status:{status}: the tick doesn't move closed issues, so tickets that depend on it wait", TextMax),
                 "its work is on main: set status:merged · otherwise reopen it, or set status:rejected",
@@ -253,10 +273,46 @@ public static class Dashboard
             Detail(e), SafeLink(e["langfuse_url"]?.ToString()), Say(e))).Reverse().ToList();
 
         var githubError = input.GitHubError is null ? null : Clean(input.GitHubError, TextMax);
+        var deploy = LastDeploy(mine, repo);
+        var overall = Summarize(input, rows, waits.Count, githubError);
+        if (deploy is { State: "failed" or "rollback_failed" })
+        {
+            overall = overall with { Warnings = [.. overall.Warnings, "last deploy: " + deploy.Text] };
+        }
+
         return new DashboardView(repo, input.Now, input.TickRunning, input.Paused, input.GitHubRead, githubError,
             [.. waits.OrderBy(w => w.Issue)], rows, agents, shown,
-            [.. input.TickLog.TakeLast(LogLines).Select(l => Clean(l, 400))], health,
-            Summarize(input, rows, waits.Count, githubError));
+            [.. input.TickLog.TakeLast(LogLines).Select(l => Clean(l, 400))], health, overall)
+        {
+            Deploy = deploy,
+        };
+    }
+
+    /// <summary>The newest deploy's events, one commit and one outcome, as one view (ADR-062).</summary>
+    public static DeployView? LastDeploy(IReadOnlyList<JsonObject> events, string repo)
+    {
+        ArgumentNullException.ThrowIfNull(events);
+        var last = events.LastOrDefault(e => e["stage"]?.ToString() == Deploy.DeployRun.Stage && e["head_sha"] is JsonValue);
+        if (last is null)
+        {
+            return null;
+        }
+
+        var sha = last["head_sha"]!.ToString();
+        var outcome = last["outcome"]?.ToString() ?? "";
+        var same = events.Where(e => e["stage"]?.ToString() == Deploy.DeployRun.Stage && e["head_sha"]?.ToString() == sha && e["outcome"]?.ToString() == outcome).ToList();
+        var state = outcome switch
+        {
+            Deploy.DeployRun.OnHealthy => "deployed",
+            Deploy.DeployRun.OnFailed => "failed",
+            Deploy.DeployRun.OnRollbackFailed => "rollback_failed",
+            _ => "error",
+        };
+        var bug = last["deploy"]?["bug_issue"] is JsonValue b && b.TryGetValue<int>(out var n) ? n : (int?)null;
+        var short7 = Deploy.DeployRun.ShortSha(sha);
+        var text = Clean(last["reason"]?.ToString() ?? short7 + ": " + outcome, TextMax);
+        return new DeployView(Clean(short7, 12), state, Clean(last["deploy"]?["phase"]?.ToString() ?? "?", 20), Ts(last),
+            [.. same.Select(IssueOf).OfType<int>().Distinct().Order()], bug, bug is { } i ? IssueUrl(repo, i) : null, text);
     }
 
     /// <summary>A tick log older than this means the tick isn't running: its cron line runs it every two minutes.</summary>
@@ -360,6 +416,10 @@ public static class Dashboard
             ("injection_gate", _) => $"the injection gate: {outcome}",
             ("schedule", _) => "the scheduler picked it up",
             ("merge", "pr_merged") => $"{pr} was merged",
+            (Deploy.DeployRun.Stage, Deploy.DeployRun.OnHealthy) => "deployed to production",
+            (Deploy.DeployRun.Stage, Deploy.DeployRun.OnFailed) => "its deploy failed; production runs what it ran before",
+            (Deploy.DeployRun.Stage, Deploy.DeployRun.OnError) => "its deploy didn't run (Railway or the sandbox)" + (text is null ? "" : ": " + text),
+            (Deploy.DeployRun.Stage, Deploy.DeployRun.OnRollbackFailed) => "its deploy failed and the rollback failed",
             ("command", _) when e["started_by"]?.ToString() == EventLog.ByUi => $"you decided /{outcome} in the panel's chat",
             ("command", _) => $"{actor} typed /{outcome}",
             (Chat.IssueChat.Role, Chat.IssueChat.Replied) => "the issue chat answered you",

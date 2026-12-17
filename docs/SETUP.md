@@ -727,7 +727,96 @@ have the gate ask again. A check that failed after the approval moves the issue 
 gate merged, with Jev's answer, and what it held. If it merged something it shouldn't have, revert
 the merge and add the PR as a case.
 
-## 17. You: the factory judges itself (Phase 2 step 5, ADR-057)
+## 17. You: deploys on Railway (Phase 4, ADR-062)
+
+Until `enabled: true` in `products/job-radar/deploy.yml`, nothing deploys and merged issues stay in
+`status:merged`. The factory deploys only through Railway's API with one project token per
+environment; the account, the project and the tokens are yours. Railway's docs:
+[tokens and the API](https://docs.railway.com/integrations/api),
+[environments](https://docs.railway.com/guides/environments),
+[automatic deploys](https://docs.railway.com/deployments/github-autodeploys),
+[health checks](https://docs.railway.com/guides/healthchecks),
+[Postgres and pgvector](https://docs.railway.com/guides/postgresql),
+[plans](https://docs.railway.com/reference/pricing/plans) (checked 2026-12-17).
+
+Before you start, job-radar's Dockerfiles PR must be merged (`src/JobRadar.Api/Dockerfile`,
+`src/JobRadar.Worker/Dockerfile`): Railway builds the services from them.
+
+1. **Account.** Sign up at [railway.com](https://railway.com) with GitHub and take the **Hobby**
+   plan ($5 a month, $5 of usage included). When Railway asks to install its GitHub app, give it
+   **only** `DanielDziubecki/job-radar`.
+2. **Project.** New Project → Empty Project, name it `job-radar`. Its first environment is
+   `production`; keep that name.
+3. **Postgres.** In `production`: + New → Database → PostgreSQL. Name the service `postgres`.
+   Railway's image ships pgvector; turn it on in the database's Config → Extensions (`vector`), or
+   run `CREATE EXTENSION vector;` in its Data tab.
+4. **The `worker` service.** + New → GitHub Repo → `DanielDziubecki/job-radar`. Rename the service
+   to `worker`. In its Settings:
+   - Source: under automatic deploys press **Disable** (only the factory deploys, at the commit it
+     names). Leave "Wait for CI" off.
+   - Variables: `RAILWAY_DOCKERFILE_PATH=src/JobRadar.Worker/Dockerfile` and
+     `ConnectionStrings__JobRadar=Host=${{postgres.PGHOST}};Port=${{postgres.PGPORT}};Username=${{postgres.PGUSER}};Password=${{postgres.PGPASSWORD}};Database=${{postgres.PGDATABASE}}`,
+     plus the product's own secrets (`Llm__ApiKey`, `Digest__LinkSigningKey`, …, see
+     job-radar's `.env.example`) typed into Railway, never into a repo.
+   - Deploy → Pre-deploy command: `dotnet JobRadar.Worker.dll migrate` (the migrations run before
+     the new code serves).
+   - No public domain.
+5. **The `api` service.** Same repo again, rename it `api`, automatic deploys **Disable**d,
+   `RAILWAY_DOCKERFILE_PATH=src/JobRadar.Api/Dockerfile`, the same `ConnectionStrings__JobRadar`
+   and the API's secrets. Deploy → Healthcheck path: `/health` (Railway switches traffic only when it
+   answers 200). Networking → Generate Domain, port `8080`, and edit the name to
+   `job-radar.up.railway.app`.
+6. **Deploy once by hand**, worker then api (Ctrl+K → Deploy Latest Commit): a rollback needs a
+   deployment that was live before the factory's first one. Open
+   `https://job-radar.up.railway.app/health`: `{"status":"Healthy",…}`.
+7. **Staging.** Environment dropdown → + New Environment → **Duplicate** `production`, name it
+   `staging`, and approve the staged changes. It gets its own Postgres and copies of the variables
+   (give staging its own secrets where they differ). Turn on `vector` in staging's Postgres too. In
+   staging's `api` service, Networking: set the domain to `job-radar-staging.up.railway.app`. Deploy
+   both services once by hand there as well.
+8. **The tokens.** Project → Settings → Tokens: create a token for environment **staging** (name it
+   `factory-staging`) and one for **production** (`factory-production`). Each is a *project token*:
+   Railway lets it act only in its own environment. Don't make an account or workspace token: those
+   reach everything you own. On the VPS, type them into the hidden prompt:
+
+   ```bash
+   ssh -t ai-factory-dev
+   ```
+
+   ```bash
+   cd ~/src/ai-factory && git pull && bash scripts/setup-railway.sh job-radar
+   ```
+
+   It writes `~/.config/factory/railway.env` (mode 600) and runs
+   `factory deploy --product job-radar --check`: each token reaches its own environment, `worker` and
+   `api` exist there, and Railway's API has every operation the deploy uses. `--check` changes nothing.
+9. **The allowlist.** The smoke tests run in the sandbox against staging, whose host is in
+   `products/job-radar/allowlist.txt`. Apply it (root):
+
+   ```bash
+   sudo bash scripts/sandbox.sh lockdown
+   ```
+
+10. **Names.** If Railway gave other domains than the two above, change both URLs in
+    `products/job-radar/deploy.yml` and the host in `products/job-radar/allowlist.txt` in one PR
+    (then step 9 again).
+11. **Switch it on** in a PR (risk:high) that sets `enabled: true` in `products/job-radar/deploy.yml`.
+    Before merging it, see what it would do:
+
+    ```bash
+    dotnet run --project src/Factory.Cli -- deploy --product job-radar
+    ```
+
+From then on, the tick deploys after each merge: staging, the smoke tests in the sandbox,
+production, the health check. Healthy: the issues go to `status:deployed`. A failure opens a
+`type:bug` issue in `status:proposed` with the logs (read it, then move it on by hand if the factory
+should fix it), and production goes back to what ran before; the issues wait in `merged` for the
+next merge, or `dotnet run --project src/Factory.Cli -- deploy --product job-radar --apply --retry`.
+Only when the rollback fails too do the issues move to `status:needs-human` with a push: fix
+production in Railway, then `/approve` on them. `enabled: false` is the kill switch; revoking a
+token in Railway takes effect at once.
+
+## 18. You: the factory judges itself (Phase 2 step 5, ADR-057)
 
 `factory judge` reads the event log and finds recurring friction; `factory ops` asks the
 factory-ops role for a fix and opens it as a draft PR to this repository. Both act as the factory's

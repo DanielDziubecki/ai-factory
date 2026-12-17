@@ -53,6 +53,7 @@ public static partial class OpsGuard
         "src/Factory.Core/Friction/OpsGuard.cs",
         "src/Factory.Core/Risk/**",
         "src/Factory.Core/Transitions/**",
+        "src/Factory.Core/Deploy/**",
         "src/Factory.Core/Attention/**",
         "src/Factory.Core/Stages/Brakes.cs",
         "src/Factory.Core/Stages/Spend.cs",
