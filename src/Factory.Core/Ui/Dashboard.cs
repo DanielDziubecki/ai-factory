@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Factory.Core.Notify;
+using Factory.Core.Plans;
 using Factory.Core.Stages;
 
 namespace Factory.Core.Ui;
@@ -559,6 +560,13 @@ public static class Dashboard
             var moved = lastMove?["to_status"]?.ToString() == "needs-human" ? lastMove : null;
             var origin = moved?["from_status"]?.ToString();
             var plan = issue.Title.StartsWith("Plan for ", StringComparison.Ordinal);
+            // ADR-061: the plan critic approved an idea's plan; it waits for Daniel's decision
+            if (origin == IdeaPlan.ReviewStatus && moved?["stage"]?.ToString() == IdeaPlan.CriticRole && moved["outcome"]?.ToString() == Tick.Approved)
+            {
+                return new WaitItem(issue.Number, "", "plan", "the plan critic approved this idea's plan", "/approve · /answer <what to change> · /reject <reason>",
+                    url, pr, prUrl, IdeaPlanSummary);
+            }
+
             var hint = plan ? "/approve · /reject <reason>"
                 : origin is null ? "/reject <reason> (no recorded origin)"
                 : origin == "critique" ? "/approve (accept the spec) · /answer <text> · /reject <reason>"
@@ -604,6 +612,9 @@ public static class Dashboard
 
     private const string PlanSummary =
         "A plan waits for your approval. Read its milestones and tickets on the issue, then /approve to create the tickets or /reject with what to change.";
+
+    private const string IdeaPlanSummary =
+        "The plan critic approved the plan for your idea. Read the milestone and its tickets in the planner's last comment, then /approve to create the tickets, /answer with what to change to have it planned again, or /reject.";
 
     /// <summary>
     /// Why an issue in needs-human stopped and what Daniel decides (ADR-052): the summary its move to

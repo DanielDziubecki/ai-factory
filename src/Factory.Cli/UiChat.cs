@@ -224,7 +224,7 @@ internal sealed class UiChat
         return Results.Ok(new { done = d.Command, from = d.From, to = d.To, reason = d.Reason });
     }
 
-    private static async Task<Dictionary<string, string>?> Body(HttpContext context)
+    internal static async Task<Dictionary<string, string>?> Body(HttpContext context)
     {
         try
         {

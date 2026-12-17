@@ -103,6 +103,13 @@ public static class StageCommand
                 status = issueStage.RequireStatus(snapshot, role);
                 issueTitle = snapshot.Title;
                 issueLabels = snapshot.Labels;
+                // ADR-061: an idea's planner plans again, so the plan /approve would build is forgotten first
+                if (IdeaPlan.Plans(roleConfig) && o.ContainsKey("post")
+                    && new PlanStore(FactoryState.PlansPath()).RemoveIdea(product.MainRepo, issue))
+                {
+                    Console.Error.WriteLine($"{product.MainRepo}#{issue}: the earlier plan's record is gone; this round records the new one");
+                }
+
                 // ADR-027: what accounts with write access wrote goes to the model, not to the injection gate
                 var writers = await RepoWriters.AmongAsync(gh!, product.MainRepo, [snapshot.Author, .. snapshot.Comments.Select(c => c.Author)], cancellationToken);
                 // ADR-031: the developer reads the latest spec and what answers it, not every spec round
@@ -302,9 +309,16 @@ public static class StageCommand
             return await FinishReviewAsync(review, request, result, status!, pr, o.ContainsKey("post"), notifier, model, cancellationToken);
         }
 
+        // ADR-061: a plan /approve couldn't build (a cycle, a key twice) stops at a human like no output
+        if (issueStage is not null && IdeaPlan.Plans(roleConfig) && result.Outcome == StageOutcome.Done && IdeaPlan.Unbuildable(result.Output) is { } unbuildable)
+        {
+            await StopForNoOutputAsync(issueStage, request, status!, $"the plan can't be built: {unbuildable}", o.ContainsKey("post"), cancellationToken);
+            return 1;
+        }
+
         if (issueStage is not null)
         {
-            return await FinishIssueAsync(issueStage, request, result, status!, body, o.ContainsKey("post"), notifier, model, cancellationToken);
+            return await FinishIssueAsync(issueStage, request, result, status!, body, o.ContainsKey("post"), notifier, model, IdeaPlan.Plans(roleConfig), cancellationToken);
         }
 
         if (gh is null)
@@ -561,7 +575,7 @@ public static class StageCommand
     /// moved the way transitions.yml says, and a push when it now waits for a human.
     /// </summary>
     private static async Task<int> FinishIssueAsync(IssueStage stage, StageRequest request, StageResult result, string from, string body,
-        bool post, INotifier? notifier, string model, CancellationToken cancellationToken)
+        bool post, INotifier? notifier, string model, bool ideaPlan, CancellationToken cancellationToken)
     {
         var repo = request.Product.MainRepo;
         var decision = stage.Decide(repo, request.Issue, from, request.Role, result);
@@ -576,6 +590,13 @@ public static class StageCommand
             Console.WriteLine(body);
             Console.Error.WriteLine($"with --post: comment on {repo}#{request.Issue}, status:{from} → status:{to}{flags} ({decision.Reason})");
             return 0;
+        }
+
+        // ADR-061: the plan the critic reviews is the one /approve builds, from the factory's record
+        if (ideaPlan && to == IdeaPlan.ReviewStatus && result.Output is { } plan)
+        {
+            new PlanStore(FactoryState.PlansPath()).Create(repo, request.Issue, plan, idea: true);
+            Console.Error.WriteLine($"plan recorded: once the critic approves, /approve on #{request.Issue} creates its tickets");
         }
 
         await stage.ApplyAsync(repo, request.Issue, request.Role, from, decision, body, cancellationToken);
