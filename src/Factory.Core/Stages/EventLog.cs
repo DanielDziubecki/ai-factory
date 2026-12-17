@@ -188,6 +188,9 @@ public sealed record JevMergeRecord
     public required string Label { get; init; }
     public string? Choice { get; init; }
     public double? PNoAttention { get; init; }
+
+    /// <summary>Jev's probability that Daniel must look (ADR-055): a merge needs it at most <c>needs_human_max</c>.</summary>
+    public double? PNeedsHuman { get; init; }
     public double? Confidence { get; init; }
     public double? WeakensBrake { get; init; }
 }

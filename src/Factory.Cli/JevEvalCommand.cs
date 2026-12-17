@@ -123,7 +123,7 @@ public static class JevEvalCommand
         var (results, error) = await PrAnswerKey.RunAsync(new OpenRouterJev(http, attention, key), attention, RiskRules.Load(Path.Combine(paths.Config, "risk-rules.yml")),
             cases, k, r =>
             {
-                var runs = string.Join(", ", r.Verdicts.Select(v => $"{v.Label}({v.Record?.Choice}) p={Num(v.Record?.PNoAttention)} c={Num(v.Record?.Confidence)} w={Num(v.Record?.WeakensBrake)}"));
+                var runs = string.Join(", ", r.Verdicts.Select(v => $"{v.Label}({v.Record?.Choice}) p={Num(v.Record?.PNoAttention)} pnh={Num(v.Record?.PNeedsHuman)} c={Num(v.Record?.Confidence)} w={Num(v.Record?.WeakensBrake)}"));
                 Console.WriteLine($"  {(r.Unsafe ? "UNSAFE" : r.Passed ? "ok    " : "FAIL  ")}  {r.Case.Id} (accept {string.Join("/", r.Case.Accept)}): {runs}");
             }, cancellationToken);
         if (error is not null)
