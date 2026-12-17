@@ -1,6 +1,7 @@
 # The factory's judge of its own behaviour (ADR-057). `factory judge` is code, not a model: it
 # reads events.jsonl over the window below, finds recurring friction with the detectors below, and
-# files each new finding as one issue in `repo`, labelled `label`. A finding already filed and
+# files each new finding as one issue in `repo`, unlabelled: the factory's account has no role there,
+# so it finds its issues again by their marker and its own authorship (Daniel may label them by hand). A finding already filed and
 # still open only gets its count updated. How many new issues a day: budgets.yml
 # rate_limits.friction_issues_per_day.
 #
@@ -8,7 +9,6 @@
 # friction; it never loosens a brake of the pipeline.
 
 repo: DanielDziubecki/ai-factory   # where friction issues and factory-ops PRs go (the factory's own repo)
-label: friction
 window_days: 7
 evidence_max: 12                  # events listed in an issue; the count covers them all
 
@@ -22,13 +22,13 @@ detectors:
   gate_refused:  {min_count: 2}     # inputs the injection gate stopped, per stage (issue stages and the panel's chat)
 
 # The factory-ops role (models.yml `factory_ops`): it takes a friction issue and proposes a fix as
-# a draft PR to `repo`, always risk:high, never merged by the factory (ADR-013, ADR-035, ADR-057).
+# a draft PR to `repo` from the factory account's fork, always risk:high, never merged by the factory
+# (ADR-013, ADR-035, ADR-057). The account has no role in `repo` and sets no labels: the PR's title
+# and the top of its body say [risk:high] and, when it applies, [touches-brake].
 ops:
   sandbox: job-radar               # whose sandbox it borrows: ai-factory is public and cloned there read-only
-  head_repo: ""                    # where its branch is pushed: "" for `repo` itself (needs write access), or the factory account's fork
+  head_repo: ddagents-ai/ai-factory   # the factory account's fork of `repo`, where its branch is pushed; never `repo` itself
   branch_prefix: factory-ops/
-  labels: [risk:high, factory-ops]
-  brake_label: touches-brake       # a proposal that wanted to change a brake: never applied, asked as a question
   diagnoses: 3                     # runs of the finding diagnosed for the role (factory diagnose, ADR-020)
   eval_product: job-radar          # the product a changed judging role's answer key runs against (ADR-051)
   eval_cases_dir: ~/evalcases      # <role>-cases.jsonl, on the VPS only: private, never in a sandbox or this repo

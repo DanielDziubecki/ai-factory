@@ -1477,7 +1477,7 @@ Decision:
   and never the count (`stage-failure:refiner:invalid_output`, `stuck:o/r#12:in-dev`), a count, its
   events (ids, issues, traces, the masked error) and a threshold in friction.yml.
 - **One issue per finding, never a duplicate.** A new finding over its threshold opens one issue in
-  the factory's repo (`friction.yml repo`), labelled `friction`, its body carrying a marker with the
+  the factory's repo (`friction.yml repo`), unlabelled (below), its body carrying a marker with the
   fingerprint and count. The judge reads back only issues the factory's own account opened with
   that marker (GitHub's author, not text), so nobody can file one that hides a finding. An open one
   gets its count rewritten when it changes, under the threshold too; a closed one counts only what
@@ -1500,8 +1500,8 @@ Decision:
   the VPS applies them to factory-ops' own clone (`~/.local/state/factory/ops/`, never the checkout
   the factory runs from), on a fresh `factory-ops/<N>-<slug>` branch from main; an edit that doesn't
   apply stops the proposal. It commits as the factory's account, pushes with the token in git's
-  environment (ADR-026) and opens a **draft** PR labelled `risk:high` and `factory-ops`, and
-  comments the PR on the friction issue.
+  environment (ADR-026) to the account's own fork (`ops.head_repo`), and opens a **draft** PR from it
+  titled `[risk:high] factory-ops: …`, and comments the PR on the friction issue.
 - **It never loosens a brake, in its prompt and in code.** `OpsGuard` refuses, before anything is
   applied: budgets.yml, transitions.yml, risk-rules.yml, attention.yml, friction.yml, labels.yml,
   the answer keys, CI, `AGENTS.md`, `_common.md`, factory-ops' own prompt and schema, analyzer
@@ -1511,7 +1511,7 @@ Decision:
   schema may change, but not `harness`, `tools`, `workspace` or a role's tools, input or tick
   (those edits are put back). The staged change is checked again against the brakes before the
   push. The prompt tells the role to ask a brake change as a `brake_question`; a refused edit or a
-  question adds the `touches-brake` label and puts a warning first in the PR. The list lives in code,
+  question puts `[touches-brake]` in the PR's title and at the top of its body, then a warning. The list lives in code,
   and the guard's file is itself a brake.
 - **A changed judging stage must pass its answer key before the PR is ready.** The stages a
   proposal changes are found by their Revision (ADR-041) on main and on the branch. For each, when
@@ -1524,6 +1524,15 @@ Decision:
   repo whatever its products say (`auto_merge.factory_repo`, ADR-013, ADR-035, ADR-055); a test ties
   friction.yml's repo to it. factory-ops PRs belong to no product issue, so the tick never reviews or
   gates them. Daniel reviews and merges.
+- **The factory's account gets no role in its own repo.** A user-owned repository offers no Triage
+  role, and write access would let the account merge its own PR past its own guard (the ruleset on
+  main asks for checks, not an approval). So it has read access only: it opens issues and PRs as
+  anyone can, pushes branches to its fork `ddagents-ai/ai-factory` (friction.yml `ops.head_repo`,
+  which may not be `repo` itself; `factory ops --apply` checks the fork before the model runs), and
+  sets no labels. Nothing depends on a label: the judge finds its issues by its marker and their
+  author, and the PR says `[risk:high]` and `[touches-brake]` in its title and at the top of its
+  body. The labels `friction`, `factory-ops`, `touches-brake` and `risk:high` exist for Daniel to
+  add by hand. An existing PR is updated only when the factory's account opened it.
 - The panel lists the week's friction issues and factory-ops PRs, and the daily summary lists those
   of the day, from the events the judge and factory-ops write (`friction_opened`,
   `friction_updated`, `pr_opened`).
@@ -1531,12 +1540,14 @@ Decision:
   after he reads a dry run (docs/SETUP.md §18).
 
 Consequences: friction becomes an issue with its evidence the day after it recurs, and a fix is a
-PR away. The factory's account needs a way to push a branch and to label (docs/SETUP.md §18): today
-it has read access to the public repo only, so `factory ops --apply` stops before the model runs.
+PR away. `factory ops --apply` needs the fork (docs/SETUP.md §18); until it exists it stops before
+the model runs. Comments on a friction issue count as trusted only from accounts the API shows with
+write access; if the factory's account can't read that, they are left out (fail closed).
 The judge counts by the executor's own error strings: a reworded error splits a finding until the
 detector learns it. Thresholds in friction.yml trade noise for silence; raising one hides friction,
 and friction.yml is a brake factory-ops can't touch. Pruning docs/DECISIONS.md (about 120 KB) is a
 candidate finding (a document-size detector), not built here.
+
 ## ADR-062 Deploys are code: Railway staging, smoke tests, production, health and rollback after every merge — resolves O-7
 
 Status: accepted (2026-12-17)
