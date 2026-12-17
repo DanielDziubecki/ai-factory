@@ -272,7 +272,8 @@ public sealed class RailwayClient(HttpClient http, RailwayTokens tokens) : IRail
             var input = new JsonObject { ["projectId"] = projectId, ["serviceId"] = Id(service), ["environmentId"] = environmentId };
             if (successfulOnly)
             {
-                input["status"] = new JsonObject { ["successfulOnly"] = true };
+                // the live deployment: Railway's DeploymentStatusInput filters by status (`in`, `notIn`)
+                input["status"] = new JsonObject { ["in"] = new JsonArray("SUCCESS") };
             }
 
             var data = await api.QueryAsync(
