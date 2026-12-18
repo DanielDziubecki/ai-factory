@@ -15,8 +15,7 @@
   <span id="conn" class="conn" title="connecting">●</span>
   <label class="products"><span class="sr">product</span> <select id="product-filter" hidden aria-label="Show one product or all of them"></select></label>
   <div class="spacer"></div>
-  <button id="idea-open" type="button" class="big" hidden>💡 New idea</button>
-  <button id="draft-open" type="button" class="big draft-open" hidden title="shape a new idea with an agent that knows the product">💬 Draft with AI</button>
+  <button id="idea-open" type="button" class="big draft-open" hidden title="shape a new idea with an agent that knows the product">💡 New idea</button>
   <button id="pause-product" type="button" class="big" hidden></button>
   <button id="pause" type="button" class="big" hidden></button>
 </header>
@@ -37,7 +36,7 @@
       <p id="idea-note" class="muted"></p>
       <div class="idea-do">
         <button id="idea-send" type="submit" class="primary big">Open the idea</button>
-        <button id="idea-draft" type="button" class="big draft-open" title="shape it with an agent that knows the product first">💬 Draft with AI instead</button>
+        <button id="idea-draft" type="button" class="big draft-open" title="shape it with an agent that knows the product first">💬 Back to the AI draft</button>
         <button id="idea-cancel" type="button" class="big">Cancel</button>
       </div>
     </form>
@@ -112,6 +111,7 @@
   <header class="chat-top">
     <div class="chat-title"><strong>Draft with AI</strong> <span id="draft-repo"></span></div>
     <label id="draft-product-row" class="draft-product" hidden><span class="sr">product</span> <select id="draft-product" aria-label="The product the idea is for"></select></label>
+    <button id="draft-manual" type="button" class="small" title="skip the agent: write the idea yourself; the idea planner plans it">Write it yourself</button>
     <button id="draft-discard" type="button" class="small" title="close this draft and open nothing; the conversation is kept on the server">Discard</button>
     <button id="draft-close" type="button" class="small" aria-label="Close the draft">✕ Close</button>
   </header>

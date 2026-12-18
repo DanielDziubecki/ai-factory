@@ -696,9 +696,10 @@ function ideaNote(v) {
     : "";
 }
 
-function openIdea() {
+function openIdea(product) {
   const products = (view && view.products) || [];
-  if (products.some((p) => p.name === productFilter)) $("idea-product").value = productFilter;
+  const chosen = product || productFilter;
+  if (products.some((p) => p.name === chosen)) $("idea-product").value = chosen;
   $("idea").hidden = false;
   $("idea-open").hidden = true;
   if (view) ideaNote(view);
@@ -729,7 +730,8 @@ async function sendIdea(e) {
   }
 }
 
-$("idea-open").addEventListener("click", openIdea);
+// one button for a new idea (ADR-064): the agent first; "Write it yourself" in the draft opens the plain form
+$("idea-open").addEventListener("click", () => openDraft(""));
 $("idea-cancel").addEventListener("click", closeIdea);
 $("idea-form").addEventListener("submit", sendIdea);
 $("idea-product").addEventListener("change", () => view && ideaNote(view));
@@ -746,7 +748,6 @@ const draftPath = (product) => `${pp(product)}/draft`;
 
 function renderDraftEntry(v) {
   const products = v.products || [];
-  $("draft-open").hidden = products.length === 0;
   const select = $("draft-product");
   const key = products.map((p) => p.name).join("|");
   if (select.dataset.key !== key) {
@@ -916,7 +917,7 @@ async function decideDraft(kind, x, button) {
   loadDraft();
 }
 
-$("draft-open").addEventListener("click", () => openDraft(""));
+$("draft-manual").addEventListener("click", () => { const product = draftProduct; closeDraft(); openIdea(product); });
 $("idea-draft").addEventListener("click", () => openDraft($("idea-product").value));
 $("draft-form").addEventListener("submit", sendDraft);
 $("draft-input").addEventListener("keydown", (e) => {
