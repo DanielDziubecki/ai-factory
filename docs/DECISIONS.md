@@ -1930,3 +1930,44 @@ Consequences: dictation costs nothing and adds no attack surface on the server. 
 by the browser's vendor: Chrome sends it to Google, Edge to Microsoft, and Safari to Apple or keeps it
 on the device. That is the same trust as the phone keyboard's dictation, and Daniel chooses the
 browser. Recognition quality and language follow the browser; the panel doesn't control them.
+
+## ADR-066 The factory builds itself: its repo is the product `factory-self` — amends ADR-060
+
+Status: accepted (2026-12-18)
+
+Context: Daniel wants to send ideas and fixes for the factory through the same pipeline as a
+product's: an idea drafted in the panel, refined, built in a sandbox, reviewed, and merged by him.
+The repo already has the factory's guards for itself: the merge gate never merges `factory_repo`,
+and the risk classifier puts every PR here in `risk:high` (ADR-003, ADR-055). What it lacked was a
+registration, a `make check` and a product plan.
+
+Decision:
+- **Registered like any product.** `products/factory-self/sandbox.env` (from `factory product add`,
+  ADR-060): product and sandbox `factory-self`, with only the public repo (8GiB, 30GiB). Not
+  `ai-factory`: `src/` names its own repo, and a product's name must never appear there (ADR-017). The private
+  `ai-factory-evals` never enters it.
+- **The brakes stay Daniel's.** The developer never pushes a change under `factory/**` (prompts,
+  schemas, config, evals), `.github/**` (CI) or, new here, `products/**` (what a sandbox may reach):
+  models.yml `protected_paths`, enforced by the executor. Such a ticket stops for Daniel.
+- **Never merged by the factory.** The merge gate refuses `factory_repo` (attention.yml, which must name it
+  to load, under `factory/**`) and is not enabled for this product; the `main` ruleset wants an
+  approval. Daniel merges.
+- **A merge doesn't run itself.** The tick and the panel run from Daniel's checkout on the VPS
+  (`~/src/ai-factory`): a merged change goes live only when it is pulled, after Daniel has read it.
+- **No deploy.** There is no `deploy.yml` for it; the VPS is updated by pulling.
+- **`make check`** runs what CI runs: shellcheck (when installed; CI always runs it), the script
+  tests, a locked restore, format, a warning-free build and the tests. CI stays the required check.
+- **`docs/PRODUCT_PLAN.md`** is the planner's and refiner's entry: it points at ARCHITECTURE,
+  DECISIONS, BUILD_PLAN and AGENTS.md, and says what agents may and may not change.
+- **Friction issues stay out.** The judge's `friction` issues have no `status:*` label, so the tick
+  doesn't take them; `factory ops` makes their fixes. Daniel moves one into the pipeline by hand
+  when he wants the full flow.
+- **Commands from comments wait.** The repo has no `factory-commands` workflow or runner (the
+  template's are for product repos), so `/answer` and the rest go through the panel's chat (ADR-054),
+  which calls the same handler. Adding the workflow is its own decision.
+
+Consequences: the factory can improve its own code with its own pipeline while the things that
+judge it (prompts, schemas, config, evals, CI, sandbox registrations) change only by Daniel's hand.
+The price: a ticket that needs one of those stops at Daniel; the developer and reviewer of a factory
+change are models the factory configures, so Daniel's review of every PR is the real gate here, and
+`risk:high` on all of them says so. The `factory-self` sandbox costs 8GiB of the VPS's memory while it runs.
