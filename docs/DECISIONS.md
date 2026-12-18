@@ -2350,3 +2350,34 @@ Decision:
 
 Consequences: a breaker trip Daniel judges spurious costs one click instead of an hour. The tick
 never resets the breaker itself.
+
+## ADR-083 The factory measures how well it works — amends ADR-041, ADR-057
+
+Status: accepted (2026-12-18)
+
+Context: the factory logged every run's cost, time and outcome, but nothing put those together.
+Changes such as the converging plan critic (ADR-075) or wider plans (ADR-076) could not be checked
+against numbers. People measuring AI factories in public (a LinkedIn thread Daniel brought, and the
+Limen dashboard shown in it) ask the same questions: error rate, cost and time per ticket, how often
+a human is needed, how much work is redone, and what breaks after a merge.
+
+Decision:
+- `Metrics` (src/Factory.Core/Ui) computes these from `events.jsonl` alone, per product and for the
+  whole factory, over the last N days (7 by default) and the N days before:
+  - first pass: the share of specs and PRs whose first critic or reviewer verdict was approve;
+  - redone runs: runs of a stage after the issue's first run of that stage, with their share of
+    the cost, each named by what came right before (review changes, critic changes, Daniel's
+    answer, a failed run);
+  - cost and time per merged ticket: median and p90, never a mean, with the agents' own share of
+    the time;
+  - Daniel: the share of active tickets that went to needs-human, and each wait in needs-human or
+    ready-to-merge;
+  - work left after a merge: merged tickets with a "Follow-up to #N" issue;
+  - failed runs: crashed, failed, or no valid output.
+- Every number has its sample size and a one-sentence definition, so a median over three tickets
+  can't pass for a trend.
+- `factory metrics [--product P] [--days N] [--json]` prints them. The panel's "How well it works"
+  box shows the chosen product's numbers, or the whole factory's.
+
+Consequences: a process change can be judged by its week before and its week after. The numbers
+are only as good as the log: runs from before a field existed count as zero cost or time.

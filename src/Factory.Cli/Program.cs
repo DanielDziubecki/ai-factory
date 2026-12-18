@@ -16,6 +16,7 @@ namespace Factory.Cli;
 /// factory schedule --product NAME [--apply] [--root DIR]                              (planned → refining)
 /// factory tick [--all | --product NAME [--repo R]] [--apply] [--started-by WHO] [--root DIR]    (ADR-023, ADR-041)
 /// factory status --product NAME [--events N] [--root DIR]                          (where the pipeline stands)
+/// factory metrics [--product NAME] [--days N] [--json] [--root DIR]                  (how well it works, ADR-083)
 /// factory board --product NAME [--create] [--apply] [--root DIR]                  (the GitHub Projects board, ADR-033)
 /// factory watch [--once]                                                          (the agents at work, live)
 /// factory jev-eval [--pr] [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]   (ADR-024, ADR-035)
@@ -54,6 +55,7 @@ public static class Program
                 "schedule" => await ScheduleCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "tick" => await TickCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "status" => await StatusCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
+                "metrics" => await MetricsCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "board" => await BoardCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
                 "watch" => await WatchCommand.RunAsync(ParseOptions(args.Skip(1))),
                 "jev-eval" => await JevEvalCommand.RunAsync(ParseOptions(args.Skip(1)), CancellationToken.None),
@@ -134,6 +136,7 @@ public static class Program
               factory schedule --product NAME [--apply] [--root DIR]
               factory tick [--all | --product NAME [--repo OWNER/NAME]] [--apply] [--started-by tick|command] [--root DIR]
               factory status --product NAME [--events N] [--root DIR]
+              factory metrics [--product NAME] [--days N] [--json] [--root DIR]
               factory board --product NAME [--create] [--apply] [--root DIR]
               factory watch [--once]
               factory jev-eval [--pr] [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]
@@ -151,7 +154,7 @@ public static class Program
     }
 
     // options that take no value
-    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--post", "--dry-run", "--last", "--notify", "--apply", "--variants", "--create", "--once", "--pr", "--no-wake", "--all", "--no-evals", "--check", "--retry" };
+    private static readonly HashSet<string> Flags = new(StringComparer.Ordinal) { "--post", "--dry-run", "--last", "--notify", "--apply", "--variants", "--create", "--once", "--pr", "--no-wake", "--all", "--no-evals", "--check", "--retry", "--json" };
 
     private static Dictionary<string, string> ParseOptions(IEnumerable<string> args)
     {
