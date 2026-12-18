@@ -1966,7 +1966,7 @@ Decision:
   DECISIONS, BUILD_PLAN and AGENTS.md, and says what agents may and may not change.
 - **Friction issues stay out.** The judge's `friction` issues have no `status:*` label, so the tick
   doesn't take them; `factory ops` makes their fixes. Daniel moves one into the pipeline by hand
-  when he wants the full flow.
+  when he wants the full flow. *Superseded by ADR-071: they open as `status:proposed`.*
 - **Commands from comments wait.** The repo has no `factory-commands` workflow or runner (the
   template's are for product repos), so `/answer` and the rest go through the panel's chat (ADR-054),
   which calls the same handler. Adding the workflow is its own decision.
@@ -2068,3 +2068,26 @@ Consequences: one stubborn issue no longer stops the factory; it waits for Danie
 failing issues in an hour of at least ten runs still pause it, and a systemic fault (every stage
 failing) still trips it within the hour. A quiet hour with fewer than ten runs is never judged, so a
 fault there shows as escalations, the panel's recent runs and pushes instead.
+
+## ADR-071 Friction issues enter the pipeline as proposals — amends ADR-066, ADR-057
+
+Status: accepted (2026-12-18)
+
+Context: ADR-066 kept the judge's `friction` issues out of the pipeline (no `status:*` label), for
+`factory ops` to fix or for Daniel to move in by hand. In practice nothing moved them: #110–#112
+sat open with no one working on them, and Daniel asked why the factory's own issues aren't planned.
+
+Decision:
+- `friction.yml` gets `status: proposed`. A new friction issue opens with `friction`,
+  `status:proposed` and `source:agent`, so the tick's triage takes it like any idea, then refinement,
+  development and review in the `factory-self` sandbox.
+- `status: ""` restores ADR-066's rule (the issue opens with `friction` only). No other status is
+  accepted: a friction issue never skips triage.
+- Everything ADR-066 guards stays: the developer can't push `factory/**`, `.github/**` or
+  `products/**` (such a ticket stops at Daniel), every PR to this repo is `risk:high` and never merged
+  by the factory, and a merged change runs only after Daniel pulls on the VPS. `factory ops` stays,
+  by hand.
+
+Consequences: the factory works on its own friction without Daniel picking it up, up to
+`friction_issues_per_day` (3) new ones a day. Fixes to prompts or config still end at Daniel, as
+the developer can't push them. Issues already open keep their labels until someone adds a status.
