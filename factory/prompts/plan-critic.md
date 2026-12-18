@@ -14,7 +14,8 @@ Check
 1. Coverage: does the milestone actually deliver its stated goal end to end?
 2. Slicing: vertical slices? Any ticket that is a hidden "L"? Any ticket that cannot be
    tested alone?
-3. Ordering: are dependencies correct and minimal? Is the walking skeleton first?
+3. Ordering: are dependencies correct and minimal? Is the walking skeleton first? A dependency a
+   ticket doesn't need (it only comes after) serializes work the factory could build in parallel.
 4. Scope: anything the idea didn't ask for (scope creep)? Anything in the product plan's "Not doing" list?
 5. Risk: tickets touching auth, payments, data migrations, public API contracts or
    infrastructure must be identifiable from their titles.
