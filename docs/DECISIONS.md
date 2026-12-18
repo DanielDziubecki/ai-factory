@@ -2329,3 +2329,24 @@ Decision:
 
 Consequences: a pull on the VPS takes effect at the next tick instead of crashing the running one.
 Stages that were already running when the pull came finish on the code they started with.
+
+## ADR-082 Daniel can reset the failure-rate breaker from the panel — amends ADR-040
+
+Status: accepted (2026-12-18)
+
+Context: the failure-rate breaker (ADR-040) counts the last hour's stage runs. On 2026-12-18, a pull
+during a running tick made three stages crash. These were not real stage failures (ADR-081 fixes
+the cause), but the breaker kept the factory stopped for an hour anyway, and only waiting could clear
+it.
+
+Decision:
+- When the breaker holds, the panel shows a "Resume despite the breaker" button. Pressing it writes
+  an event: stage `ui`, actor `ui`, outcome `breaker_reset`.
+- The breaker's window starts at the later of one hour ago and Daniel's last reset. Runs before the
+  reset no longer count.
+- The breaker's threshold and minimum run count are unchanged. New failures after the reset trip it
+  again and push again. The reset is in the event log with its time, and the panel's event list says
+  who did it.
+
+Consequences: a breaker trip Daniel judges spurious costs one click instead of an hour. The tick
+never resets the breaker itself.

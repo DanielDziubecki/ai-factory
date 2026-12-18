@@ -126,6 +126,26 @@ public sealed class SpendTests
 
         Assert.Equal(new FailureRate(6, 3), Spend.LastHour(events, Now));
     }
+
+    [Fact]
+    public void Daniels_reset_starts_the_breakers_hour_again()
+    {
+        JsonObject[] failures =
+        [
+            Event(Now - TimeSpan.FromMinutes(40), issue: 57, outcome: Tick.Crashed, model: null),
+            Event(Now - TimeSpan.FromMinutes(35), issue: 125, outcome: Tick.Crashed, model: null),
+            Event(Now - TimeSpan.FromMinutes(25), issue: 9),
+        ];
+        var reset = Event(Now - TimeSpan.FromMinutes(20), stage: Tick.Ui, outcome: Spend.BreakerReset, model: null);
+
+        Assert.Equal(new FailureRate(3, 2), Spend.LastHour(failures, Now));
+        Assert.Equal(new FailureRate(0, 0), Spend.LastHour([.. failures, reset], Now));   // ADR-082: what came before it no longer counts
+
+        // a failure after the reset counts as before; a reset from the future or over an hour ago changes nothing
+        Assert.Equal(new FailureRate(1, 1), Spend.LastHour([.. failures, reset, Event(Now - TimeSpan.FromMinutes(5), issue: 8, outcome: Tick.FailedRun)], Now));
+        Assert.Equal(new FailureRate(3, 2), Spend.LastHour([.. failures, Event(Now + TimeSpan.FromMinutes(5), stage: Tick.Ui, outcome: Spend.BreakerReset, model: null)], Now));
+        Assert.Equal(new FailureRate(3, 2), Spend.LastHour([.. failures, Event(Now - TimeSpan.FromMinutes(90), stage: Tick.Ui, outcome: Spend.BreakerReset, model: null)], Now));
+    }
 }
 
 public sealed class TickBrakesTests : IDisposable

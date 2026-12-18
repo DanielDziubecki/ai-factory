@@ -699,6 +699,13 @@ public sealed class DashboardTests
         };
         Assert.Contains("runs on 2 issue(s) failed or crashed in the last hour's 3", Assert.Single(Overall(failing, limits: limits).Holds), StringComparison.Ordinal);
         Assert.Empty(Overall(failing[..2], limits: limits).Holds);
+        Assert.True(Overall(failing, limits: limits).BreakerHolds);   // the page offers the reset (ADR-082)
+        Assert.False(Overall(failing[..2], limits: limits).BreakerHolds);
+
+        // after Daniel's reset the page counts from it, as the tick does, and the event says what he did
+        var reset = E(0, Tick.Ui, Spend.BreakerReset, 5);
+        Assert.False(Overall([.. failing, reset], limits: limits).BreakerHolds);
+        Assert.Contains("reset the failure-rate breaker", Dashboard.Say(reset), StringComparison.Ordinal);
     }
 
     [Fact]
