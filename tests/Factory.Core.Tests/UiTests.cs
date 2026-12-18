@@ -601,7 +601,7 @@ public sealed class DashboardTests
     {
         var paths = FactoryPaths.Discover(AppContext.BaseDirectory);
         var limits = DashboardLimits.Parse(File.ReadAllText(Path.Combine(paths.Config, "budgets.yml")));
-        Assert.Equal((300, 3, 15.0, 150.0), (limits.StageRunsPerDay, limits.TickParallel, limits.PerTicketUsd, limits.MonthlyUsd));
+        Assert.Equal((300, 4, 15.0, 150.0), (limits.StageRunsPerDay, limits.TickParallel, limits.PerTicketUsd, limits.MonthlyUsd));
         Assert.Equal(new DashboardLimits(0, 1, 0, 0), DashboardLimits.Parse("rate_limits:\n  wip_in_dev: 2\n"));
         Assert.True(limits.FailureRate1h > 0);
         Assert.True(limits.MinRuns1h > 0);
