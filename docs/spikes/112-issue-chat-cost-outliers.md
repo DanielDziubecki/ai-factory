@@ -1,0 +1,326 @@
+# Spike #112: why some issue_chat turns cost far more than usual
+
+The judge filed `cost-outlier:issue_chat` (#112): 4 issue_chat runs in 7 days cost more than
+3 × the stage's median of $0.055 over 16 runs. This document says what the factory records about
+a chat turn, what a turn's prompt carries, how the four flagged turns compare with typical ones,
+and what that record can and cannot establish. It is read from the code on `main`; the developer
+who wrote it could not read the VPS's `events.jsonl`, chat store or Langfuse, so every value only
+the VPS holds is written **not available to the developer**, next to the read-only command that
+prints it. No number here is estimated.
+
+This spike changed no prompt, budget, threshold, detector or code: the only file it adds is this one.
+
+## What a chat turn records
+
+A turn's model run is one line in `events.jsonl`, written by `ChatTurn.Record`
+(`src/Factory.Core/Chat/ChatTurn.cs`) and serialized by `EventLog.Append`
+(`src/Factory.Core/Stages/EventLog.cs`).
+
+**Set by `ChatTurn.Record` on a `replied` event:** `ts`, `repo`, `issue`, `stage` (`issue_chat`),
+`actor` (`issue_chat`), `family` (the role's provider), `model`, `outcome` (`replied`),
+`tokens_in` (`PiOutput.InputTokens`), `tokens_out` (`PiOutput.OutputTokens`), `cost_usd`
+(`PiOutput.CostUsd`, Pi's own estimate) and `duration_ms` (the `Stopwatch` around
+`ChatTurn.RunPiAsync`, so it covers the whole `pi -p` run, tool calls included). `error` is set
+too, but is null on a `replied` event.
+
+**Added or dropped when the event is written:**
+- `id`: `StageEvent.Id` defaults to `StageEvent.NewId()` (a version-7 GUID), so every event has one.
+- `job_id` and `started_by`: `EventLog.Append` stamps them from the log. `UiChat.TurnAsync`
+  (`src/Factory.Cli/UiChat.cs`) builds the turn's log with `.For(EventLog.NewJobId(), EventLog.ByUi)`,
+  so a turn's events share one `job_id` and say `started_by: ui`. The `job_id` groups the turn's
+  own events (its `gate_*` verdict when the gate ran, then the `replied` or `failed` run); it is
+  not a model trace and links to no run file.
+- Null fields are left out of the line (`EventLog`'s `JsonIgnoreCondition.WhenWritingNull`): a
+  `replied` event has no `error` key.
+
+**Never written for a chat turn** (fields `StageEvent` has but `ChatTurn.Record` does not set):
+`trace_id`, `revision`, `factory_sha`, `pi_version` (and `attempt`, `pr`, `summary`, `reason`).
+`RunPiAsync` starts no `Activity`, so there is no Langfuse trace to look up either.
+
+**What is lost before the event is written:**
+- **No run file.** `ChatTurn.RunPiAsync` builds `new AgentCall(..., worktree, OnLine: live.Line)`
+  with no `StreamTo`. Per the `AgentCall` doc (`src/Factory.Core/Stages/AgentRunner.cs`), `StreamTo`
+  is the file that keeps Pi's stdout line by line (`RunFiles`); without it Pi's event stream goes
+  only to `ChatLive.Line` for the page and is gone after the turn. Nothing counts the turn's tool
+  calls (`ChatLive` keeps only the current tool's name for display).
+- **Only the last assistant message's usage.** `PiOutput.Parse` (`src/Factory.Core/Stages/PiOutput.cs`)
+  loops over every `message_end` with role `assistant` and keeps the *last* one: its text, its
+  usage and its `cost.total`. Earlier assistant messages of the same run (one per tool-call round)
+  are overwritten, not summed.
+- **The cache split.** `PiOutput.Parse` sets `InputTokens = input + cacheRead + cacheWrite` and
+  keeps `CacheReadTokens` and `CacheWriteTokens` on the record, but `ChatTurn.Record` writes only
+  `tokens_in`, so the event can't say how much of the prompt was a cache read (cheap) and how much
+  a cache write or fresh input (dear).
+
+**Unknown from the code:** whether the last `message_end`'s usage covers one model call or the
+whole `claude-code` session depends on the provider. The Pi fixtures
+(`tests/Factory.Core.Tests/Fixtures/pi/claude.jsonl`, `openai.jsonl`) were recorded with
+`--no-tools`, a single call, so they can't tell. Until that is known, `tokens_in` and `cost_usd`
+of a chat turn with tool calls may be either the last call's or the turn's total.
+
+## What a turn's prompt carries
+
+Only the first row is fixed; every other part varies with the issue, its PR, its log and the
+conversation. Every turn is a fresh `pi -p` run (`ChatTurn.RunPiAsync`), so the prompt resends all of the
+following each time (`ChatPrompt.Build`, `src/Factory.Core/Chat/ChatPrompt.cs`; the inputs from
+`ChatContext.Inputs`, `src/Factory.Core/Chat/ChatContext.cs`, read fresh by `GitHubChatWorld.ReadAsync`):
+
+| Part | From | Limit the code applies |
+| --- | --- | --- |
+| Role prompt and the proposal's JSON Schema (the only fixed part: the same text on every turn of every issue) | `factory/prompts/issue-chat.md`, `chat-proposal.schema.json`, in `ChatPrompt.Build` | no cap |
+| The factory's facts (issue, status, origin, commands it takes, PR head, worktree) | `ChatContext.Facts` | no cap (a few short lines) |
+| The issue's title and body, and every comment | `IssueStage.Inputs` (`src/Factory.Core/Stages/IssueStage.cs`), called with no `only` filter | no cap: all comments, each in full |
+| The PR's title and body, and every PR comment, when there is a factory PR | `PullRequests.Inputs` (`src/Factory.Core/Stages/Review.cs`) | no cap |
+| The PR's diff | `PullRequests.CutDiff` | a diff over `PullRequests.MaxDiffChars` = 80,000 characters keeps at most 80,000: cut after the last line end before that point, or mid-line at exactly 80,000 when there is none; a one-line notice ("the diff is cut here: N of M characters…") is then appended, so the block can be slightly over 80,000 |
+| The page's sentence on why the issue waits, when there is one | `ChatContext.Inputs` (`waitSummary`), fed by `UiCommand`'s `WaitText` (`src/Factory.Cli/UiCommand.cs`) | `ChatContext.Inputs` adds no cut of its own, but the text is already cut upstream: `WaitText` takes the waiting item's `Summary` from the page's last `Dashboard` view, built with `Dashboard.Clean(…, SummaryMax)` (`Dashboard.SummaryMax` = `HumanBrief.Stored` = 500 characters); when that summary is empty it falls back to the item's `Why`, or for an issue that doesn't wait for Daniel the pipeline row's `Why` (reason texts the page builds, mostly cut to `Dashboard.TextMax` = 240) |
+| The issue's event lines from `events.jsonl` (chat turns and tick waits left out) | `ChatContext.Lines` | the newest `ChatContext.EventsShown` = 60 lines. Each line is a time plus `Dashboard.Say`'s sentence, cut to `Dashboard.TextMax` = 240 characters; that sentence can already quote the event's `error` or `reason`. Then each `summary`, `reason` or `error` the sentence doesn't already contain is appended as its own detail, each cut to `FieldMax` = 400 characters. So a line is at most about 240 + 3 × 400 characters plus labels, and the count varies with the issue's history |
+| The conversation so far | `ChatPrompt.Build` | a trimming rule, not a hard cap: newest messages first while the total stays within `ChatPrompt.HistoryChars` = 40,000 characters, but the newest message is always kept even if it alone is longer |
+| Daniel's new message | `ChatPrompt.Build`, "Daniel's new message" | `UiChat.MessageMax` = 4,000 characters (`src/Factory.Cli/UiChat.cs`) |
+
+On top of the prompt, the agent may read files in the read-only worktree with the `read_only`
+tools (`read`, `grep`, `find`, `ls`; `factory/config/models.yml`). What it reads is added to the
+model's context and is in no record (see above).
+
+## Flagged turns versus typical turns
+
+The cohort is the one `Detectors.CostOutliers` (`src/Factory.Core/Friction/Detectors.cs`) judged:
+events with `stage` and `actor` both `issue_chat`, a `model`, an `outcome` other than
+`budget_exceeded` and a `cost_usd` above 0, in the 7 days (`friction.yml window_days`) up to the
+judge run that wrote #112's body. Two medians matter and differ:
+
+- **The judge's median** is over all 16 runs, the four flagged ones included. `Detectors.CostOutliers`
+  compares each run with 3 × the *unrounded* median and only then rounds the median to three
+  decimals for the text, which #112 shows as $0.055. The ratio column divides by the unrounded
+  median, so it is not a ratio to exactly $0.055.
+- **The typical-turn median** (last row) is over the 12 runs left when the four are taken out.
+
+| Event id | Issue | cost_usd | Ratio to the judge's median (shown as $0.055) | tokens_in | tokens_out | duration_ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| `01a27f5d-f46c-79b4-ae17-89dc87e788fc` | job-radar#16 | not available to the developer | not available to the developer | not available to the developer | not available to the developer | not available to the developer |
+| `01a27fa9-c34f-79fd-b62c-a8c7bfbd6b53` | job-radar#14 | not available to the developer | not available to the developer | not available to the developer | not available to the developer | not available to the developer |
+| `01a27fdb-28a4-7517-9b51-d1edd6218ab6` | job-radar#14 | not available to the developer | not available to the developer | not available to the developer | not available to the developer | not available to the developer |
+| `01a28323-562a-7aa1-bf37-21246f92c23e` | job-radar#21 | not available to the developer | not available to the developer | not available to the developer | not available to the developer | not available to the developer |
+| Median of the typical turns | — | not available to the developer | not available to the developer | not available to the developer | not available to the developer | not available to the developer |
+
+What #112 itself fixes: each flagged run cost more than 3 × the judge's unrounded median
+(`friction.yml` `cost_outlier.factor` 3.0), a median the issue displays as $0.055; the cohort was
+16 runs (at least `min_runs` 6). No exact dollar cutoff follows from the rounded figure.
+
+### The command that fills it in
+
+Run on the VPS (it needs only `python3`, which Ubuntu ships). It only reads `events.jsonl`
+(`python3 -I`, standard library only, no network, no write). Everything it matches on is written
+into it from #112 by hand, never read from issue text at run time: the four ids, the repo and issue
+number, the fingerprint and count, the published minute (`2026-12-18 05:17` UTC), the 16 runs and
+the $0.055.
+
+It refuses to print a table it can't tie to #112's snapshot:
+
+1. **The judge event.** `FrictionIssues.Event` writes one event per issue the judge opens or
+   updates, with the judge's `now` as `ts` (the same `now` that `FrictionIssues.Body` prints as
+   "as of … UTC"). The command takes the event with `stage: judge`, `repo` and `issue` of #112,
+   outcome `friction_opened` or `friction_updated`, `reason: "cost-outlier:issue_chat count 4"`
+   and a `ts` in the published UTC minute, and needs exactly one. A later update of #112 or a new
+   issue that also says count 4 doesn't match.
+2. **The cohort.** It rebuilds the window `(ts − 7 days, ts]` with `Detectors.CostOutliers`'
+   filter and needs exactly 16 runs, a median that the judge would display as `0.055`, all four
+   flagged ids in it, and the runs above 3 × the median to be exactly those four. The display
+   check copies the judge's rounding, not Python's: .NET's `median.ToString("0.000")` rounds the
+   number's 15-significant-digit form half away from zero (0.0545 shows as `0.055`), while
+   Python's `f"{x:.3f}"` rounds the exact binary value (0.0545 shows as `0.054`). The command
+   therefore rounds `f"{x:.15g}"` with `Decimal` and `ROUND_HALF_UP`; that rule agreed with .NET 10's
+   output on 300,000 sampled values, half-way cases included. The ratios and the outlier test use
+   the unrounded median, as the judge does.
+3. Otherwise it stops with "the historical cohort could not be verified: …" and the reason (for
+   example a rotated log), and prints no medians.
+
+It then prints one row per flagged id and the typical-turn medians, plus two context columns used
+below. **Prior logged replies on the issue** counts the issue's earlier `issue_chat` `replied`
+events in the whole log; it is *not* the conversation's length (see hypothesis 4). **Same-job
+events** lists the outcomes of the other events with the turn's `job_id`: a `gate_*` outcome there
+means the injection gate ran in that turn, not why it ran.
+
+```bash
+python3 -I - ~/.local/state/factory/events.jsonl <<'PY'
+import json, sys, statistics
+from decimal import Decimal, ROUND_HALF_UP
+from datetime import datetime, timedelta, timezone
+
+# what #112 states, written in by hand (never read from issue text)
+FLAGGED = ["01a27f5d-f46c-79b4-ae17-89dc87e788fc", "01a27fa9-c34f-79fd-b62c-a8c7bfbd6b53",
+           "01a27fdb-28a4-7517-9b51-d1edd6218ab6", "01a28323-562a-7aa1-bf37-21246f92c23e"]
+REPO, ISSUE, FINGERPRINT, COUNT = "DanielDziubecki/ai-factory", 112, "cost-outlier:issue_chat", 4
+PUBLISHED_MINUTE = "2026-12-18 05:17"     # "as of ... UTC" in #112's body
+RUNS, MEDIAN_SHOWN, FACTOR, STAGE, WINDOW_DAYS = 16, "0.055", 3.0, "issue_chat", 7
+
+def ts(e):
+    try:
+        t = datetime.fromisoformat(e["ts"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return t if t.tzinfo is not None else None
+
+def stop(why):
+    sys.exit("the historical cohort could not be verified: " + why)
+
+events = []
+with open(sys.argv[1], encoding="utf-8") as f:
+    for line in f:
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and ts(e) is not None:
+            events.append(e)
+
+# 1. the judge event that wrote the body #112 shows (FrictionIssues.Event: its ts is the judge's `now`)
+judge = [e for e in events if e.get("stage") == "judge" and e.get("repo") == REPO and e.get("issue") == ISSUE
+         and e.get("outcome") in ("friction_opened", "friction_updated")
+         and e.get("reason") == f"{FINGERPRINT} count {COUNT}"
+         and ts(e).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M") == PUBLISHED_MINUTE]
+if len(judge) != 1:
+    stop(f"{len(judge)} judge events match {REPO}#{ISSUE}, '{FINGERPRINT} count {COUNT}' at {PUBLISHED_MINUTE} UTC (need exactly 1)")
+now = ts(judge[0])
+start = now - timedelta(days=WINDOW_DAYS)
+print(f"judge event {judge[0].get('id')} ({judge[0].get('outcome')}); window ({start.isoformat()}, {now.isoformat()}]")
+
+def cost(e):
+    c = e.get("cost_usd")
+    return c if isinstance(c, (int, float)) and not isinstance(c, bool) and c > 0 else 0
+
+# 2. Detectors.CostOutliers' cohort: model set, actor == stage, outcome not budget_exceeded, cost > 0, in the window
+cohort = [e for e in events if e.get("stage") == STAGE and e.get("actor") == STAGE and e.get("model") is not None
+          and e.get("outcome") != "budget_exceeded" and cost(e) > 0 and start < ts(e) <= now]
+if len(cohort) != RUNS:
+    stop(f"the window holds {len(cohort)} costed {STAGE} runs, #112 reports {RUNS} (log rotated or edited?)")
+median = statistics.median(cost(e) for e in cohort)
+def shown(x):   # what .NET's x.ToString("0.000") prints: 15 significant digits, then half away from zero
+    return str(Decimal(f"{x:.15g}").quantize(Decimal("0.001"), rounding=ROUND_HALF_UP))
+if shown(median) != MEDIAN_SHOWN:   # Detectors.CostOutliers shows median.ToString("0.000")
+    stop(f"the cohort's median {median!r} displays as ${shown(median)}, not the published ${MEDIAN_SHOWN}")
+byid = {e.get("id"): e for e in cohort}
+missing = [i for i in FLAGGED if i not in byid]
+if missing:
+    stop("flagged id(s) not in the cohort: " + ", ".join(missing))
+outliers = sorted(e.get("id") for e in cohort if cost(e) > FACTOR * median)
+if outliers != sorted(FLAGGED):
+    stop("the cohort's outliers are not exactly the four flagged ids: " + ", ".join(outliers))
+print(f"verified: {len(cohort)} runs, unrounded median {median!r} (shown as ${MEDIAN_SHOWN}), outliers = the 4 flagged ids")
+
+# 3. the table
+def show(v):
+    return "n/a" if v is None else str(v)
+
+print("id | issue | cost_usd | ratio to unrounded median | tokens_in | tokens_out | duration_ms | prior logged replies on the issue | same-job events")
+for i in FLAGGED:
+    e = byid[i]
+    earlier = sum(1 for x in events if x.get("stage") == STAGE and x.get("actor") == STAGE and x.get("outcome") == "replied"
+                  and x.get("repo") == e.get("repo") and x.get("issue") == e.get("issue") and ts(x) < ts(e))
+    same = ",".join(str(x.get("outcome")) for x in events
+                    if x.get("job_id") is not None and x.get("job_id") == e.get("job_id") and x is not e) or "-"
+    print(f"{i} | {e.get('repo')}#{e.get('issue')} | {cost(e):.6f} | {cost(e) / median:.2f} | "
+          f"{show(e.get('tokens_in'))} | {show(e.get('tokens_out'))} | {show(e.get('duration_ms'))} | {earlier} | {same}")
+
+typical = [e for e in cohort if e.get("id") not in FLAGGED]
+def med(key):
+    vals = [e[key] for e in typical if isinstance(e.get(key), (int, float)) and not isinstance(e.get(key), bool)]
+    return None if not vals else statistics.median(vals)
+tc = med("cost_usd")
+print(f"median of the {len(typical)} typical runs | - | {'n/a' if tc is None else f'{tc:.6f}'} | {'n/a' if tc is None else f'{tc / median:.2f}'} | "
+      f"{show(med('tokens_in'))} | {show(med('tokens_out'))} | {show(med('duration_ms'))} | - | -")
+PY
+```
+
+It was checked on synthetic `events.jsonl` files (16 costed runs including the four ids; a run
+before the window, a run after the judge, a `budget_exceeded`, a zero-cost and a system-actor
+event that must be left out; an unparsable line; an earlier count-2 judge event):
+
+- the plain log: it found the 16 runs and printed the medians of all 16 and of the other 12 as
+  worked out by hand;
+- a later count-4 update of #112 and a new issue at count 4, two days on: ignored, same table;
+- two typical runs removed (a partial cohort of 14): stopped, "holds 14 … #112 reports 16";
+- one flagged id replaced by another costly run: stopped, "flagged id(s) not in the cohort";
+- the judge event removed, or a second one in the same minute: stopped, "0 (or 2) judge events
+  match";
+- a rounding boundary: a cohort whose two middle costs are both 0.0545 (median 0.0545, which the
+  judge displays as $0.055 and Python's `:.3f` as 0.054): verified and printed, ratios to 0.0545;
+  a cohort with median 0.0544 (displayed as $0.054): stopped, "displays as $0.054".
+
+To see one event in full: `grep -F '01a28323-562a-7aa1-bf37-21246f92c23e' ~/.local/state/factory/events.jsonl`.
+
+## What the data can and cannot establish
+
+### Observed differences
+
+None yet: the table above is empty until the command is run on the VPS. The only observation
+available here is #112's own: four runs on three issues of job-radar (#14 twice, #16, #21), each
+above 3 × the judge's unrounded median, which the issue displays as $0.055.
+
+### Possible causes, and whether events.jsonl can tell them apart
+
+These are hypotheses, not findings. For each (the judge's three, plus a long conversation): the
+pattern of recorded metrics that would be consistent with it, and whether `events.jsonl` alone can
+decide it. `tokens_in` and `cost_usd` are aggregates of one turn (or of its last call, see "Unknown
+from the code"), with no split by prompt part, cache use or call, so no pattern below identifies
+which input drove a cost.
+
+1. **An input that grew** (a long issue thread, many PR comments, a large PR diff, many or long
+   event lines, a long conversation; all of these vary per issue and per turn).
+   Consistent pattern: high `tokens_in`, ordinary `tokens_out`; the same issue's later turns stay
+   high. **events.jsonl can't decide it.** `tokens_in` is one number for the whole prompt, and the
+   issue's comments and PR are not in the log. Missing record: **per-input sizes** (characters of
+   each `StageInput`, the diff before and after `CutDiff`, the history kept) written on the turn.
+2. **A loop of tool calls** (the agent reads file after file in the worktree; what it reads is
+   variable context too).
+   Consistent pattern: long `duration_ms`, many tokens; but because `PiOutput.Parse` keeps only the
+   last assistant message's usage, a tool-heavy turn may even show *ordinary* tokens with a high
+   cost, or high cost and tokens, depending on what the provider reports (unknown, above).
+   **events.jsonl can't decide it.** Nothing counts tool calls and Pi's stream is not kept.
+   Missing record: a **run file** (`AgentCall.StreamTo`) or a **tool-call count**, and a
+   **per-call trace** of usage.
+3. **A prompt that reads too much** (the fixed part, the role prompt and the schema, is the same
+   on every turn). Consistent pattern: a large fixed part raises every turn's `tokens_in`, typical
+   ones included, so it would lift the median rather than make outliers on its own. **events.jsonl
+   can only weigh against a simple total-token explanation:** if typical turns' `tokens_in` sit
+   near the flagged ones', the prompt's total size is not what sets the four apart. It can't show
+   which inputs did or didn't contribute, because the same total can be made of different parts
+   and cache reads and writes cost differently. Missing record: **per-input sizes** and the
+   **cache split** per call.
+4. **A long conversation history** (up to about 40,000 characters of earlier messages, resent each
+   turn). Consistent pattern: `tokens_in` rising turn by turn within one conversation, the flagged
+   turns late in it. **events.jsonl can't decide it, and can't even say how long the conversation
+   was.** The command's "prior logged replies on the issue" column is not a conversation length:
+   starting a new chat (`UiChat`'s `/chat/new` route, `ChatStore.Archive`) moves the old
+   conversation aside but leaves the event log as it was, so a high count can belong to a fresh
+   chat; and `ChatTurn.RunAsync` saves Daniel's message and the agent's reply to the history for
+   unsuccessful turns too (a refused budget, a gate stop, a failed or stopped run), so the history
+   can hold messages the count of `replied` events misses. The chat files
+   (`~/.local/state/factory/chats/`, archived ones kept beside them as `*.done.json`) hold the
+   messages but not which of them a given turn's prompt kept. Missing record: the **session
+   boundary** (which conversation a turn belonged to) and the **history kept** in that turn's
+   prompt (messages and characters after `ChatPrompt.Build`'s trimming; a per-input size).
+
+Two further limits apply to every hypothesis. A `gate_*` event with the turn's `job_id` shows that
+the injection gate ran in that turn, and no more: `ChatTurn.AnswerAsync` runs it when the
+conversation has no stored gate result, when the inputs' hash differs from the stored one, or when
+the stored verdict was not clean, and the event doesn't say which. So it is not proof that the
+inputs changed; that would need the turn's input hash or a snapshot of its inputs compared with
+the previous turn's. (The gate's cost is not in the run's `cost_usd`, so it can't explain an
+outlier either.) And the cache split is dropped, so a turn that missed the prompt cache (a cache write) can cost
+more for the same `tokens_in`. Neither can be told from the `replied` event alone.
+
+## Follow-ups
+
+Proposals for Daniel, not work done in this ticket:
+
+- **Show cost, tokens and duration in cost-outlier friction evidence.** `Detectors.ToEvidence`
+  takes its detail only from `error`, `summary` or `reason`, so a costly but successful run shows
+  no numbers in the issue. Add cost, ratio to the stage median, tokens in and out and duration.
+- **Trace chat turns.** Start an `Activity` in `ChatTurn.RunPiAsync`, keep a run file (`StreamTo`),
+  and write `trace_id`, the cache split and a tool-call count on the turn's event, so a turn can be
+  diagnosed like a stage run.
+- **Let `factory diagnose` find a run by event id.** Friction evidence always carries the event id,
+  but `DiagnoseCommand` takes only `--trace` or `--last`, so an untraced run like these can't be
+  diagnosed from its own evidence line.
+
+This ticket changed no prompt, budget, threshold or code.
