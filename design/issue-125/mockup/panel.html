@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark light">
+<title>factory · panel, two waits</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-id">
+    <div class="brand"><span class="mark" aria-hidden="true"></span>factory <span id="repo"></span></div>
+    <span id="pill" class="pill working">working</span>
+    <span id="conn" class="conn" title="updated 14:32:08">● <span class="conn-text">live</span></span>
+  </div>
+  <div class="top-do">
+    <label class="products"><span class="sr">product</span> <select id="product-filter" aria-label="Show one product or all of them"><option>all products (2)</option><option>factory-self</option><option>job-radar</option></select></label>
+    <button id="idea-open" type="button">New idea</button>
+    <button id="pause" type="button" class="danger">Pause factory</button>
+  </div>
+</header>
+<main>
+  <section id="status" class="status working" aria-live="polite">
+    <div class="kicker">Fri 18 Dec · 14:32</div>
+    <div id="headline" class="headline">Working on 2 issues. 2 wait for you.</div>
+    <ul id="holds" class="notes bad"></ul>
+    <ul id="warnings" class="notes warn"><li>Spend today is at 82% of the daily budget ($16.40 of $20.00).</li></ul>
+    <div id="stats" class="stats">
+      <span>runs today <b>23/40</b></span>
+      <span>spent today <b class="warn">$16.40</b></span>
+      <span>open PRs <b>3</b></span>
+      <span>GitHub read <b>12 s ago</b></span>
+    </div>
+  </section>
+
+  <div class="duo">
+    <section class="you-tray" aria-labelledby="you-h">
+      <div class="sec-head">
+        <h2 id="you-h">Waits for you <span id="you-count" class="count hot">2</span></h2>
+        <button id="inbox-open" type="button" class="inbox-open">Inbox</button>
+      </div>
+      <div id="inbox-brief" class="card inbox-brief" hidden></div>
+      <div id="you" class="cards">
+        <article class="card wait enter">
+          <div class="title"><span class="kind">escalation</span><span class="prod">factory-self</span><a href="#issue-131">#131</a> Retry a throttled provider with backoff instead of failing the stage, and log each retry</div>
+          <p class="brief">The refiner stopped: the spec can either retry inside the stage (cheaper, hides long outages) or hand the issue back to the tick (visible, costs a round). Decide which one the developer builds.</p>
+          <div class="hint">Comment on the issue with one of:</div>
+          <div class="do">
+            <span class="cmd"><span class="typed">/pick 1</span><span class="hint">retry inside the stage</span><button type="button">Copy</button></span>
+            <span class="cmd"><span class="typed">/answer</span><span class="hint">&lt;text&gt;</span><button type="button">Copy</button></span>
+            <span class="cmd"><span class="typed">/reject</span><span class="hint">&lt;reason&gt;</span><button type="button">Copy</button></span>
+          </div>
+          <div class="do">
+            <button type="button" class="talk">Talk it through</button>
+            <a class="linkbtn" href="#issue-131">Open issue #131 ↗</a>
+          </div>
+        </article>
+        <article class="card wait enter">
+          <div class="title"><span class="kind">merge</span><span class="prod">job-radar</span><a href="#issue-58">#58</a> Show salary ranges on the digest when the offer has one</div>
+          <p class="brief">Review passed and CI is green. It is risk:high because it changes the digest email, so it needs your merge.</p>
+          <div class="do">
+            <span class="cmd"><span class="typed">/approve</span><span class="hint">merge the PR</span><button type="button">Copy</button></span>
+          </div>
+          <div class="do">
+            <button type="button" class="talk">Talk it through</button>
+            <a class="linkbtn" href="#issue-58">Open issue #58 ↗</a>
+            <a class="linkbtn" href="#pr-61">Open PR #61 ↗</a>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="agents-col" aria-labelledby="agents-h">
+      <div class="sec-head"><h2 id="agents-h">Agents now <span id="agents-count" class="count">2</span></h2></div>
+      <div id="agents" class="cards">
+        <article class="card agent live enter">
+          <div class="head"><span class="dot" aria-hidden="true"></span><strong><span class="prod">factory-self</span><span class="title"><a href="#issue-133">#133</a></span> developer</strong><span class="meta">for 7 min</span></div>
+          <div class="meta">claude-opus · attempt 1 · 184,220 tokens · $1.12</div>
+          <div class="tool">now: bash dotnet test tests/Factory.Core.Tests --filter UiTests</div>
+          <details class="sub"><summary>Live output, newest first</summary>
+            <div class="stream"><div class="call">→ bash dotnet test tests/Factory.Core.Tests --filter UiTests</div><div class="said">The ids test passes; now the reduced-motion check on app.css.</div><div class="dim">read src/Factory.Cli/ui/app.css</div></div>
+          </details>
+        </article>
+        <article class="card agent live enter">
+          <div class="head"><span class="dot" aria-hidden="true"></span><strong><span class="prod">job-radar</span><span class="title"><a href="#issue-64">#64</a></span> refiner</strong><span class="meta">for 2 min</span></div>
+          <div class="meta">gpt-5 · attempt 2 · 41,900 tokens · $0.31</div>
+          <div class="tool">now: read docs/PRODUCT_PLAN.md</div>
+          <details class="sub"><summary>Live output, newest first</summary><div class="stream"><div class="dim">read docs/PRODUCT_PLAN.md</div></div></details>
+        </article>
+      </div>
+    </section>
+  </div>
+
+  <section aria-labelledby="board-h">
+    <div class="sec-head"><h2 id="board-h">Tickets by stage <span id="tickets-count" class="count">6</span></h2></div>
+    <div id="board" class="board">
+      <details class="col" open><summary>status:refining <span class="count">2</span></summary>
+        <div class="col-body">
+          <div class="ticket running">
+            <div class="title"><span class="badge running">running</span> <a href="#issue-64">#64</a> Skip offers older than 30 days when the source has no posting date</div>
+            <div class="line"><span class="k">in status </span>2 min<span class="k"> · last: </span>refiner started</div>
+            <div class="line k">the refiner writes its spec</div>
+            <div class="actions"><button type="button" class="danger">■ Stop</button><button type="button" class="talk small">Talk it through</button></div>
+          </div>
+          <div class="ticket you">
+            <div class="title"><span class="badge you">waits for you</span> <a href="#issue-131">#131</a> Retry a throttled provider with backoff instead of failing the stage, and log each retry</div>
+            <div class="line k">an escalation from the refiner</div>
+            <div class="actions"><button type="button" class="talk small">Talk it through</button></div>
+          </div>
+        </div>
+      </details>
+      <details class="col" open><summary>status:development <span class="count">1</span></summary>
+        <div class="col-body">
+          <div class="ticket running">
+            <div class="title"><span class="badge running">running</span> <a href="#issue-133">#133</a> Static tests for the panel's ids, endpoints and reduced-motion rules</div>
+            <div class="line"><span class="k">in status </span>7 min<span class="k"> · last: </span>developer started</div>
+            <div class="links"><a href="#trace-133">trace ↗</a><span class="meta">spent $2.40</span></div>
+            <div class="actions"><button type="button" class="danger">■ Stop</button><button type="button" class="talk small">Talk it through</button></div>
+          </div>
+        </div>
+      </details>
+      <details class="col" open><summary>status:review <span class="count">2</span></summary>
+        <div class="col-body">
+          <div class="ticket due">
+            <div class="title"><span class="badge due">next round</span> <a href="#issue-58">#58</a> Show salary ranges on the digest when the offer has one</div>
+            <div class="line k">the reviewer reads PR #61 next</div>
+            <div class="links"><a href="#pr-61">PR #61 ↗</a><a href="#trace-58">trace ↗</a><span class="meta">spent $3.85</span></div>
+            <div class="actions"><button type="button">↻ Run now</button><button type="button" class="talk small">Talk it through</button></div>
+          </div>
+          <div class="ticket waiting">
+            <div class="title"><span class="badge">waiting</span> <a href="#issue-120">#120</a> Notify once per escalation, not on every tick that sees it</div>
+            <div class="line k">waits for CI</div>
+          </div>
+        </div>
+      </details>
+      <details class="col"><summary>status:planned <span class="count">1</span></summary><div class="col-body"></div></details>
+    </div>
+  </section>
+
+  <details id="recent-box" class="box">
+    <summary><h2>Recent runs</h2> <span id="recent-sum" class="muted">6, newest first</span></summary>
+    <div id="recent" class="runs">
+      <details class="run"><summary><span class="ts">14:18</span><strong>#58 reviewer</strong><span class="meta">done · 11 min · $0.92</span></summary></details>
+      <details class="run"><summary><span class="ts">13:51</span><strong>#120 developer</strong><span class="meta warn">cut off · 30 min · $2.10</span></summary></details>
+      <details class="run"><summary><span class="ts">13:09</span><strong>#131 refiner</strong><span class="meta">done · 4 min · $0.27</span></summary></details>
+    </div>
+  </details>
+
+  <details id="logs-box" class="box logs" open>
+    <summary><h2>Logs</h2> <span class="muted">events and tick.log, newest first</span></summary>
+    <div class="logbar">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab active" data-tab="events" role="tab" aria-selected="true">Events</button>
+        <button type="button" class="tab" data-tab="tick" role="tab" aria-selected="false">tick.log</button>
+      </div>
+      <label>issue <select id="issue-filter"><option value="">all</option><option>#131</option></select></label>
+    </div>
+    <div id="log" class="log">
+      <div class="ev"><span class="ts">14:30</span><span class="what">#133 developer started</span></div>
+      <div class="ev"><span class="ts">14:18</span><span class="what">#58 reviewer approved</span><span class="detail">no blocking findings; two nits filed as proposals <a href="#trace-58">trace ↗</a></span></div>
+      <div class="ev"><span class="ts">13:51</span><span class="what bad">#120 developer stopped</span><span class="detail">the run hit its 30-minute budget while dotnet test was still restoring packages</span></div>
+      <div class="ev"><span class="ts">13:09</span><span class="what bad">#131 refiner needs_human</span><span class="detail">escalation: retry inside the stage, or hand the issue back to the tick?</span></div>
+    </div>
+  </details>
+
+  <div class="pair">
+    <details id="friction-box" class="box">
+      <summary><h2>The factory's own friction</h2> <span id="friction-sum" class="muted">2 this week</span></summary>
+      <div id="friction" class="runs"></div>
+    </details>
+    <details id="health-box" class="box">
+      <summary><h2>Health and spend</h2> <span id="health-sum" class="muted">$16.40 today</span></summary>
+      <div id="health" class="health"></div>
+    </details>
+  </div>
+</main>
+</body>
+</html>

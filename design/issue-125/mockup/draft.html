@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark light">
+<title>factory · Draft with AI, one-ticket draft, dictating</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-id">
+    <div class="brand"><span class="mark" aria-hidden="true"></span>factory <span id="repo"></span></div>
+    <span id="pill" class="pill idle">idle</span>
+  </div>
+</header>
+<main>
+  <section id="status" class="status idle">
+    <div class="kicker">Fri 18 Dec · 19:02</div>
+    <div id="headline" class="headline">Idle. Nothing is due.</div>
+  </section>
+</main>
+
+<aside id="draft" class="chat" aria-label="Draft a new idea with AI">
+  <header class="chat-top">
+    <div class="chat-title"><strong>Draft with AI</strong> <span id="draft-repo">DanielDziubecki/job-radar</span></div>
+    <label id="draft-product-row" class="draft-product"><span class="sr">product</span> <select id="draft-product" aria-label="The product the idea is for"><option>job-radar</option><option>factory-self</option></select></label>
+    <button id="draft-manual" type="button" class="small">Write it yourself</button>
+    <button id="draft-discard" type="button" class="small">Discard</button>
+    <button id="draft-close" type="button" class="small" aria-label="Close the draft">✕ Close</button>
+  </header>
+  <div id="draft-facts" class="draft-facts chat-facts">job-radar · the agent reads the product plan, the open issues and the last 20 closed ones</div>
+  <div id="draft-log" class="chat-log" aria-live="polite">
+    <div class="msg daniel">I want the digest to say when an offer was already in last week's digest, so I don't read it twice.<span class="meta">18:54</span></div>
+    <div class="msg agent">That fits one ticket: the digest already keeps the offer ids it sent. Should a repeated offer be marked, or moved to the bottom under "seen before"?<span class="meta">18:55 · $0.02</span></div>
+    <div class="msg daniel">Moved to the bottom, collapsed.<span class="meta">18:57</span></div>
+    <div class="msg agent">Done, the draft below is updated.<span class="meta">18:58 · draft updated · $0.03</span></div>
+    <div class="proposal draft-card">
+      <div class="k">Current draft · one ticket · feature</div>
+      <strong class="draft-title">Move offers already sent last week to a collapsed "seen before" group at the end of the digest</strong>
+      <div class="why">One screen and one query change: the sent ids are already stored per digest.</div>
+      <div class="meta">1 open question left for the refiner</div>
+      <details class="sub draft-body"><summary>The text the refiner reads</summary>
+        <pre>## Problem
+Daniel reads offers twice when they appear in two weekly digests.
+
+## Outcome
+Repeated offers sit in a collapsed group at the end, labelled "seen before".</pre>
+      </details>
+      <div class="actions"><button type="button" class="primary">✓ Accept</button></div>
+    </div>
+  </div>
+  <form id="draft-form" class="chat-form">
+    <button type="button" class="mic on" aria-label="Dictate" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    <textarea id="draft-input" rows="1" maxlength="4000" placeholder="Describe the idea, or answer the agent…" aria-label="Your message">and keep the count of seen offers in the subject line</textarea>
+    <button id="draft-send" type="submit" class="primary">Send</button>
+  </form>
+</aside>
+</body>
+</html>
