@@ -566,7 +566,7 @@ public static class TickCommand
 
     private static async Task<IReadOnlyList<OpenIssue>> OpenIssuesAsync(GhCli gh, string repo, CancellationToken cancellationToken)
     {
-        var list = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "open", "--limit", "1000", "--json", "number,labels,createdAt"], null, cancellationToken);
+        var list = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "open", "--limit", "1000", "--json", "number,labels,createdAt,title,body"], null, cancellationToken);
         return list.ExitCode == 0
             ? OpenIssue.ParseList(list.Stdout)
             : throw new InvalidOperationException($"gh issue list failed: {SecretMasker.Mask(list.Stderr.Trim())}");
