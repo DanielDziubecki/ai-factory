@@ -101,6 +101,14 @@ public sealed class TickTests : IDisposable
         Assert.Equal("triage", Assert.Single(Plan(follow)).Role);   // closed: not in the open list
     }
 
+    [Theory]
+    [InlineData("aaa", "aaa", false)]
+    [InlineData("aaa", "bbb", true)]    // a pull under the tick: it starts nothing new (ADR-081)
+    [InlineData(null, "bbb", false)]    // git couldn't say at the start
+    [InlineData("aaa", null, false)]    // git couldn't say now
+    public void A_pull_under_a_running_tick_ends_it(string? atStart, string? now, bool changed) =>
+        Assert.Equal(changed, Tick.CodeChanged(atStart, now));
+
     [Fact]
     public void Two_statuses_wait_for_a_human()
     {

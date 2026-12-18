@@ -278,6 +278,13 @@ public static class Tick
             .FirstOrDefault(o => o is not null && !o.Statuses.Any(s => s is "merged" or "deployed"))?.Number;
     }
 
+    /// <summary>
+    /// Whether the factory's checkout moved since the tick started (ADR-081): a pull while it runs would
+    /// start stages with the old code on the new config. Unknown on either side is no change.
+    /// </summary>
+    public static bool CodeChanged(string? atStart, string? now) =>
+        atStart is not null && now is not null && !string.Equals(atStart, now, StringComparison.Ordinal);
+
     /// <summary>The statuses a role the tick runs moves an issue from: where an issue waits for a stage, not a human.</summary>
     public static IReadOnlySet<string> StageStatuses(TransitionRules rules, ModelsConfig models)
     {
