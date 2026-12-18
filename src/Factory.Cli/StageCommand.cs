@@ -164,7 +164,7 @@ public static class StageCommand
 
         var runner = new IncusAgentRunner();
         // a trial (--as-status) tells no phone: nothing in it waits for Daniel (ADR-063)
-        var notifier = o.ContainsKey("as-status") ? null : FactoryState.Notifier(http, Console.Error);
+        var notifier = o.ContainsKey("as-status") ? null : FactoryState.Notifier(http, Console.Error, paths);
         var request = new StageRequest(role, product, issue, inputs, Labels: issueLabels, Title: issueTitle);
 
         // ADR-040: a ticket whose stages reached budgets.yml per_ticket_usd goes to a human before any gate or model runs

@@ -1976,3 +1976,26 @@ judge it (prompts, schemas, config, evals, CI, sandbox registrations) change onl
 The price: a ticket that needs one of those stops at Daniel; the developer and reviewer of a factory
 change are models the factory configures, so Daniel's review of every PR is the real gate here, and
 `risk:high` on all of them says so. The `factory-self` sandbox costs 8GiB of the VPS's memory while it runs.
+
+## ADR-067 A push about an issue opens its chat in the panel — amends ADR-021, ADR-054
+
+Status: accepted (2026-12-18)
+
+Context: a push (ntfy, ADR-021) opened the issue on GitHub. Daniel decides from the panel's chat
+(ADR-054), mostly on his phone, so every push cost him a second hop: GitHub, then the panel, then
+the issue's chat.
+
+Decision:
+- **The link is the chat.** When the panel runs on the tailnet (`factory ui --tailnet-host`, ADR-049),
+  a push whose link is a registered product's issue (`https://github.com/<main repo>/issues/<n>`, with
+  or without a comment anchor) opens `https://<panel>/#chat-<product>-<n>`, which the page already
+  opens. The push keeps a **GitHub** button (ntfy's `Actions` header) with the original link.
+- **Only issues of registered products.** A PR link, another repo, or any other link stays as it is.
+- **The panel's address is the panel's.** `factory ui` writes the tailnet name it was started with to
+  `~/.local/state/factory/panel-host` (checked as a tailnet name when written and when read), and
+  deletes the file when it starts without one; every command that pushes reads it. No new setting,
+  and the topic file is untouched.
+
+Consequences: one tap from a push to the decision. The chat link only works on a device on Daniel's
+tailnet, as the panel itself; elsewhere the GitHub button still works. A stale name (the panel moved,
+the file stayed) opens a dead page until the panel starts again; the GitHub button covers it.

@@ -21,9 +21,10 @@ public interface INotifier
 /// <summary>
 /// ntfy (ADR-021): a POST to {server}/{topic}; the body is the message, the headers set title,
 /// priority, tags and the link the notification opens. The topic name is the secret: anyone who
-/// knows it can read and post, so it is long and random, and messages carry little.
+/// knows it can read and post, so it is long and random, and messages carry little. With a panel
+/// (ADR-067), a push about an issue opens the panel's chat for it and keeps a GitHub button.
 /// </summary>
-public sealed class NtfyNotifier(HttpClient http, string server, string topic) : INotifier
+public sealed class NtfyNotifier(HttpClient http, string server, string topic, Func<Uri, Uri?>? panelChat = null) : INotifier
 {
     public const int MaxBody = 3500;   // ntfy's message limit is 4,096 bytes
 
@@ -43,7 +44,13 @@ public sealed class NtfyNotifier(HttpClient http, string server, string topic) :
 
         if (notification.Link is not null)
         {
-            request.Headers.Add("Click", notification.Link.ToString());
+            var chat = panelChat?.Invoke(notification.Link);
+            request.Headers.Add("Click", (chat ?? notification.Link).ToString());
+            if (chat is not null)
+            {
+                // ntfy's action button: "view, <label>, <url>"; a GitHub issue URL has no comma
+                request.Headers.Add("Actions", $"view, GitHub, {notification.Link}");
+            }
         }
 
         using var response = await http.SendAsync(request, cancellationToken);
