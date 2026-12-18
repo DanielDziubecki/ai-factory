@@ -943,3 +943,154 @@ public sealed class UiGuardTests
         Assert.False(UiGuard.TokenMatches("", ""));
     }
 }
+
+// #125: the panel's restyle keeps the page's contract: its ids, its requests, no outside asset, and no motion under reduced motion.
+public sealed class UiPageTests
+{
+    private static readonly FactoryPaths Paths = FactoryPaths.Discover(AppContext.BaseDirectory);
+
+    private static string Ui(string file) => File.ReadAllText(Path.Combine(Paths.Root, "src", "Factory.Cli", "ui", file)).ReplaceLineEndings("\n");
+
+    [Fact]
+    public void The_page_keeps_every_element_id_exactly_once()
+    {
+        var html = Ui("index.html");
+        string[] ids =
+        [
+            "repo", "pill", "conn", "product-filter", "idea-open", "pause-product", "pause", "status", "headline", "holds", "warnings", "stats",
+            "idea", "idea-form", "idea-product-row", "idea-product", "idea-title", "idea-description", "idea-note", "idea-send", "idea-draft", "idea-cancel",
+            "you-count", "you", "agents-count", "agents", "tickets-count", "board", "recent-box", "recent-sum", "recent", "logs-box", "issue-filter", "log",
+            "friction-box", "friction-sum", "friction", "health-box", "health-sum", "health",
+            "chat", "chat-issue", "chat-name", "chat-new", "chat-close", "chat-facts", "chat-log", "chat-form", "chat-input", "chat-send",
+            "draft", "draft-repo", "draft-product-row", "draft-product", "draft-manual", "draft-discard", "draft-close", "draft-facts", "draft-log",
+            "draft-form", "draft-input", "draft-send",
+        ];
+
+        foreach (var id in ids)
+        {
+            Assert.True(html.Split($"id=\"{id}\"").Length - 1 == 1, $"id=\"{id}\" should appear exactly once");
+        }
+
+        Assert.DoesNotContain("id=\"draft-open\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-tab=\"events\"", html, StringComparison.Ordinal);
+        Assert.Contains("data-tab=\"tick\"", html, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_script_calls_the_same_endpoints_with_two_token_posts_and_writes_no_html()
+    {
+        var js = Ui("app.js");
+
+        foreach (var path in new[] { "\"/api/stream\"", "\"/api/pause\"", "\"/api/resume\"", "`/api/p/${encodeURIComponent(product)}" })
+        {
+            Assert.Contains(path, js, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(2, js.Split("X-Factory-Token").Length - 1);
+        foreach (var sink in new[] { "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(" })
+        {
+            Assert.DoesNotContain(sink, js, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void The_page_and_its_styles_reach_nothing_outside_the_panel()
+    {
+        var html = Ui("index.html");
+        var css = Ui("app.css");
+
+        foreach (var text in new[] { html, css })
+        {
+            foreach (var outside in new[] { "http://", "https://", "@import", "@font-face" })
+            {
+                Assert.DoesNotContain(outside, text, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        var links = System.Text.RegularExpressions.Regex.Matches(html, "<link\\b[^>]*>").Select(m => m.Value).ToList();
+        var scripts = System.Text.RegularExpressions.Regex.Matches(html, "<script\\b[^>]*>").Select(m => m.Value).ToList();
+        Assert.Equal("<link rel=\"stylesheet\" href=\"/app.css\">", Assert.Single(links));
+        Assert.Equal("<script src=\"/app.js\">", Assert.Single(scripts));
+    }
+
+    [Fact]
+    public void Reduced_motion_stops_every_animation_and_transition()
+    {
+        var css = System.Text.RegularExpressions.Regex.Replace(Ui("app.css"), "/\\*.*?\\*/", "", System.Text.RegularExpressions.RegexOptions.Singleline);
+        var keyframes = new List<string>();
+        var rules = Rules(css, "", keyframes).ToList();
+        Assert.NotEmpty(keyframes);
+
+        var reduced = rules.Where(r => r.Media.Contains("prefers-reduced-motion: reduce", StringComparison.Ordinal)).ToList();
+        var stopsAnimation = reduced.Where(r => Has(r.Body, "animation", "none")).SelectMany(r => r.Selectors).ToHashSet();
+        var stopsTransition = reduced.Where(r => Has(r.Body, "transition", "none") || Has(r.Body, "transition-duration", "0.01s"))
+            .SelectMany(r => r.Selectors).ToHashSet();
+
+        foreach (var rule in rules.Except(reduced))
+        {
+            var decls = Declarations(rule.Body).ToList();
+            if (decls.Any(d => (d.Name is "animation" or "animation-name") && keyframes.Any(k => System.Text.RegularExpressions.Regex.IsMatch(d.Value, $"(^|\\s){k}(\\s|$|,)"))))
+            {
+                Assert.All(rule.Selectors, s => Assert.True(stopsAnimation.Contains(s), $"reduced motion should stop the animation on {s}"));
+            }
+
+            if (decls.Any(d => d.Name.StartsWith("transition", StringComparison.Ordinal) && d.Value != "none"))
+            {
+                Assert.All(rule.Selectors, s => Assert.True(stopsTransition.Contains(s), $"reduced motion should stop the transition on {s}"));
+            }
+        }
+    }
+
+    private sealed record CssRule(string Media, IReadOnlyList<string> Selectors, string Body);
+
+    private static IEnumerable<CssRule> Rules(string css, string media, List<string> keyframes)
+    {
+        var i = 0;
+        while (true)
+        {
+            var open = css.IndexOf('{', i);
+            if (open < 0)
+            {
+                yield break;
+            }
+
+            var close = open;
+            for (var depth = 0; close < css.Length; close++)
+            {
+                if (css[close] == '{')
+                {
+                    depth++;
+                }
+                else if (css[close] == '}' && --depth == 0)
+                {
+                    break;
+                }
+            }
+
+            var prelude = css[i..open].Trim();
+            var body = css[(open + 1)..close];
+            i = close + 1;
+            if (prelude.StartsWith("@keyframes", StringComparison.Ordinal))
+            {
+                keyframes.Add(prelude["@keyframes".Length..].Trim());
+            }
+            else if (prelude.StartsWith('@'))
+            {
+                foreach (var inner in Rules(body, prelude, keyframes))
+                {
+                    yield return inner;
+                }
+            }
+            else
+            {
+                var selectors = prelude.Split(',').Select(s => System.Text.RegularExpressions.Regex.Replace(s.Trim(), "\\s+", " ")).ToList();
+                yield return new CssRule(media, selectors, body);
+            }
+        }
+    }
+
+    private static IEnumerable<(string Name, string Value)> Declarations(string body) =>
+        body.Split(';').Select(d => d.Split(':', 2)).Where(p => p.Length == 2).Select(p => (p[0].Trim(), p[1].Trim()));
+
+    private static bool Has(string body, string name, string value) => Declarations(body).Any(d => d.Name == name && d.Value == value);
+}
