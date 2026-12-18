@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="light">
+<title>factory · light theme, paused, nothing waits</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="panel.css">
+</head>
+<body class="theme-light">
+<header class="top">
+  <div class="top-id">
+    <div class="brand"><span class="mark" aria-hidden="true"></span>factory <span id="repo">job-radar</span></div>
+    <span id="pill" class="pill paused">paused</span>
+    <span id="conn" class="conn bad" title="the page lost the server; it reconnects by itself">● <span class="conn-text">offline, retrying</span></span>
+  </div>
+  <div class="top-do">
+    <label class="products"><span class="sr">product</span> <select id="product-filter" aria-label="Show one product or all of them"><option>job-radar</option></select></label>
+    <button id="pause-product" type="button" class="primary">Resume job-radar</button>
+    <button id="pause" type="button" class="danger">Pause factory</button>
+  </div>
+</header>
+<main>
+  <section id="status" class="status paused" aria-live="polite">
+    <div class="kicker">Fri 18 Dec · 22:05</div>
+    <div id="headline" class="headline">Paused. Nothing runs until you resume.</div>
+    <ul id="holds" class="notes bad"></ul>
+    <ul id="warnings" class="notes warn"><li>job-radar is paused since 21:40 (paused from the panel).</li></ul>
+    <div id="stats" class="stats">
+      <span>runs today <b>9/40</b></span>
+      <span>spent today <b>$4.10</b></span>
+      <span>open PRs <b>0</b></span>
+      <span>GitHub read <b>3 min ago</b></span>
+    </div>
+  </section>
+
+  <div class="duo">
+    <section class="you-tray quiet" aria-labelledby="you-h">
+      <div class="sec-head"><h2 id="you-h">Waits for you <span id="you-count" class="count">0</span></h2></div>
+      <div id="you" class="cards">
+        <div class="empty"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg> Nothing waits for you.</div>
+      </div>
+    </section>
+    <section class="agents-col" aria-labelledby="agents-h">
+      <div class="sec-head"><h2 id="agents-h">Agents now <span id="agents-count" class="count">0</span></h2></div>
+      <div id="agents" class="cards"><div class="empty">No agent is running.</div></div>
+    </section>
+  </div>
+
+  <section aria-labelledby="board-h">
+    <div class="sec-head"><h2 id="board-h">Tickets by stage <span id="tickets-count" class="count">0</span></h2></div>
+    <div id="board" class="board"><div class="empty">No open issue in the pipeline.</div></div>
+  </section>
+
+  <details id="recent-box" class="box"><summary><h2>Recent runs</h2> <span id="recent-sum" class="muted">9, newest first</span></summary><div id="recent" class="runs"></div></details>
+  <details id="logs-box" class="box logs"><summary><h2>Logs</h2> <span class="muted">events and tick.log, newest first</span></summary><div id="log" class="log"></div></details>
+  <div class="pair">
+    <details id="friction-box" class="box"><summary><h2>The factory's own friction</h2> <span id="friction-sum" class="muted">none this week</span></summary><div id="friction" class="runs"></div></details>
+    <details id="health-box" class="box"><summary><h2>Health and spend</h2> <span id="health-sum" class="muted">$4.10 today</span></summary><div id="health" class="health"></div></details>
+  </div>
+</main>
+</body>
+</html>
