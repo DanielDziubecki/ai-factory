@@ -148,6 +148,8 @@ public static class UiCommand
         // the whole factory (ADR-043): its event names no product
         app.MapPost("/api/pause", () => source.Act(Dashboard.FactoryWide, 0, "paused", c => c.Pause()));
         app.MapPost("/api/resume", () => source.Act(Dashboard.FactoryWide, 0, "resumed", c => c.Resume()));
+        // ADR-082: Daniel resets the failure-rate breaker; it counts the runs after this event only
+        app.MapPost("/api/breaker-reset", () => source.Act(Dashboard.FactoryWide, 0, Spend.BreakerReset, _ => { }));
 
         // ADR-054: talk an issue through with an agent, and apply the command it proposes
         using var http = new HttpClient();
