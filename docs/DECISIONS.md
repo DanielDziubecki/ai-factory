@@ -1904,3 +1904,29 @@ Amended (2026-12-18): one entry, not two. Two header buttons ("New idea" and "Dr
 Daniel to choose a path before he had said anything. "💡 New idea" now opens the agent's draft pane;
 the pane's "Write it yourself" opens the plain ADR-061 form for the same product, and the form's
 "Back to the AI draft" returns. Both paths, their statuses and their brakes are unchanged.
+
+## ADR-065 Dictation in the panel's chats, by the browser's own speech recognition — amends ADR-054, ADR-064
+
+Status: accepted (2026-12-18)
+
+Context: Daniel talks to the factory through the panel's two chats (the issue chat, ADR-054, and the
+idea draft, ADR-064), often from his phone, and wants to speak instead of type. The factory could
+transcribe audio itself (a speech-to-text API key on the VPS, an upload endpoint, a new budget), or
+leave it to the browser, which already has speech recognition.
+
+Decision:
+- **The browser transcribes.** A 🎤 button beside each chat's box starts the Web Speech API
+  (`SpeechRecognition`, `webkitSpeechRecognition` on Safari) in the browser's language. Interim and
+  final text fills the box; Daniel reads and edits it, then sends it himself. Nothing is sent by voice.
+- **No new path to the server.** The page uploads no audio and calls no new endpoint: the text reaches
+  the factory exactly as typed text does, through the same checks (token, masking, the gate, budgets).
+  No new key, no new spend.
+- **Stops cleanly.** Pressing the button again, sending, or closing the chat stops the microphone; a
+  late result can't refill a box that was just sent. One dictation at a time.
+- **Only where it works.** A browser without the API (Firefox) gets no button; the phone keyboard's own
+  dictation and Windows' Win+H still work in any box.
+
+Consequences: dictation costs nothing and adds no attack surface on the server. The audio is handled
+by the browser's vendor: Chrome sends it to Google, Edge to Microsoft, and Safari to Apple or keeps it
+on the device. That is the same trust as the phone keyboard's dictation, and Daniel chooses the
+browser. Recognition quality and language follow the browser; the panel doesn't control them.

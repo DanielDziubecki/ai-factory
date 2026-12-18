@@ -357,6 +357,30 @@ public sealed class IssueChatTests : IDisposable
         Assert.Contains("id=\"chat\"", File.ReadAllText(Path.Combine(Paths.Root, "src", "Factory.Cli", "ui", "index.html")), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Dictation_fills_the_box_and_never_sends_by_itself()
+    {
+        // ADR-065: the browser's speech recognition writes into the chat's box; Daniel reads it and sends
+        var js = File.ReadAllText(Path.Combine(Paths.Root, "src", "Factory.Cli", "ui", "app.js"));
+
+        Assert.Contains("addDictation(\"chat-input\");", js, StringComparison.Ordinal);
+        Assert.Contains("addDictation(\"draft-input\");", js, StringComparison.Ordinal);
+        Assert.Contains("input.value = (base + text)", js, StringComparison.Ordinal);   // into the box as text, never sent from here
+        Assert.Contains("if (!SpeechRecognitionApi) return;", js, StringComparison.Ordinal);   // no recognition, no button
+        Assert.Contains("rec.onresult = null;", js, StringComparison.Ordinal);   // a late result can't refill a sent box
+
+        // sending or closing a chat stops the microphone first
+        foreach (var start in new[] { "async function sendChat(e) {\n  e.preventDefault();\n  stopDictation();", "async function sendDraft(e) {\n  e.preventDefault();\n  stopDictation();",
+                                      "function closeChat() {\n  stopDictation();", "function closeDraft() {\n  stopDictation();" })
+        {
+            Assert.Contains(start, js.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        }
+
+        var dictation = js[js.IndexOf("// ---- dictation", StringComparison.Ordinal)..];
+        Assert.DoesNotContain("post(", dictation, StringComparison.Ordinal);
+        Assert.DoesNotContain("fetch(", dictation, StringComparison.Ordinal);
+    }
+
     // ---- the brakes
 
     private static JsonObject Run(string stage, double cost = 0.1, int issue = 7, string ts = "2026-12-16T09:00:00+00:00") =>
