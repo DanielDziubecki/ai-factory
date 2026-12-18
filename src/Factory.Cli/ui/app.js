@@ -124,6 +124,8 @@ function renderStatus(v) {
     $("holds").append(el("li", {}, el("button", { class: "big primary", onclick: () => act("/api/breaker-reset",
       "Reset the failure-rate breaker? It forgets the last hour's failures and counts runs from now; new failures trip it again.") }, "↻ Resume despite the breaker")));
   }
+  // ADR-085: why the free slots stay free, the first line as its heading
+  $("idle-why").replaceChildren(...(o.why || []).map((t, i) => el("li", { class: i === 0 ? "lead" : "" }, t)));
   $("warnings").replaceChildren(...o.warnings.map((t) => el("li", {}, t)));
   const full = h.runs_per_day && h.runs_today >= h.runs_per_day;
   const near = h.runs_per_day && h.runs_today >= 0.8 * h.runs_per_day;

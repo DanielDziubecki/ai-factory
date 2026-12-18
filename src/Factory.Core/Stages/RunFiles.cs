@@ -7,7 +7,11 @@ namespace Factory.Core.Stages;
 /// Which run this is, for its record (ADR-041): its job, who started it, its Revision, the
 /// factory's commit and Pi's version. The event, the trace and the run file all carry it.
 /// </summary>
-public sealed record RunRecord(string? JobId, string? StartedBy, string? Revision, string? FactorySha, string? PiVersion);
+public sealed record RunRecord(string? JobId, string? StartedBy, string? Revision, string? FactorySha, string? PiVersion)
+{
+    /// <summary>The provider whose usage limit sent this run to its fallback (ADR-085); null when it ran as configured.</summary>
+    public string? FallbackFrom { get; init; }
+}
 
 /// <summary>
 /// Where Pi's events of each run go as they happen, for `factory watch` (a window onto the agents,

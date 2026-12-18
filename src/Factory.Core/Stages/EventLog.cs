@@ -24,6 +24,9 @@ public sealed record StageEvent
     public int? Attempt { get; init; }
     public required string Actor { get; init; }
     public string? Family { get; init; }
+
+    /// <summary>The provider whose usage limit sent the run to the fallback in <see cref="Family"/> (ADR-085): a judge of the same family as the author.</summary>
+    public string? FallbackFrom { get; init; }
     public string? Model { get; init; }
     public required string Outcome { get; init; }
     /// <summary>The status the issue left; with <see cref="ToStatus"/>, the move this event recorded.</summary>
