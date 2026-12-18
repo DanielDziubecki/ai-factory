@@ -21,6 +21,12 @@ public sealed class PlanRecord
     /// <summary>The plan of an idea Daniel opened (ADR-061): posted on the idea's issue, which /answer sends back to the planner.</summary>
     public bool Idea { get; init; }
 
+    /// <summary>
+    /// The plan critic's findings on the approval it gave (ADR-075): details of single tickets the
+    /// refiner settles, so each goes into the body of the tickets it names.
+    /// </summary>
+    public List<string> ReviewNotes { get; init; } = [];
+
     /// <summary>Whether an approval already created part of the plan on GitHub.</summary>
     [JsonIgnore]
     public bool Built => Milestones.Count > 0 || Tickets.Count > 0;
@@ -131,6 +137,19 @@ public sealed partial class PlanStore(string directory)
         }
 
         return null;
+    }
+
+    /// <summary>Keeps the plan critic's findings on its approval with the plan (ADR-075); a plan already being built keeps its notes.</summary>
+    public bool SetReviewNotes(string repo, int issue, IReadOnlyList<string> notes)
+    {
+        ArgumentNullException.ThrowIfNull(notes);
+        if (Load(repo, issue) is not { Built: false } record)
+        {
+            return false;
+        }
+
+        Save(new PlanRecord { Repo = record.Repo, Issue = record.Issue, Plan = record.Plan, Idea = record.Idea, ReviewNotes = [.. notes] });
+        return true;
     }
 
     public void Save(PlanRecord record)
