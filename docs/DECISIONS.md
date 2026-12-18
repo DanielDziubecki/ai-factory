@@ -2441,3 +2441,32 @@ Consequences: the pipeline keeps moving through a ChatGPT limit at the cost of C
 critics on the fallback may be more lenient with Claude's own work. `fallback_from` on the event
 lets the metrics (ADR-083) compare those runs with independent ones. Removing `fallback:` from
 models.yml restores the old behaviour.
+
+## ADR-086 A plan blocker changes the plan's tickets; spec-level findings never keep it at `changes` — amends ADR-075
+
+Status: accepted (2026-12-18), Daniel's decision
+
+Context: ADR-075 told the plan critic to judge the plan, not the specs. On job-radar #57 it still
+asked for changes in 27 rounds. Almost every blocker was real but belonged to a single ticket's
+spec: races between workers and replicas, deploy and migration order, rollback, bootstrap
+scripts, how a rehearsal proves its acceptance, parser limits. Each new plan exposed new edge
+cases of that kind, so the loop never ended. Daniel's answers were raised again in other forms.
+`factory metrics` (ADR-083) showed critics approving specs first time in 6% of cases.
+
+Decision (factory/prompts/plan-critic.md):
+- **The test for a blocker or a major:** the planner could fix it only by changing which tickets
+  exist, what each delivers, or their order. If a sentence in one ticket's body would fix it, it is
+  that ticket's finding, at most `minor`, on an `approve`, and it reaches the refiner through ADR-075.
+- These are always spec findings unless the idea itself is about them:
+  - races, locks and leases;
+  - deploy, rollout and migration order, rollback, upgrades and bootstrap;
+  - test setup and rehearsals;
+  - hardening inside a ticket.
+- Daniel's answers are decisions. A cut scope, an accepted risk or a chosen way is not raised again.
+- From round two, `changes` needs an unaddressed earlier blocker, or a new blocker in a part the
+  latest round changed. Each round looks only at what changed.
+
+Consequences: plans reach `/approve` with more findings carried into the tickets. The refiner, the
+spec critic, the reviewer and CI handle them per ticket. The risk is that a real plan-level problem
+gets filed as a spec finding. The answer key's case from #57's round after "staging only" checks
+the other side: there the critic must approve.
