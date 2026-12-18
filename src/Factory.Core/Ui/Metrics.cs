@@ -1,0 +1,320 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json.Nodes;
+using Factory.Core.Stages;
+using Factory.Core.Transitions;
+
+namespace Factory.Core.Ui;
+
+/// <summary>A number with its sample size and a one-sentence definition (ADR-083).</summary>
+public sealed record Metric(string Key, string Label, string Value, int Sample, string Definition);
+
+/// <summary>Why a stage ran again, how often, and what those runs cost (ADR-083).</summary>
+public sealed record RerunCause(string Cause, int Runs, double CostUsd, double Hours);
+
+/// <summary>One scope's numbers (a product, or the whole factory) over one window.</summary>
+public sealed record MetricsWindow(DateTimeOffset From, DateTimeOffset To, IReadOnlyList<Metric> Numbers, IReadOnlyList<RerunCause> Reruns);
+
+/// <summary>A scope's numbers for this window and the one before it, so a change shows as before and after.</summary>
+public sealed record MetricsScope(string Product, string Repo, MetricsWindow Now, MetricsWindow Before);
+
+/// <summary>A follow-up issue (its title starts "Follow-up to #N"): N had work left after it merged.</summary>
+public sealed record FollowUp(string Repo, int Issue, int Parent);
+
+/// <summary>
+/// How well the factory turns issues into merged code (ADR-083), from its own event log: first-pass
+/// rates, why stages ran again, cost and time per merged ticket, how often Daniel was needed, work
+/// left after a merge, and failed runs. Medians and p90, never means; every number carries its
+/// sample size and its definition. Deterministic: the same events give the same numbers.
+/// </summary>
+public static class Metrics
+{
+    public const string AllProducts = "";
+
+    private static readonly HashSet<string> Failures = new(StringComparer.Ordinal)
+    {
+        Tick.Crashed, Tick.FailedRun, IssueStage.NoOutputOutcome,
+    };
+
+    public static IReadOnlyList<MetricsScope> Build(IReadOnlyList<JsonObject> events, IReadOnlyList<(string Product, string Repo)> products,
+        IReadOnlyList<FollowUp> followUps, DateTimeOffset now, int days)
+    {
+        ArgumentNullException.ThrowIfNull(events);
+        ArgumentNullException.ThrowIfNull(products);
+        ArgumentNullException.ThrowIfNull(followUps);
+        if (days < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(days), "the window is at least one day");
+        }
+
+        var span = TimeSpan.FromDays(days);
+        var repos = products.Select(p => p.Repo).ToHashSet(StringComparer.Ordinal);
+        var scopes = new List<MetricsScope>();
+        if (products.Count > 1)
+        {
+            scopes.Add(Scope(AllProducts, AllProducts, events, repos, followUps, now, span));
+        }
+
+        foreach (var (product, repo) in products)
+        {
+            scopes.Add(Scope(product, repo, events, new HashSet<string>(StringComparer.Ordinal) { repo }, followUps, now, span));
+        }
+
+        return scopes;
+    }
+
+    private static MetricsScope Scope(string product, string repo, IReadOnlyList<JsonObject> events, HashSet<string> repos,
+        IReadOnlyList<FollowUp> followUps, DateTimeOffset now, TimeSpan span)
+    {
+        // every event of the scope's issues, in time order; a window only decides which ones count
+        var mine = events.Where(e => e["repo"]?.ToString() is { } r && repos.Contains(r) && IssueOf(e) is > 0 && Spend.Ts(e) is not null)
+            .OrderBy(e => Spend.Ts(e)).ToList();
+        var follow = followUps.Where(f => repos.Contains(f.Repo)).ToList();
+        return new MetricsScope(product, repo,
+            Window(mine, follow, now - span, now),
+            Window(mine, follow, now - span - span, now - span));
+    }
+
+    /// <summary>The numbers for events in [from, to).</summary>
+    public static MetricsWindow Window(IReadOnlyList<JsonObject> events, IReadOnlyList<FollowUp> followUps, DateTimeOffset from, DateTimeOffset to)
+    {
+        ArgumentNullException.ThrowIfNull(events);
+        ArgumentNullException.ThrowIfNull(followUps);
+        bool In(JsonObject e) => Spend.Ts(e) is { } t && t >= from && t < to;
+        var byIssue = events.GroupBy(Key).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+        var numbers = new List<Metric>();
+
+        // 1. first pass: the first decision a critic or the reviewer gave on an issue, if it came in the window
+        foreach (var (stage, label, what) in new[]
+        {
+            ("spec_critic", "Specs approved first time", "specs"),
+            ("reviewer", "PRs approved first time", "PRs"),
+        })
+        {
+            var firsts = byIssue.Values
+                .Select(list => list.FirstOrDefault(e => Decision(e, stage)))
+                .Where(e => e is not null && In(e))
+                .ToList();
+            var passed = firsts.Count(e => e!["outcome"]?.ToString() == Tick.Approved);
+            numbers.Add(new(stage + "_first_pass", label, Percent(passed, firsts.Count), firsts.Count,
+                $"Of the {what} whose first {stage} verdict came in this window, the share it approved with no round of changes."));
+        }
+
+        // 2. why stages ran again
+        var reruns = Reruns(byIssue, In);
+        var runs = events.Where(e => In(e) && IsRun(e)).ToList();
+        var again = reruns.Sum(r => r.Runs);
+        var againCost = reruns.Sum(r => r.CostUsd);
+        var allCost = runs.Sum(Cost);
+        numbers.Add(new("reruns", "Runs that were redone", $"{Percent(again, runs.Count)} of runs, {Percent(againCost, allCost)} of cost",
+            runs.Count, "Runs of a stage on an issue after its first run of that stage, and their share of the window's cost; the causes are below."));
+
+        // 3. cost and time per ticket that merged in the window
+        var merged = byIssue.Where(kv => kv.Value.Any(e => In(e) && e["to_status"]?.ToString() == "merged"))
+            .Select(kv => (kv.Key, Events: kv.Value, MergedAt: Spend.Ts(kv.Value.First(e => In(e) && e["to_status"]?.ToString() == "merged"))!.Value))
+            .ToList();
+        var costs = merged.Select(m => m.Events.Where(e => Spend.Ts(e) <= m.MergedAt).Sum(Cost)).ToList();
+        var leads = merged.Select(m => (m.MergedAt - Spend.Ts(m.Events[0])!.Value).TotalHours).ToList();
+        var work = merged.Select(m => m.Events.Where(e => Spend.Ts(e) <= m.MergedAt).Sum(e => Ms(e)) / 3_600_000d).ToList();
+        numbers.Add(new("ticket_cost", "Cost per merged ticket", $"median {Usd(Median(costs))}, p90 {Usd(P90(costs))}", merged.Count,
+            "Estimated model cost of every run on the issue up to its merge, for the issues merged in this window."));
+        numbers.Add(new("ticket_time", "Time to merge", $"median {Hours(Median(leads))}, p90 {Hours(P90(leads))}; agents worked median {Hours(Median(work))}",
+            merged.Count, "From the issue's first event to its merge, and the part of it agents spent running, for the issues merged in this window."));
+
+        // 4. Daniel: escalations of the window's active issues, and how long they waited for him
+        var active = byIssue.Where(kv => kv.Value.Any(e => In(e) && IsRun(e))).Select(kv => kv.Value).ToList();
+        var asked = active.Count(list => list.Any(e => In(e) && e["to_status"]?.ToString() == TransitionRules.NeedsHuman));
+        var asks = active.Sum(list => list.Count(e => In(e) && e["to_status"]?.ToString() == TransitionRules.NeedsHuman));
+        var waits = byIssue.Values.SelectMany(list => Waits(list, from, to)).ToList();
+        numbers.Add(new("needs_you", "Tickets that needed you", $"{Percent(asked, active.Count)} ({Num(asks)} questions)", active.Count,
+            "Of the issues a stage ran on in this window, the share that went to needs-human at least once."));
+        numbers.Add(new("waited_for_you", "Waiting for you", $"median {Hours(Median(waits))}, p90 {Hours(P90(waits))}, total {Hours(waits.Sum())}", waits.Count,
+            "Each stay in needs-human or ready-to-merge that ended in this window, from the move there to the move out."));
+
+        // 5. work left after a merge
+        var parents = followUps.Select(f => (f.Repo, f.Parent)).ToHashSet();
+        var withFollowUp = merged.Count(m => parents.Contains(Split(m.Key)));
+        numbers.Add(new("follow_ups", "Merged with work left", Percent(withFollowUp, merged.Count), merged.Count,
+            "Of the issues merged in this window, the share with a follow-up issue (\"Follow-up to #N\") opened for leftovers."));
+
+        // 6. failed runs
+        var failed = runs.Count(e => Failures.Contains(e["outcome"]?.ToString() ?? ""));
+        numbers.Add(new("failed_runs", "Failed runs", Percent(failed, runs.Count), runs.Count,
+            "Of the window's stage runs, the share that crashed, failed or gave no valid output."));
+
+        return new MetricsWindow(from, to, numbers, reruns);
+    }
+
+    /// <summary>
+    /// Runs of a stage on an issue after its first run of that stage, each named by the last thing that
+    /// happened on the issue before it: a critic's or the reviewer's changes, Daniel's answer, a failure.
+    /// </summary>
+    public static IReadOnlyList<RerunCause> Reruns(IReadOnlyDictionary<string, List<JsonObject>> byIssue, Func<JsonObject, bool> inWindow)
+    {
+        ArgumentNullException.ThrowIfNull(byIssue);
+        ArgumentNullException.ThrowIfNull(inWindow);
+        var causes = new Dictionary<string, (int Runs, double Cost, double Hours)>(StringComparer.Ordinal);
+        foreach (var list in byIssue.Values)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            string? last = null;
+            foreach (var e in list)
+            {
+                var stage = e["stage"]?.ToString() ?? "";
+                if (IsRun(e))
+                {
+                    if (!seen.Add(stage) && inWindow(e))
+                    {
+                        var cause = last ?? "other";
+                        var c = causes.GetValueOrDefault(cause);
+                        causes[cause] = (c.Runs + 1, c.Cost + Cost(e), c.Hours + (Ms(e) / 3_600_000d));
+                    }
+
+                    if (Failures.Contains(e["outcome"]?.ToString() ?? ""))
+                    {
+                        last = "a failed run";
+                    }
+
+                    continue;
+                }
+
+                last = CauseOf(e) ?? last;
+            }
+        }
+
+        return [.. causes.Select(kv => new RerunCause(kv.Key, kv.Value.Runs, Math.Round(kv.Value.Cost, 4), Math.Round(kv.Value.Hours, 2)))
+            .OrderByDescending(c => c.CostUsd).ThenByDescending(c => c.Runs).ThenBy(c => c.Cause, StringComparer.Ordinal)];
+    }
+
+    private static string? CauseOf(JsonObject e)
+    {
+        var stage = e["stage"]?.ToString();
+        var outcome = e["outcome"]?.ToString();
+        return (stage, outcome) switch
+        {
+            ("reviewer", "changes") => "review asked for changes",
+            ("spec_critic", "changes") => "spec critic asked for changes",
+            ("plan_critic", "changes") => "plan critic asked for changes",
+            ("command", _) => "your answer",
+            _ when Failures.Contains(outcome ?? "") || outcome == "no_output_retry" => "a failed run",
+            _ => null,
+        };
+    }
+
+    /// <summary>A stage run: a model ran (chats and the inbox are conversations, not stage runs), or a stage crashed.</summary>
+    private static bool IsRun(JsonObject e)
+    {
+        var stage = e["stage"]?.ToString();
+        if (stage is null || Chat.IssueChat.IsChat(stage))
+        {
+            return false;
+        }
+
+        return e["model"] is JsonValue || e["outcome"]?.ToString() == Tick.Crashed;
+    }
+
+    /// <summary>A stage's verdict on the issue: the event it writes, without a model, naming its outcome.</summary>
+    private static bool Decision(JsonObject e, string stage) =>
+        e["stage"]?.ToString() == stage && e["model"] is null && e["outcome"]?.ToString() is "approve" or "changes" or "escalate" or IssueStage.RoundsOutOutcome;
+
+    private static IEnumerable<double> Waits(List<JsonObject> list, DateTimeOffset from, DateTimeOffset to)
+    {
+        DateTimeOffset? since = null;
+        foreach (var e in list)
+        {
+            if (e["to_status"]?.ToString() is not { } next)
+            {
+                continue;
+            }
+
+            var at = Spend.Ts(e)!.Value;
+            if (since is { } s && at >= from && at < to)
+            {
+                yield return (at - s).TotalHours;
+            }
+
+            since = next is TransitionRules.NeedsHuman or "ready-to-merge" ? at : null;
+        }
+    }
+
+    /// <summary>The scopes as plain text: each number with the window before it, its sample and definition.</summary>
+    public static string Render(IReadOnlyList<MetricsScope> scopes)
+    {
+        ArgumentNullException.ThrowIfNull(scopes);
+        var s = new StringBuilder();
+        foreach (var scope in scopes)
+        {
+            var title = scope.Product.Length == 0 ? "the whole factory" : $"{scope.Product} ({scope.Repo})";
+            s.Append(CultureInfo.InvariantCulture, $"== {title}, {Day(scope.Now.From)} to {Day(scope.Now.To)} (before: {Day(scope.Before.From)} to {Day(scope.Before.To)})\n");
+            for (var i = 0; i < scope.Now.Numbers.Count; i++)
+            {
+                var now = scope.Now.Numbers[i];
+                var before = scope.Before.Numbers[i];
+                s.Append(CultureInfo.InvariantCulture, $"  {now.Label}: {now.Value} (n={now.Sample}); before: {before.Value} (n={before.Sample})\n");
+                s.Append(CultureInfo.InvariantCulture, $"      {now.Definition}\n");
+            }
+
+            if (scope.Now.Reruns.Count > 0)
+            {
+                s.Append("  Why stages ran again:\n");
+                foreach (var r in scope.Now.Reruns)
+                {
+                    s.Append(CultureInfo.InvariantCulture, $"    {r.Cause}: {r.Runs} runs, ${r.CostUsd:0.00}, {r.Hours:0.0} h\n");
+                }
+            }
+
+            s.Append('\n');
+        }
+
+        return s.ToString();
+    }
+
+    private static string Day(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+
+    private static string Key(JsonObject e) => $"{e["repo"]}#{IssueOf(e)}";
+
+    private static (string, int) Split(string key)
+    {
+        var at = key.LastIndexOf('#');
+        return (key[..at], int.Parse(key[(at + 1)..], CultureInfo.InvariantCulture));
+    }
+
+    private static int? IssueOf(JsonObject e) => e["issue"] is JsonValue n && n.TryGetValue<int>(out var i) ? i : null;
+
+    private static double Cost(JsonObject e) => e["cost_usd"] is JsonValue v && v.TryGetValue<double>(out var c) ? c : 0;
+
+    private static double Ms(JsonObject e) => e["model"] is JsonValue && e["duration_ms"] is JsonValue v && v.TryGetValue<long>(out var ms) ? ms : 0;
+
+    public static double? Median(IReadOnlyList<double> xs) => Quantile(xs, 0.5);
+
+    public static double? P90(IReadOnlyList<double> xs) => Quantile(xs, 0.9);
+
+    /// <summary>The nearest-rank quantile: an actual value from the sample, null for an empty one.</summary>
+    public static double? Quantile(IReadOnlyList<double> xs, double q)
+    {
+        ArgumentNullException.ThrowIfNull(xs);
+        if (xs.Count == 0)
+        {
+            return null;
+        }
+
+        var sorted = xs.Order().ToList();
+        var rank = (int)Math.Ceiling(q * sorted.Count);
+        return sorted[Math.Clamp(rank, 1, sorted.Count) - 1];
+    }
+
+    private static string Percent(double part, double whole) =>
+        whole <= 0 ? "–" : (part / whole).ToString("0%", CultureInfo.InvariantCulture);
+
+    private static string Usd(double? v) => v is { } x ? "$" + x.ToString("0.00", CultureInfo.InvariantCulture) : "–";
+
+    private static string Hours(double? v) => v switch
+    {
+        null => "–",
+        < 1 => (v.Value * 60).ToString("0", CultureInfo.InvariantCulture) + " min",
+        < 48 => v.Value.ToString("0.0", CultureInfo.InvariantCulture) + " h",
+        _ => (v.Value / 24).ToString("0.0", CultureInfo.InvariantCulture) + " d",
+    };
+
+    private static string Num(int n) => n.ToString(CultureInfo.InvariantCulture);
+}

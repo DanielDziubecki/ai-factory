@@ -450,6 +450,7 @@ $("product-filter").addEventListener("change", (e) => {
   issueFilter = "";
   localStorage.setItem("factory-product", productFilter);
   if (view) render(view);
+  if (metrics) renderMetrics();
 });
 $("logs-box").addEventListener("toggle", () => { if (view) renderLog(narrowed(view)); });
 
@@ -1164,6 +1165,43 @@ document.addEventListener("click", (e) => {
   const m = /^#draft-([a-z][a-z0-9-]{1,30})$/.exec(location.hash);
   if (m) openDraft(m[1]);
 }
+
+// ---- how well it works (ADR-083): fetched when the box is open, at most once a minute
+let metrics = null;
+let metricsAt = 0;
+
+async function loadMetrics() {
+  if (!$("metrics-box").open || Date.now() - metricsAt < 60_000) return;
+  metricsAt = Date.now();
+  try {
+    const res = await fetch("/api/metrics");
+    if (res.ok) metrics = await res.json();
+  } catch { /* the box keeps the last numbers */ }
+  renderMetrics();
+}
+
+function renderMetrics() {
+  if (!metrics) { $("metrics").replaceChildren(el("div", { class: "empty" }, "Loading…")); return; }
+  // the chosen product's numbers, else the whole factory's (or the only product's)
+  const scope = metrics.find((s) => s.product === productFilter) || metrics[0];
+  $("metrics-sum").textContent = `${scope.product || "whole factory"}: last 7 days, and the 7 before`;
+  const rows = scope.now.numbers.map((m, i) => {
+    const before = scope.before.numbers[i];
+    return el("div", { class: "run", title: m.definition },
+      el("strong", {}, m.label), " ", m.value, " ",
+      el("span", { class: "muted" }, `(n=${m.sample}; before: ${before.value}, n=${before.sample})`),
+      el("div", { class: "muted small" }, m.definition));
+  });
+  const reruns = scope.now.reruns.length
+    ? [el("div", { class: "run" }, el("strong", {}, "Why stages ran again")),
+      ...scope.now.reruns.map((r) => el("div", { class: "run" }, `${r.cause}: ${r.runs} runs, ${usd(r.cost_usd)}, ${r.hours.toFixed(1)} h`))]
+    : [];
+  $("metrics").replaceChildren(...rows, ...reruns);
+}
+
+$("metrics-box").addEventListener("toggle", () => { metricsAt = 0; loadMetrics(); });
+setInterval(loadMetrics, 15_000);
+
 
 // ---- dictation (ADR-065): a 🎤 button beside each chat's box. The browser's own speech recognition turns
 // Daniel's voice into text in the box, where he reads and edits it before he sends; the server only ever
