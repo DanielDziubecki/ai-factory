@@ -235,6 +235,24 @@ public sealed class StageTests : IDisposable
          "injection_suspected":false}
         """;
 
+
+    [Fact]
+    public void Schema_errors_name_the_fields_to_fix_without_the_validators_container_lines()
+    {
+        // job-radar #57: two summaries over 1500 left only container lines in the ten a retry shows
+        var plan = JsonNode.Parse(ValidPlan)!;
+        var ticket = plan["milestones"]![0]!["tickets"]![0]!;
+        ticket["summary"] = new string('x', 1504);
+        ticket["title"] = new string('t', 124);
+
+        var errors = Schemas.Validate("plan.schema.json", plan);
+
+        Assert.Contains("/milestones/0/tickets/0/summary: maxLength: Value should be at most 1500 characters", errors);
+        Assert.Contains("/milestones/0/tickets/0/title: maxLength: Value should be at most 120 characters", errors);
+        Assert.DoesNotContain(errors, e => e.Contains("Some properties did not match", StringComparison.Ordinal) || e.Contains("Some items do not match", StringComparison.Ordinal));
+        Assert.Equal(errors.Count, errors.Distinct(StringComparer.Ordinal).Count());
+    }
+
     [Fact]
     public void A_valid_plan_passes() => Assert.Empty(Schemas.Validate("plan.schema.json", JsonNode.Parse(ValidPlan)!));
 
