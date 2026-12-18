@@ -489,6 +489,7 @@ public sealed class DevelopmentTests : IDisposable
     {
         Assert.Contains(".github/**", Models.Workspace.ProtectedPaths);
         Assert.Contains("factory/**", Models.Workspace.ProtectedPaths);
+        Assert.Contains("products/**", Models.Workspace.ProtectedPaths);   // a registration is Daniel's (ADR-066)
         Assert.Equal(["make", "check"], Models.Workspace.Check);
         Assert.Throws<FormatException>(() => new WorkspaceConfig().Required());
     }
