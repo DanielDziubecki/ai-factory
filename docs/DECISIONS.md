@@ -1899,3 +1899,8 @@ the factory's; Daniel reads it on the card before he accepts, and Accept posts e
 draft turn costs a model run and, when the issues changed, a gate call; the chat's daily limit is now
 shared with the issue chat. Code the agent reads through its tools doesn't pass the gate, as for the
 refiner (ADR-042). A draft's turns count in the month's spend but in no ticket's.
+
+Amended (2026-12-18): one entry, not two. Two header buttons ("New idea" and "Draft with AI") asked
+Daniel to choose a path before he had said anything. "💡 New idea" now opens the agent's draft pane;
+the pane's "Write it yourself" opens the plain ADR-061 form for the same product, and the form's
+"Back to the AI draft" returns. Both paths, their statuses and their brakes are unchanged.
