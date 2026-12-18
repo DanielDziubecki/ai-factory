@@ -66,12 +66,13 @@ const many = (v) => (v.products || []).length > 1;
 const tag = (v, product) => (many(v) && product ? el("span", { class: "prod" }, product) : null);
 
 
-// a card rises in once, when it first shows up; the updates every two seconds rebuild it without moving it
-const seenCards = new Set();
+// a card rises in once, when it first shows up; the updates every two seconds rebuild it without moving it.
+// Only the cards of the last complete update are kept, so a panel left open doesn't collect every card it ever showed.
+let shownCards = new Set();
+let nextCards = new Set();
 function entering(key, cls) {
-  if (seenCards.has(key)) return cls;
-  seenCards.add(key);
-  return `${cls} enter`;
+  nextCards.add(key);
+  return shownCards.has(key) ? cls : `${cls} enter`;
 }
 
 function toast(text) {
@@ -431,6 +432,8 @@ function render(v) {
   renderBrief(v);   // the whole factory's waits: never narrowed (ADR-080)
   if (inboxOpen && !$("inbox-facts").textContent) $("inbox-facts").textContent = inboxFacts();
   renderAgents(n);
+  shownCards = nextCards;
+  nextCards = new Set();
   renderBoard(n);
   // the log is most of the page: rebuild it only when its events or tick lines, or the products shown, changed
   const logKey = JSON.stringify([n.events, v.tick_log, productFilter]);
@@ -1045,6 +1048,12 @@ function draftCard(d, running) {
       change));
 }
 
+// " #123" from a GitHub issue address, so the link after Accept or Plan it is short; "" when it has none
+function issueNumber(url) {
+  const m = /\/issues\/(\d+)/.exec(url || "");
+  return m ? ` #${m[1]}` : "";
+}
+
 function renderDraft(d) {
   const nodes = [];
   $("draft-repo").textContent = d.repo;
@@ -1053,7 +1062,7 @@ function renderDraft(d) {
   if (draftOpened) {
     nodes.push(el("div", { class: "proposal done" },
       el("div", { class: "k" }, draftOpened.done === "accepted" ? "Accepted: it goes to refinement" : "Opened as an idea: the planner takes it"),
-      link(draftOpened.url, draftOpened.url) || draftOpened.url,
+      el("div", { class: "actions" }, link(draftOpened.url, `Open issue${issueNumber(draftOpened.url)} ↗`, "linkbtn") || draftOpened.url),
       el("div", { class: "meta" }, `status:${draftOpened.to}`)));
   }
   if (!d.messages.length && !draftOpened && !draftPending) {
@@ -1320,12 +1329,14 @@ function startDictation(input, button) {
 function addDictation(inputId) {
   if (!SpeechRecognitionApi) return;
   const input = $(inputId);
-  const button = el("button", { type: "button", class: "mic big", title: "dictate: speak, then read and send", "aria-label": "Dictate", "aria-pressed": "false" }, "🎤");
+  const icon = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" },
+    svg("rect", { x: 9, y: 3, width: 6, height: 11, rx: 3 }), svg("path", { d: "M5 11a7 7 0 0 0 14 0M12 18v3" }));
+  const button = el("button", { type: "button", class: "mic", title: "dictate: speak, then read and send", "aria-label": "Dictate", "aria-pressed": "false" }, icon);
   button.addEventListener("click", () => {
     if (dictation && dictation.button === button) stopDictation();
     else startDictation(input, button);
   });
-  input.after(button);
+  input.before(button);   // the approved composer: mic, box, Send
 }
 
 addDictation("chat-input");
