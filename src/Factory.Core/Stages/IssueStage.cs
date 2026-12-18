@@ -267,7 +267,9 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
     public static string? On(StageResult result) => result.Outcome switch
     {
         StageOutcome.Escalate => "escalate",
-        StageOutcome.Done => result.Output?["verdict"] is JsonValue v && v.TryGetValue<string>(out var verdict) && verdict.Length > 0 ? verdict : "done",
+        StageOutcome.Done => result.Output?["verdict"] is JsonValue v && v.TryGetValue<string>(out var verdict) && verdict.Length > 0 ? verdict
+            : result.Output?["decision"] is JsonValue d && d.TryGetValue<string>(out var decision) && decision.Length > 0 ? decision   // triage: accept or duplicate (ADR-073)
+            : "done",
         _ => null,
     };
 

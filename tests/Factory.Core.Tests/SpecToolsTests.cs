@@ -47,7 +47,7 @@ public sealed class SpecToolsConfigTests
         Assert.Equal(StageWorkspace.PullRequestHead, Models.WorkspaceOf(Models.Roles["reviewer"]));
         Assert.Equal(StageWorkspace.Development, Models.WorkspaceOf(Models.Roles["developer"]));
         Assert.Equal(StageWorkspace.None, Models.WorkspaceOf(Models.Roles["planner"]));
-        Assert.Equal(StageWorkspace.None, Models.WorkspaceOf(Models.Roles["triage"]));
+        Assert.Equal(StageWorkspace.MainCheckout, Models.WorkspaceOf(Models.Roles["triage"]));   // reads main to judge a proposal (ADR-073)
     }
 
     [Theory]

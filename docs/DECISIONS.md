@@ -2114,3 +2114,26 @@ Decision:
 Consequences: answers from the panel reach every stage as Daniel's, as a `/answer` comment from his
 own account always did. A plan already flagged needs one more planner run (an `/answer` from the
 chat) before `/approve` takes it.
+
+## ADR-073 The tick triages proposals — amends ADR-071
+
+Status: accepted (2026-12-18)
+
+Context: ADR-071 opens the judge's friction issues as `status:proposed`, but no stage the tick runs
+moves an issue out of `proposed`. The triage role existed only in config (`proposed → planned`,
+`rejected`, `needs-human`) and its prompt expected search results nothing supplied, so ai-factory
+#110–#112 sat in `proposed`. Daniel: it has to happen on its own.
+
+Decision:
+- `triage` runs in the tick (`tick: true`) with read-only tools on a checkout of main, like the
+  refiner (ADR-042). It reads the product plan, docs and code; it can't search the tracker.
+- Its `decision` is the outcome transitions.yml matches (`accept` → `planned`, `duplicate` →
+  `rejected`); an `escalation` goes to Daniel as every stage's does. Its comment reads "Triage:
+  accepted" or "Triage: duplicate of #N", with the reason, type and proposed risk.
+- Risk is not a reason to escalate: a high-risk change still stops for Daniel before it merges, and
+  the developer still can't push the factory's prompts, config or CI. Triage escalates scope,
+  product, security and cost decisions only.
+- The scheduler then moves `planned` issues to refining within the WIP limits, as before.
+
+Consequences: a proposal, from the judge, a stage's follow-up or Daniel, reaches a spec without a
+human step; Daniel sees it at a real decision or at the PR. A run costs one codex turn per proposal.
