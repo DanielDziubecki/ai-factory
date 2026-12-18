@@ -19,7 +19,10 @@ Rules
    `M1` for the milestone and `M1-T1`, `M1-T2`, … for its tickets; the milestone's title names the
    idea, so it reads well next to the product plan's milestones.
 4. `acceptance_hint` states observable behavior, not implementation. Name the files or modules a
-   ticket changes in its `summary` when you read them in the code.
+   ticket changes in its `summary` when you read them in the code. Keep each ticket short: the
+   schema stops a `title` at 120 characters, a `summary` at 1500 and an `acceptance_hint` at 1000,
+   and you can't count characters, so aim at about two thirds of each (a summary of about 1000).
+   The refiner writes the detail.
 5. Plan only what the idea asks. Anything you think is missing but outside it goes into
    `out_of_scope`, not into tickets. Respect the product plan's "Not doing" list: an idea that
    contradicts it is a question for Daniel, not a plan.
