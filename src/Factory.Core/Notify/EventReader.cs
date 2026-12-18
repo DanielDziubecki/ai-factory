@@ -60,9 +60,13 @@ public sealed class EventReader(string path)
     /// recorded status move, if that move went into needs-human. Null if the last move left
     /// needs-human, or none was recorded: an unknown origin allows only <c>rejected</c>.
     /// </summary>
-    public string? OriginOf(string repo, int issue)
+    public string? OriginOf(string repo, int issue) => OriginOf(All(), repo, issue);
+
+    /// <summary>The same, in events already read (the panel reads the log once per view).</summary>
+    public static string? OriginOf(IEnumerable<JsonObject> events, string repo, int issue)
     {
-        var last = All().LastOrDefault(e =>
+        ArgumentNullException.ThrowIfNull(events);
+        var last = events.LastOrDefault(e =>
             e["repo"]?.ToString() == repo
             && e["issue"] is JsonValue n && n.TryGetValue<int>(out var number) && number == issue
             && e["to_status"] is JsonValue);

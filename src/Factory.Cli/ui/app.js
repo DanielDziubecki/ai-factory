@@ -412,6 +412,8 @@ function render(v) {
   renderStatus(v);
   const n = narrowed(v);   // the chosen product only, or all of them (ADR-060)
   renderYou(n);
+  renderBrief(v);   // the whole factory's waits: never narrowed (ADR-080)
+  if (inboxOpen && !$("inbox-facts").textContent) $("inbox-facts").textContent = inboxFacts();
   renderAgents(n);
   renderBoard(n);
   // the log is most of the page: rebuild it only when its events or tick lines, or the products shown, changed
@@ -673,6 +675,213 @@ document.addEventListener("click", (e) => {
   const m = /^#chat-([a-z][a-z0-9-]{1,30})-(\d+)$/.exec(location.hash);
   if (m) openChat(m[1], Number(m[2]), "");
 }
+
+// ---- the inbox (ADR-080): the brief on what needs you across the products, and one chat about every wait
+// that can propose several decisions, each applied on its own or all at once, through the issue chat's Apply.
+// Model text too: textContent only, never HTML.
+
+function renderBrief(v) {
+  const b = v.brief;
+  const waits = v.waits_for_you.length;
+  $("inbox-open").hidden = waits === 0;
+  $("inbox-open").textContent = waits > 1 ? `📥 Inbox: decide ${waits} together` : "📥 Inbox";
+  if (!b) { $("inbox-brief").hidden = true; return; }
+  const meta = [];
+  if (b.at) meta.push(`brief of ${hhmm(b.at)}`);
+  if (b.at && !b.current) meta.push("written for earlier waits");
+  if (b.writing) meta.push("writing a new one…");
+  const nodes = [el("div", { class: "k" }, "What needs you")];
+  if (b.sentences.length) nodes.push(el("ol", {}, ...b.sentences.map((s) => el("li", {}, s.text))));
+  else if (b.error) nodes.push(el("div", { class: "why" }, `No brief: ${b.error}`));
+  else nodes.push(el("div", { class: "why" }, b.writing ? "Writing the brief…" : "No brief yet."));
+  if (meta.length) nodes.push(el("div", { class: "meta" }, meta.join(" · ")));
+  $("inbox-brief").replaceChildren(...nodes);
+  $("inbox-brief").hidden = false;
+}
+
+let inboxOpen = false;
+let inboxFollow = null;   // the EventSource of a running turn
+
+function inboxFacts() {
+  const v = view;
+  if (!v) return "";
+  const waits = v.waits_for_you;
+  if (!waits.length) return "nothing waits for you";
+  return `${plural(waits.length, "wait")}: ` + waits.map((w) => `${many(v) ? w.product + " " : ""}#${w.issue} (${w.kind})`).join(", ");
+}
+
+function openInbox() {
+  inboxOpen = true;
+  $("inbox-facts").textContent = inboxFacts();
+  $("inbox").hidden = false;
+  if (location.hash !== "#inbox") history.replaceState(null, "", "#inbox");
+  loadInbox();
+  setTimeout(() => $("inbox-input").focus(), 50);
+}
+
+function closeInbox() {
+  stopDictation();
+  inboxOpen = false;
+  if (inboxFollow) { inboxFollow.close(); inboxFollow = null; }
+  $("inbox").hidden = true;
+  history.replaceState(null, "", location.pathname);
+}
+
+async function loadInbox() {
+  if (!inboxOpen) return;
+  try {
+    const res = await fetch("/api/inbox");
+    const chat = await res.json();
+    if (!inboxOpen) return;
+    renderInbox(chat);
+    if (chat.running) followInbox();
+  } catch (e) {
+    $("inbox-log").replaceChildren(el("div", { class: "empty" }, `could not load the inbox: ${e}`));
+  }
+}
+
+function decisionCard(d, running) {
+  const applied = d.applied;
+  const name = `${d.product} #${d.issue}`;
+  const url = view ? issueUrl(view, d.product, d.issue) : null;
+  return el("div", { class: applied ? "proposal done" : "proposal" },
+    el("div", { class: "k" }, applied ? "Applied" : d.open ? "Proposed decision" : "Earlier proposal", " · ", url ? link(url, name) : name),
+    el("code", {}, d.command),
+    el("div", { class: "why" }, d.reason),
+    applied
+      ? el("div", { class: "meta" }, `${applied.status}${applied.to ? ` · status:${applied.from} → status:${applied.to}` : ""} · ${hhmm(applied.ts)}`)
+      : d.open
+        ? el("div", { class: "actions" },
+          el("button", { type: "button", class: "primary big", disabled: !!running, title: running ? "the agent is still answering: apply when it has" : "",
+            onclick: (e) => applyDecision(d, e.currentTarget) }, "✓ Apply"))
+        : null);
+}
+
+function renderInbox(chat) {
+  const nodes = [];
+  $("inbox-facts").textContent = inboxFacts();
+  if (!chat.messages.length) {
+    nodes.push(el("div", { class: "empty" },
+      "Talk every wait through at once: ask what needs you, or say what you decide about several issues. "
+      + "The agent has read each waiting issue's title, why it waits and its newest comments. "
+      + "It proposes one decision per issue; each has its own Apply, and Apply all applies them in order. Nothing happens until you press."));
+  }
+  for (const m of chat.messages) {
+    if (m.from === "daniel") {
+      nodes.push(el("div", { class: "msg daniel" }, m.text, el("span", { class: "meta" }, hhmm(m.ts))));
+      continue;
+    }
+    nodes.push(el("div", { class: "msg agent" },
+      m.text ? rich(m.text) : (m.error ? "" : "…"),
+      m.error ? el("span", { class: "err" }, m.error) : null,
+      el("span", { class: "meta" }, `${hhmm(m.ts)}${m.cost_usd ? " · " + usd(m.cost_usd) : ""}`)));
+    for (const d of m.decisions || []) nodes.push(decisionCard(d, chat.running));
+  }
+  if (chat.open > 1) {
+    nodes.push(el("div", { class: "actions apply-all" },
+      el("button", { type: "button", class: "primary big", disabled: !!chat.running, onclick: (e) => applyAll(chat.open, e.currentTarget) }, `✓ Apply all ${chat.open}`)));
+  }
+  if (chat.running) nodes.push(el("div", { id: "inbox-live", class: "msg agent live" }, el("span", { class: "meta" }, "the agent is reading…")));
+  $("inbox-log").replaceChildren(...nodes);
+  $("inbox-log").scrollTop = $("inbox-log").scrollHeight;
+  $("inbox-send").disabled = !!chat.running;
+}
+
+/** Follows a running turn: what the agent has said so far. */
+function followInbox() {
+  if (inboxFollow) inboxFollow.close();
+  $("inbox-send").disabled = true;
+  const source = new EventSource("/api/inbox/stream");
+  inboxFollow = source;
+  source.onmessage = (m) => {
+    if (!inboxOpen) { source.close(); return; }
+    const s = JSON.parse(m.data);
+    let live = $("inbox-live");
+    if (!live) {
+      live = el("div", { id: "inbox-live", class: "msg agent live" });
+      $("inbox-log").append(live);
+    }
+    const near = $("inbox-log").scrollHeight - $("inbox-log").scrollTop - $("inbox-log").clientHeight < 80;
+    live.replaceChildren(...rich(s.text), el("span", { class: "meta" }, `${s.phase}…`));
+    if (near) $("inbox-log").scrollTop = $("inbox-log").scrollHeight;
+    if (s.done) {
+      source.close();
+      inboxFollow = null;
+      loadInbox();
+    }
+  };
+  source.onerror = () => {
+    source.close();
+    inboxFollow = null;
+    setTimeout(loadInbox, 2000);   // the turn goes on on the server; look again
+  };
+}
+
+async function sendInbox(e) {
+  e.preventDefault();
+  stopDictation();
+  const text = $("inbox-input").value.trim();
+  if (!inboxOpen || !text) return;
+  $("inbox-send").disabled = true;
+  try {
+    await post("/api/inbox", { message: text });
+    $("inbox-input").value = "";
+    await loadInbox();
+    followInbox();
+  } catch (err) {
+    alert(`not sent: ${err.message}`);
+    $("inbox-send").disabled = false;
+  }
+}
+
+async function applyDecision(d, button) {
+  // the button is the decision: no dialog (the issue, the command and the reason are on screen); one press only
+  if (button) button.disabled = true;
+  try {
+    const r = await post("/api/inbox/apply", { decision: d.id });
+    toast(r.to ? `${r.issue}: status:${r.from} → status:${r.to}` : `${r.issue}: applied ${r.done}`);
+  } catch (err) {
+    alert(err.message);
+  }
+  loadInbox();
+}
+
+async function applyAll(count, button) {
+  if (!confirm(`Apply all ${count} decisions? Each goes to its issue as if you applied it there.`)) return;
+  if (button) button.disabled = true;
+  try {
+    const r = await post("/api/inbox/apply-all");
+    const refused = r.results.filter((x) => x.status !== "applied");
+    toast(`applied ${r.results.length - refused.length} of ${r.results.length}`);
+    if (refused.length) alert(refused.map((x) => `${x.issue}: ${x.reason}`).join("\n"));
+  } catch (err) {
+    alert(err.message);
+  }
+  loadInbox();
+}
+
+$("inbox-open").addEventListener("click", openInbox);
+$("inbox-form").addEventListener("submit", sendInbox);
+$("inbox-input").addEventListener("keydown", (e) => {
+  // as in the issue chat: Enter sends, Shift+Enter adds a line; a touch keyboard sends with the button
+  if (e.key !== "Enter" || e.shiftKey || e.isComposing || matchMedia("(pointer: coarse)").matches) return;
+  e.preventDefault();
+  if (!$("inbox-send").disabled) sendInbox(e);
+});
+$("inbox-close").addEventListener("click", closeInbox);
+$("inbox-new").addEventListener("click", async () => {
+  if (!confirm("Start the inbox chat over? The old one is kept on the server.")) return;
+  try { await post("/api/inbox/new"); } catch (err) { alert(err.message); }
+  loadInbox();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("inbox").hidden) closeInbox(); });
+document.addEventListener("click", (e) => {
+  if ($("inbox").hidden) return;
+  const path = e.composedPath();
+  if (path.includes($("inbox")) || path.includes($("inbox-open"))) return;
+  closeInbox();
+});
+if (location.hash === "#inbox") openInbox();
 
 // ---- a new idea (ADR-061): Daniel's title and description become an issue in status:idea
 
@@ -1004,3 +1213,4 @@ function addDictation(inputId) {
 
 addDictation("chat-input");
 addDictation("draft-input");
+addDictation("inbox-input");

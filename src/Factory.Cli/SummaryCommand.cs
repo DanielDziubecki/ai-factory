@@ -10,7 +10,7 @@ namespace Factory.Cli;
 /// <summary>
 /// factory summary [--hours 24] [--notify] [--root DIR]
 /// What the factory did lately, from events.jsonl: runs per outcome, the estimated cost, and the
-/// runs that needed a human. --notify sends it as a normal-priority notification (the daily
+/// runs that needed a human, after the panel's brief on what needs Daniel now (ADR-080). --notify sends it as a normal-priority notification (the daily
 /// summary of ADR-021; schedule it with a systemd timer or cron, docs/SETUP.md).
 /// </summary>
 public static class SummaryCommand
@@ -25,6 +25,12 @@ public static class SummaryCommand
         var products = Products(o.GetValueOrDefault("root", Directory.GetCurrentDirectory()));
 
         var sb = new StringBuilder();
+        // ADR-080: the panel's brief on what needs Daniel, first: the same one the page shows
+        foreach (var line in Factory.Core.Chat.InboxBriefView.Lines(new Factory.Core.Chat.InboxBriefStore(FactoryState.InboxBriefPath()).Load(), DateTimeOffset.UtcNow))
+        {
+            sb.AppendLine(line);
+        }
+
         sb.AppendLine(CultureInfo.InvariantCulture, $"Last {hours} h: {runs.Count} run(s).");
         foreach (var group in runs.GroupBy(e => e["outcome"]?.ToString() ?? "?").OrderBy(g => g.Key, StringComparer.Ordinal))
         {

@@ -14,7 +14,7 @@
 | Deploy step (`factory deploy`) | VPS, beside the tick's stages, outside every sandbox; the smoke tests in the product's sandbox | After a merge: Railway staging, smoke tests, production, health; a failure opens a bug and rolls production back (ADR-062) |
 | Risk classifier | VPS, called from CI and the merge stage | Deterministic tier from the diff (`factory risk`, src/Factory.Core/Risk) |
 | Judge (`factory judge`) and factory-ops (`factory ops`) | VPS, outside every sandbox; the role in a borrowed sandbox with read-only tools | Daily, code finds recurring friction in events.jsonl and files one `friction` issue per finding in this repo (found by its marker, not the label); factory-ops proposes a fix as a draft `[risk:high]` PR, never a brake, answer keys before ready; only Daniel merges (ADR-057) |
-| Notifier (`INotifier`, ADR-021) | ntfy.sh, random topic | Push `needs-human`, escalations and budget stops to the phone with a short diagnosis and a link; a daily summary |
+| Notifier (`INotifier`, ADR-021) | ntfy.sh, random topic | Push `needs-human`, escalations and budget stops to the phone with a short diagnosis and a link; a daily summary that starts with the panel's brief on what needs Daniel (ADR-080) |
 | Observability stack | VPS, Docker Compose | OpenTelemetry Collector → Grafana (Tempo traces, Prometheus/Mimir metrics, Loki logs); Langfuse Cloud for LLM calls, through a collector that holds its keys (ADR-015) |
 | Error tracking | VPS (GlitchTip) or Sentry SaaS | Production errors with fingerprints → production intake |
 | herdr | VPS | Human view into live agent terminals when something is stuck |
@@ -292,6 +292,12 @@ Or in `factory ui` (ADR-054): "Talk it through" opens a chat with the `issue_cha
 its own worktree, the issue, its PR and its events assembled by the executor and gated by Jev), which ends
 a decision with one proposed command; Apply runs it through the same `CommandHandler` as `human` from the
 panel, and the factory comments `## Decided in the factory panel` with the command and its reason.
+Several waits at once (ADR-080): the panel heads "Waits for you" with a brief from the `inbox_brief` role,
+at most five sentences across the products on what needs Daniel, ordered by what unblocks the most work and
+cached per set of waits (`inbox/brief.json`; the daily summary sends the same one). "📥 Inbox" opens one chat
+with the `inbox_chat` role about every wait (no tools; each issue's title, the page's sentence and its newest
+comments, gated by Jev), which may propose several decisions, one per issue; each Apply, and Apply all, runs
+through the issue chat's path above, issue by issue.
 A command on the factory's own PR (branch `factory/N-…` in the repo, not a fork) applies to issue N,
 and the factory replies on the PR with the outcome (ADR-039).
 A command that moved a label wakes the tick at once in the background, so the next stage starts
@@ -327,6 +333,7 @@ command posted while one runs and another waits cancels the waiting one.
 | --- | --- |
 | All of it in one place, and pause, run now, stop | `factory ui` on the VPS through an SSH tunnel or the tailnet (ADR-043, ADR-049; every product, with a switcher, ADR-060) |
 | What does this issue need from me, and what do I decide? | `factory ui`: Talk it through, then Apply (ADR-054) |
+| What needs me across the products, and can I decide several at once? | `factory ui`: the brief above "Waits for you", and "📥 Inbox": one chat, an Apply per decision and Apply all (ADR-080) |
 | I want to speak instead of type | 🎤 beside each chat's box: the browser transcribes into the box, you send (ADR-065) |
 | I have a new idea for a product | `factory ui`: New idea opens the agent; Accept sends the draft to refinement (ADR-064). "Write it yourself" opens the plain form: planned, critiqued, then `/approve` (ADR-061) |
 | What is happening right now? | GitHub Projects board grouped by `status:*` |
