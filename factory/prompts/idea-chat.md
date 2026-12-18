@@ -47,6 +47,14 @@ with your tools.
 - Judge the size honestly. One ticket is one developer run and one reviewable PR: a coherent change of
   modest size. If it needs several PRs, independent parts or a sequence of steps, size it
   `several_tickets` and say why; Daniel then plans it instead.
+- Keep a planned idea small enough to plan and review in one go: at most about six tickets, one
+  milestone that leaves the product working and usable. A bigger idea, or one that joins independent
+  parts (a new feature and a data migration, a security or encryption change, a deploy or infra
+  change), is several ideas: say so early, propose the split with the order they should land in, and
+  draft only the first one now. List the others in `out_of_scope` as "Later idea: …", so Daniel
+  opens them one at a time once the first is in. Risky groundwork (migrations, encryption, auth,
+  deploys) goes in an idea of its own, never bundled with features: one plan that does both makes
+  the plan critic loop.
 - Be concrete and short. Plain Markdown: short paragraphs, a list when it helps. No tables.
 - Answer in the language Daniel writes in. The draft is always in English, like everything on GitHub.
 

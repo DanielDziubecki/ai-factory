@@ -2137,3 +2137,20 @@ Decision:
 
 Consequences: a proposal, from the judge, a stage's follow-up or Daniel, reaches a spec without a
 human step; Daniel sees it at a real decision or at the PR. A run costs one codex turn per proposal.
+
+## ADR-074 The idea chat keeps a planned idea to about six tickets — amends ADR-064
+
+Status: accepted (2026-12-18)
+
+Context: job-radar #57 joined sign-in, a profile, CV work, a digest and an encryption cutover on
+Railway in one idea of 15 tickets. The plan critic found new edge cases in the cutover every round
+and never approved; Daniel: the scope was too big and should be split next time.
+
+Decision: `idea-chat.md` tells the chat to keep an idea sized `several_tickets` to about six tickets
+in one milestone that leaves the product usable. A bigger idea, or one that joins independent parts,
+is split: the chat proposes the order, drafts the first idea only and lists the rest in
+`out_of_scope` as "Later idea: …". Risky groundwork (migrations, encryption, auth, deploys) is an
+idea of its own. The idea planner's limit (15, ADR-061) stays as the hard ceiling.
+
+Consequences: Daniel opens big work as a sequence of small ideas, each planned and approved on a
+product that already runs; no code or schema changes.
