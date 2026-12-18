@@ -7,8 +7,9 @@
 # For the whole VPS:  install, lockdown, denied, unlock
 # For one product:    create, provision, files, repos, shell, snapshot, restore, status
 # A new product: products/<product>/sandbox.env (see products/README.md), then install (once),
-# create, provision, the agent's logins, repos, lockdown. Every command checks before it
-# changes anything, so running it again is safe.
+# create, provision, the agent's logins, repos, lockdown (once lockdown has run, provision works
+# through the proxy, ADR-068). Every command checks before it changes anything, so running it
+# again is safe.
 #
 # Inside, agents run as the user "agent", without sudo. Its logins (Claude, ChatGPT in Pi,
 # GitHub) are its own; never copy dev's into it.
@@ -24,6 +25,8 @@ AGENT="agent"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 BASE_ALLOWLIST="$ROOT/factory/sandbox/allowlist.txt"
+# the installers' hosts, allowed only while provision runs on a locked network (ADR-068)
+PROVISION_ALLOWLIST="$ROOT/factory/sandbox/provision-allowlist.txt"
 PRODUCTS="$ROOT/products"
 # what the agent gets of the factory: only what its own setup needs, owned by root
 FACTORY_INSIDE=/opt/factory
@@ -91,9 +94,10 @@ load_product() {
 
 # The base allowlist plus every product's additions, one checked host per line. The proxy reads
 # each line as a regular expression, so anything but a plain host name is refused here.
-allowlist() {
+# Plain host names from the given allowlist files, sorted, once each; comments and blank lines skipped.
+read_hosts() {
     local file host
-    for file in "$BASE_ALLOWLIST" "$PRODUCTS"/*/allowlist.txt; do
+    for file in "$@"; do
         [ -f "$file" ] || continue
         while read -r host || [ -n "$host" ]; do
             [[ "$host" =~ ^[[:space:]]*(#|$) ]] && continue
@@ -104,6 +108,10 @@ allowlist() {
         done < "$file"
     done | sort -u
 }
+allowlist() { read_hosts "$BASE_ALLOWLIST" "$PRODUCTS"/*/allowlist.txt; }
+
+# The proxy's filter: one exact host per line becomes ^host$, with its dots escaped.
+write_filter() { sed -E 's/\./\\./g; s/^/^/; s/$/$/' <<<"$1" > "$PROXY_FILTER"; }
 
 # Whole GiB from a size like 80GiB; fails for anything else.
 gib() { [[ "$1" =~ ^([0-9]+)GiB$ ]] && echo "${BASH_REMATCH[1]}"; }
@@ -316,14 +324,55 @@ cmd_create() {
 }
 
 # Waits until the sandbox can reach GitHub over HTTPS, or explains why it can't. Bash's own
-# /dev/tcp needs no curl, which a fresh image may not have yet.
+# /dev/tcp needs no curl, which a fresh image may not have yet. On a locked network (a proxy given)
+# the sandbox can reach only the proxy, so that is what it waits for.
 wait_for_internet() {
+    local proxy=${1:-} target="github.com/443"
+    if [ -n "$proxy" ]; then target="$(bridge_ip)/$PROXY_PORT"; fi
     for _ in $(seq 1 30); do
-        inside 'timeout 5 bash -c "exec 3<>/dev/tcp/github.com/443" 2>/dev/null' && return 0
+        inside "timeout 5 bash -c 'exec 3<>/dev/tcp/$target' 2>/dev/null" && return 0
         sleep 2
     done
+    if [ -n "$proxy" ]; then
+        fail "the sandbox can't reach the proxy at ${target/\//:}. Check: incus list (does $NAME have an address?),
+then systemctl status tinyproxy, and run lockdown again."
+    fi
     fail "the sandbox can't reach github.com:443. Check: incus list (does $NAME have an address?),
 then the firewall rules from 'install' (sudo ufw status verbose) and Docker's (sudo iptables -L DOCKER-USER)."
+}
+
+# True once lockdown has put the ACL on the sandbox network.
+locked() { [ "$(incus network get "$BRIDGE" security.acls 2>/dev/null)" = "$ACL" ]; }
+
+# ADR-068: on a locked network, provision goes through the proxy. The installers' hosts
+# (factory/sandbox/provision-allowlist.txt) join the proxy's filter only while it runs: every
+# exit, failed or not, puts the filter back to the allowlist alone. The proxy serves every
+# sandbox, so for those minutes the others may reach the installers' hosts too; nothing else.
+open_installers() {
+    local hosts extra
+    hosts="$(allowlist)" || exit 1
+    extra="$(read_hosts "$PROVISION_ALLOWLIST")" || exit 1
+    [ -n "$extra" ] || fail "no hosts in $PROVISION_ALLOWLIST"
+    say "the sandbox network is locked: provisioning through the proxy, with the installers' $(grep -c . <<<"$extra") hosts allowed until it ends"
+    trap close_installers EXIT
+    write_filter "$(sort -u <<<"$hosts"$'\n'"$extra")"
+    systemctl restart tinyproxy
+}
+
+close_installers() {
+    trap - EXIT
+    local hosts
+    if ! hosts="$(allowlist)"; then
+        echo "couldn't read the allowlist, so the installers' hosts may still be allowed: run lockdown" >&2
+        return 1
+    fi
+    write_filter "$hosts"
+    if systemctl restart tinyproxy; then
+        echo "  the proxy allows the allowlist alone again"
+    else
+        echo "tinyproxy didn't restart, so the installers' hosts may still be allowed: run lockdown" >&2
+        return 1
+    fi
 }
 
 # Everything inside, built by the same sections as the VPS (scripts/vps-setup.sh) for the user
@@ -331,8 +380,15 @@ then the firewall rules from 'install' (sudo ufw status verbose) and Docker's (s
 # after the agent's own GitHub login.
 cmd_provision() {
     ours || fail "run create first"
+    local proxy=""
+    if locked; then
+        proxy="http://$(bridge_ip):$PROXY_PORT"
+        open_installers
+        say "proxy settings inside $NAME"
+        proxy_inside "$proxy"
+    fi
     say "waiting for the sandbox's network"
-    wait_for_internet
+    wait_for_internet "$proxy"
     say "base packages inside"
     inside 'export DEBIAN_FRONTEND=noninteractive; apt-get update -q && apt-get install -y -q git make curl ca-certificates tmux gh sudo python3'
     incus file push --uid 0 --gid 0 "$HERE/vps-setup.sh" "$NAME/root/vps-setup.sh"
@@ -346,6 +402,14 @@ cmd_provision() {
     inside "systemctl restart docker"
     say "the factory's setup files in $FACTORY_INSIDE (owned by root; the agent can read, not change)"
     push_factory_files
+    if [ -n "$proxy" ]; then
+        # again, now that Docker and the agent exist; then the proof lockdown gives
+        say "proxy settings inside $NAME, for Docker and $AGENT"
+        proxy_inside "$proxy"
+        close_installers
+        say "self-test in $NAME"
+        selftest "$proxy"
+    fi
     local snapshots
     snapshots="$(incus snapshot list "$NAME" --format csv)" || fail "couldn't list $NAME's snapshots"
     if ! grep -q '^clean,' <<<"$snapshots"; then
@@ -354,7 +418,11 @@ cmd_provision() {
     fi
     say "done. Next, as $AGENT inside (sudo bash scripts/sandbox.sh shell $NAME):"
     echo "  bash $FACTORY_INSIDE/scripts/logins.sh && bash $FACTORY_INSIDE/scripts/pi-setup.sh install"
-    echo "then: sudo bash scripts/sandbox.sh repos $NAME, and lockdown"
+    if [ -n "$proxy" ]; then
+        echo "then: sudo bash scripts/sandbox.sh repos $NAME (the network is already locked, and $NAME passed its self-test)"
+    else
+        echo "then: sudo bash scripts/sandbox.sh repos $NAME, and lockdown"
+    fi
 }
 
 # The factory's setup files inside, owned by root in root's folders, so the agent can read them
@@ -492,8 +560,7 @@ cmd_lockdown() {
         DEBIAN_FRONTEND=noninteractive apt-get install -y -q tinyproxy
     fi
     say "proxy on $ip:$PROXY_PORT, allowing $(grep -c . <<<"$hosts") hosts"
-    # one exact host per line becomes ^host$, with its dots escaped
-    sed -E 's/\./\\./g; s/^/^/; s/$/$/' <<<"$hosts" > "$PROXY_FILTER"
+    write_filter "$hosts"
     [ -f "$PROXY_CONF.orig" ] || cp "$PROXY_CONF" "$PROXY_CONF.orig"
     # a host:port with nothing else, so it can't add lines to the config
     if [ -n "${SANDBOX_UPSTREAM:-}" ] && ! [[ "$SANDBOX_UPSTREAM" =~ ^[A-Za-z0-9.-]+:[0-9]+$ ]]; then
@@ -682,7 +749,7 @@ Stop the ones you aren't maintaining (incus stop <name>), or run with CONFIRM_UN
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 
 need_root
-[ $# -ge 1 ] || { sed -n '2,14p' "$0"; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,15p' "$0"; exit 2; }
 command="$1"; shift
 case "$command" in
     install|lockdown|denied|unlock) "cmd_$command" "$@" ;;

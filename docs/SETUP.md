@@ -252,7 +252,9 @@ proxy on the VPS checks each host name, and an Incus ACL rejects anything that d
 the proxy. Any line that isn't a plain host name stops `lockdown` before it changes anything.
 It ends with a self-test in each sandbox; if a line says FAIL, send it.
 
-Run `lockdown` again after any allowlist change and after creating a new product's sandbox.
+Run `lockdown` again after any allowlist change. A new product's sandbox needs no `unlock`: once
+the network is locked, `provision` goes through the proxy and allows the installers' hosts
+(`factory/sandbox/provision-allowlist.txt`) only while it runs, then runs the self-test (ADR-068).
 After real work, see what was refused:
 
 ```bash
@@ -260,16 +262,17 @@ sudo bash scripts/sandbox.sh denied
 ```
 
 Each host there is either something real work needs (add it in a PR, with the reason, then
-`lockdown`) or something an agent shouldn't have tried. Installer sites (dot.net, NodeSource,
-Claude's downloads, Herdr) aren't on the list, so re-provisioning means:
+`lockdown`) or something an agent shouldn't have tried. `status` says whether the network is locked
+down. If an installer moves to a host that isn't in `provision-allowlist.txt`, provision fails on
+it: add the host there in a PR.
+
+Maintenance that needs a direct connection still has `unlock`:
 
 ```bash
 sudo CONFIRM_UNLOCK=yes bash scripts/sandbox.sh unlock
 ```
 
-then `provision <product>`, then `lockdown`. `status` says whether the network is locked down.
-
-`unlock` opens **every** running sandbox at once, to the internet and to each other (Incus 6.0
+It opens **every** running sandbox at once, to the internet and to each other (Incus 6.0
 puts the ACL on the shared network). So it refuses while more than one instance is running: stop
 the others first (`incus stop <name>`), or add `CONFIRM_UNLOCK_ALL=yes` if you mean it. After
 `restore`, run `lockdown` again: a snapshot taken before it has no proxy settings.
