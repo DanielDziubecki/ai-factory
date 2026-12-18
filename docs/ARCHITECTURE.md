@@ -327,6 +327,7 @@ command posted while one runs and another waits cancels the waiting one.
 | --- | --- |
 | All of it in one place, and pause, run now, stop | `factory ui` on the VPS through an SSH tunnel or the tailnet (ADR-043, ADR-049; every product, with a switcher, ADR-060) |
 | What does this issue need from me, and what do I decide? | `factory ui`: Talk it through, then Apply (ADR-054) |
+| I want to speak instead of type | 🎤 beside each chat's box: the browser transcribes into the box, you send (ADR-065) |
 | I have a new idea for a product | `factory ui`: New idea opens the agent; Accept sends the draft to refinement (ADR-064). "Write it yourself" opens the plain form: planned, critiqued, then `/approve` (ADR-061) |
 | What is happening right now? | GitHub Projects board grouped by `status:*` |
 | What is the agent doing this minute? | `factory watch` on the VPS (Pi's events per run, live) |
