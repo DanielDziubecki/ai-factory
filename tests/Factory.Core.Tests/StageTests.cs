@@ -300,6 +300,9 @@ public sealed class StageTests : IDisposable
         /// <summary>Pi's stdout instead of a generated answer, e.g. a fixture of a provider error.</summary>
         public string? Stdout { get; init; }
 
+        /// <summary>Pi's stdout for the first call only, e.g. a provider's usage limit before its fallback answers.</summary>
+        public string? FirstStdout { get; init; }
+
         /// <summary>Throws as Process.Start does when Linux refuses the command line (E2BIG).</summary>
         public bool CantStart { get; init; }
 
@@ -325,7 +328,7 @@ public sealed class StageTests : IDisposable
                     stopReason = "stop",
                 },
             });
-            return Task.FromResult(new AgentResult(TimeOut ? 124 : 0, Stdout ?? line + "\n", "", TimeOut, TimeSpan.FromSeconds(3)));
+            return Task.FromResult(new AgentResult(TimeOut ? 124 : 0, (Calls.Count == 1 ? FirstStdout : null) ?? Stdout ?? line + "\n", "", TimeOut, TimeSpan.FromSeconds(3)));
         }
 
         public List<IReadOnlyList<string>> ListCalls { get; } = [];
@@ -337,11 +340,11 @@ public sealed class StageTests : IDisposable
         }
     }
 
-    private (StageRunner Runner, EventLog Events) Runner(FakeRunner fake)
+    private (StageRunner Runner, EventLog Events) Runner(FakeRunner fake, ModelsConfig? models = null)
     {
         var events = new EventLog(Path.Combine(_tmp, "events.jsonl"));
         var runner = new StageRunner(Paths,
-            ModelsConfig.Load(Path.Combine(Paths.Config, "models.yml")),
+            models ?? ModelsConfig.Load(Path.Combine(Paths.Config, "models.yml")),
             BudgetsConfig.Load(Path.Combine(Paths.Config, "budgets.yml")),
             Schemas, fake, events);
         return (runner, events);
@@ -676,5 +679,99 @@ public sealed class StageTests : IDisposable
         File.WriteAllText(Path.Combine(root, "products", "shop", "sandbox.env"), "REPOS=x/y;touch /tmp/pwned\n");
         Assert.Throws<FormatException>(() => ProductRegistration.Load(FactoryPaths.Discover(root), "shop"));
         Assert.Throws<ArgumentException>(() => ProductRegistration.Load(FactoryPaths.Discover(root), "../x"));
+    }
+
+    // ---------- the fallback provider (ADR-085) ----------
+
+    private static string UsageLimit() => JsonSerializer.Serialize(new
+    {
+        type = "message_end",
+        message = new { role = "assistant", content = Array.Empty<object>(), stopReason = "error", errorMessage = "Codex error: The usage limit has been reached", provider = "openai-codex", model = "gpt-6.2-sol" },
+    }) + "\n";
+
+    /// <summary>The shipped models.yml with the planner on codex, whose fallback is claude.</summary>
+    private static ModelsConfig PlannerOnCodex(string? fallback = "claude")
+    {
+        var yaml = File.ReadAllText(Path.Combine(Paths.Config, "models.yml")).Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace("  planner:       {provider: claude,", "  planner:       {provider: codex, ", StringComparison.Ordinal);
+        if (fallback is null)
+        {
+            yaml = yaml.Replace("    fallback: claude ", "    # no fallback ", StringComparison.Ordinal);
+        }
+
+        return ModelsConfig.Parse(yaml);
+    }
+
+    [Fact]
+    public async Task A_usage_limit_moves_the_run_to_the_fallback_and_records_it()
+    {
+        var fake = new FakeRunner(ValidPlan) { FirstStdout = UsageLimit() };
+        var (runner, events) = Runner(fake, PlannerOnCodex());
+
+        var result = await runner.RunAsync(Planner(), CancellationToken.None);
+
+        Assert.Equal(StageOutcome.Done, result.Outcome);
+        Assert.Equal("openai-codex", result.FallbackFrom);
+        Assert.Equal(2, fake.Calls.Count);
+        Assert.Contains("openai-codex/gpt-6.2-sol", fake.Calls[0].PiArguments);
+        Assert.Contains("claude-code/claude-opus-5-5", fake.Calls[1].PiArguments);
+        var e = OnlyEvent(events);   // one event for the run, valid against event.schema.json
+        Assert.Equal("claude-code", e["family"]!.GetValue<string>());
+        Assert.Equal("openai-codex", e["fallback_from"]!.GetValue<string>());
+        Assert.Equal(1, e["attempt"]!.GetValue<int>());   // the limit took no attempt
+    }
+
+    [Fact]
+    public async Task Without_a_fallback_or_on_another_error_the_run_stops_as_before()
+    {
+        var plain = new FakeRunner(ValidPlan) { FirstStdout = UsageLimit() };
+        var result = await Runner(plain, PlannerOnCodex(fallback: null)).Runner.RunAsync(Planner(), CancellationToken.None);
+        Assert.Equal(StageOutcome.NeedsHuman, result.Outcome);
+        Assert.Null(result.FallbackFrom);
+        Assert.Single(plain.Calls);
+
+        var other = new FakeRunner(ValidPlan) { FirstStdout = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "pi", "claude-error.jsonl")) };
+        var again = await Runner(other, PlannerOnCodex()).Runner.RunAsync(Planner(), CancellationToken.None);
+        Assert.Equal(StageOutcome.NeedsHuman, again.Outcome);   // not a usage limit: no fallback
+        Assert.Single(other.Calls);
+    }
+
+    [Fact]
+    public async Task The_fallback_hitting_its_limit_too_stops_the_run()
+    {
+        var fake = new FakeRunner(ValidPlan) { Stdout = UsageLimit() };
+        var (runner, events) = Runner(fake, PlannerOnCodex());
+
+        var result = await runner.RunAsync(Planner(), CancellationToken.None);
+
+        Assert.Equal(StageOutcome.NeedsHuman, result.Outcome);
+        Assert.Equal(2, fake.Calls.Count);   // one switch, never a loop
+        Assert.Equal("openai-codex", OnlyEvent(events)["fallback_from"]!.GetValue<string>());
+        Assert.True(Tick.IsThrottledError(result.Error));   // so the tick waits and tries again later (ADR-038)
+    }
+
+    [Theory]
+    [InlineData("codex", "self")]
+    [InlineData("nowhere", "unknown")]
+    [InlineData("claude", "chain")]
+    public void A_fallback_must_be_another_provider_without_one_of_its_own(string fallback, string why)
+    {
+        var yaml = File.ReadAllText(Path.Combine(Paths.Config, "models.yml")).Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace("    fallback: claude ", $"    fallback: {fallback} ", StringComparison.Ordinal);
+        if (why == "chain")
+        {
+            yaml = yaml.Replace("    model: claude-opus-5-5 ", "    fallback: codex\n    model: claude-opus-5-5 ", StringComparison.Ordinal);
+        }
+
+        var ex = Assert.Throws<FormatException>(() => ModelsConfig.Parse(yaml));
+        Assert.Contains("falls back to", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_shipped_judges_fall_back_to_claude_and_the_authors_to_nothing()
+    {
+        var models = ModelsConfig.Load(Path.Combine(Paths.Config, "models.yml"));
+        Assert.Equal("claude", models.Providers["codex"].Fallback);
+        Assert.Null(models.Providers["claude"].Fallback);
     }
 }

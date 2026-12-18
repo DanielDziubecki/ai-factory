@@ -300,6 +300,7 @@ public sealed class ReviewRun(IssueStage stage, IGh gh, EventLog events, string 
                 Actor = request.Role,
                 Outcome = Approve,
                 HeadSha = pr.HeadSha,   // the commit this review read: the merge gate merges only it (ADR-035)
+                FallbackFrom = result.FallbackFrom,   // ADR-085: reviewed by the author's family, so it never merges by itself
                 TraceId = result.TraceId,
             });
         }

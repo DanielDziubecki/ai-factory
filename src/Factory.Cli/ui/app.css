@@ -287,3 +287,8 @@ select { font: inherit; min-height: 40px; padding: 4px 8px; border-radius: 8px; 
   .m-row, .m-bar-row { grid-template-columns: 1fr auto; }
   .m-row .m-chart, .m-bar-row .m-chart { grid-column: 1 / -1; grid-row: 2; }
 }
+
+/* why the free slots stay free (ADR-085) */
+.idle-why { color: var(--muted); font-size: 14px; }
+.idle-why li { overflow-wrap: anywhere; }
+.idle-why li.lead { color: var(--ink); font-weight: 600; list-style: none; margin-left: -18px; }

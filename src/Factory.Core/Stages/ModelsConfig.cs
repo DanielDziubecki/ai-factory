@@ -131,6 +131,12 @@ public sealed class ModelsConfig
             {
                 throw new FormatException($"models.yml: provider {name} has extension '{relative}'; use an absolute path inside the sandbox");
             }
+
+            if (provider.Fallback is { } fallback
+                && (fallback == name || !config.Providers.TryGetValue(fallback, out var other) || other.Fallback is not null))
+            {
+                throw new FormatException($"models.yml: provider {name} falls back to '{fallback}', which must be another provider without a fallback of its own");
+            }
         }
 
         return config;
@@ -236,6 +242,13 @@ public sealed class ProviderConfig
 {
     public string Provider { get; init; } = "";
     public string? Model { get; init; }
+
+    /// <summary>
+    /// Another provider in models.yml a run switches to when this one answers with its usage or rate
+    /// limit (ADR-085): the run is recorded with the fallback's family and `fallback_from`, so an
+    /// approval given on it never merges by itself. null: the run fails and the tick waits (ADR-038).
+    /// </summary>
+    public string? Fallback { get; init; }
 
     /// <summary>
     /// Extension files Pi must load for this provider, as absolute paths inside the sandbox. The

@@ -30,6 +30,7 @@ providers:
   codex:
     provider: openai-codex       # ChatGPT login, ChatGPT subscription
     model: gpt-6.2-sol           # seen in the Pi trial
+    fallback: claude             # its usage limit hit: the run goes on with Claude, recorded as fallback_from; an approval on it never merges by itself (ADR-085)
 
 # Per role: the provider, the prompt in factory/prompts, the output schema in factory/schemas,
 # the key of its timeout in budgets.yml, and its input: `plan` (the product repo's
