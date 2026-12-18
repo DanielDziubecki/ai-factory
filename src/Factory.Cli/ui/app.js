@@ -519,6 +519,7 @@ function openChat(product, issue, title) {
 }
 
 function closeChat() {
+  stopDictation();
   chatIssue = 0;
   chatProduct = "";
   if (chatFollow) { chatFollow.close(); chatFollow = null; }
@@ -616,6 +617,7 @@ function follow(product, issue) {
 
 async function sendChat(e) {
   e.preventDefault();
+  stopDictation();
   const issue = chatIssue;
   const product = chatProduct;
   const text = $("chat-input").value.trim();
@@ -776,6 +778,7 @@ function openDraft(product) {
 }
 
 function closeDraft() {
+  stopDictation();
   draftProduct = "";
   draftOpened = null;
   if (draftFollow) { draftFollow.close(); draftFollow = null; }
@@ -886,6 +889,7 @@ function followDraft(product) {
 
 async function sendDraft(e) {
   e.preventDefault();
+  stopDictation();
   const product = draftProduct;
   const text = $("draft-input").value.trim();
   if (!product || !text) return;
@@ -946,3 +950,57 @@ document.addEventListener("click", (e) => {
   const m = /^#draft-([a-z][a-z0-9-]{1,30})$/.exec(location.hash);
   if (m) openDraft(m[1]);
 }
+
+// ---- dictation (ADR-065): a 🎤 button beside each chat's box. The browser's own speech recognition turns
+// Daniel's voice into text in the box, where he reads and edits it before he sends; the server only ever
+// gets the text, by the same path as typed text. No recognition in this browser: no button.
+const SpeechRecognitionApi = window.SpeechRecognition || window.webkitSpeechRecognition;
+var dictation = null;   // { rec, button }: one at a time (var: closeChat may run before this line)
+
+function stopDictation() {
+  if (!dictation) return;
+  const { rec, button } = dictation;
+  dictation = null;
+  rec.onresult = null;   // a late result must not refill a box that was just sent and cleared
+  rec.abort();
+  button.classList.remove("on");
+  button.setAttribute("aria-pressed", "false");
+}
+
+function startDictation(input, button) {
+  stopDictation();
+  const rec = new SpeechRecognitionApi();
+  rec.lang = navigator.language || "pl-PL";
+  rec.interimResults = true;
+  rec.continuous = true;
+  const base = input.value && !/\s$/.test(input.value) ? input.value + " " : input.value;
+  rec.onresult = (e) => {
+    let text = "";
+    for (const r of e.results) text += r[0].transcript;
+    input.value = (base + text).slice(0, input.maxLength > 0 ? input.maxLength : undefined);
+  };
+  rec.onerror = (e) => {
+    if (e.error === "not-allowed" || e.error === "service-not-allowed") toast("dictation: the browser has no microphone permission for this page");
+    else if (e.error !== "aborted" && e.error !== "no-speech") toast(`dictation stopped: ${e.error}`);
+  };
+  rec.onend = () => { if (dictation && dictation.rec === rec) stopDictation(); };
+  dictation = { rec, button };
+  button.classList.add("on");
+  button.setAttribute("aria-pressed", "true");
+  try { rec.start(); } catch (err) { stopDictation(); toast(`dictation: ${err.message}`); }
+  input.focus();
+}
+
+function addDictation(inputId) {
+  if (!SpeechRecognitionApi) return;
+  const input = $(inputId);
+  const button = el("button", { type: "button", class: "mic big", title: "dictate: speak, then read and send", "aria-label": "Dictate", "aria-pressed": "false" }, "🎤");
+  button.addEventListener("click", () => {
+    if (dictation && dictation.button === button) stopDictation();
+    else startDictation(input, button);
+  });
+  input.after(button);
+}
+
+addDictation("chat-input");
+addDictation("draft-input");

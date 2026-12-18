@@ -244,3 +244,9 @@ select { font: inherit; min-height: 40px; padding: 4px 8px; border-radius: 8px; 
 .draft-card pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.45 var(--mono); max-height: 45vh; overflow-y: auto;
   margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); }
 .draft-card { align-self: stretch; max-width: none; }
+
+/* dictation (ADR-065): the mic beside a chat's box, red while it listens */
+.mic { flex: none; }
+.mic.on { background: var(--bad); border-color: var(--bad); color: #fff; animation: mic-pulse 1.2s ease-in-out infinite; }
+@keyframes mic-pulse { 50% { opacity: .65; } }
+@media (prefers-reduced-motion: reduce) { .mic.on { animation: none; } }
