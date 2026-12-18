@@ -245,6 +245,43 @@ public sealed class PlanApprovalTests : IDisposable
     }
 
     [Fact]
+    public async Task The_plan_reviews_notes_go_into_the_tickets_they_name()
+    {
+        // ADR-075: the critic's findings on its approval are details for each ticket's spec
+        var (store, _) = Recorded();
+        Assert.True(store.SetReviewNotes("o/shop", 5, ["major: M1-T2 must page past 100 offers. Suggestion: test 101.", "minor: name the boards the same way everywhere."]));
+        var record = store.Load("o/shop", 5)!;
+        var gh = new PlanGh();
+
+        await new PlanApproval(gh, store).ApplyAsync(record, ApprovablePlan.Parse(record.Plan), CancellationToken.None);
+
+        var bodies = gh.Calls.Select((c, i) => (c, i)).Where(x => x.c[1] == "create").Select(x => gh.Stdins[x.i]!).ToList();
+        Assert.DoesNotContain("page past 100", bodies[0], StringComparison.Ordinal);
+        Assert.Contains("**From the plan review**", bodies[1], StringComparison.Ordinal);
+        Assert.Contains("- major: M1-T2 must page past 100 offers.", bodies[1], StringComparison.Ordinal);
+        Assert.All(bodies, b => Assert.Contains("name the boards the same way everywhere", b, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Only_an_approval_leaves_notes_and_a_new_plan_drops_them()
+    {
+        static JsonObject Critique(string verdict) => new()
+        {
+            ["verdict"] = verdict,
+            ["findings"] = new JsonArray(new JsonObject { ["severity"] = "major", ["issue"] = "M1-T1 skips retries.", ["suggestion"] = "Retry once." }),
+        };
+
+        Assert.Equal(["major: M1-T1 skips retries. Suggestion: Retry once."], IdeaPlan.ReviewNotes(Critique("approve")));
+        Assert.Empty(IdeaPlan.ReviewNotes(Critique("changes")));
+        Assert.Equal(["a M1-T1 b", "no key"], PlanApproval.NotesFor(["a M1-T1 b", "c M1-T12 d", "no key"], "M1-T1"));
+
+        var (store, _) = Recorded();
+        store.SetReviewNotes("o/shop", 5, ["note"]);
+        store.Create("o/shop", 5, Plans.Valid(), idea: true);
+        Assert.Empty(store.Load("o/shop", 5)!.ReviewNotes);
+    }
+
+    [Fact]
     public async Task A_ticket_body_links_its_dependencies_and_its_plan()
     {
         var (store, record) = Recorded();
