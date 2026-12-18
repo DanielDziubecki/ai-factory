@@ -34,8 +34,8 @@ per_run_usd:
   design: 3.00              # the UX designer (ADR-063)
 
 # Summed from the events' cost_usd (ADR-040); an event without one counts as 0.
-per_ticket_usd: 15.00       # all stages since the last budget stop; reached → needs-human +flag:budget-exceeded
-monthly_usd: 150.00         # all products, one UTC month; at 100% the tick starts nothing (`factory stage` by hand still runs)
+per_ticket_usd: 100.00      # all stages since the last budget stop; reached → needs-human +flag:budget-exceeded. Daniel raised it from 15 on 2026-12-18: runs go to subscriptions, so these are estimates, not bills
+monthly_usd: 1000.00       # all products, one UTC month; at 100% the tick starts nothing (`factory stage` by hand still runs). Raised from 150 on 2026-12-18, as per_ticket_usd
 monthly_alert_at: 0.8       # one push per month at this share of monthly_usd
 
 rate_limits:
