@@ -474,6 +474,8 @@ public sealed class FrictionConfigTests
         Assert.Equal("", c.Ops.HeadRepo);   // write access for now; the fork path below is the fallback
         Assert.Equal("proposed", c.Status);   // ADR-071: new friction goes to triage
         Assert.All(c.Detectors.All().Values, d => Assert.True(d!.MinCount >= 1));
+        Assert.Equal(10, c.Detectors.Metrics.MinSample);   // ADR-084: the judge reads the numbers too
+        Assert.All(c.Detectors.Metrics.Limits(), l => Assert.InRange(l.Limit, 0.01, 0.99));
     }
 
     [Theory]
@@ -485,6 +487,8 @@ public sealed class FrictionConfigTests
     [InlineData("  head_repo: \"\"", "  head_repo: \"not a repo\"")]
     [InlineData("evidence_max: 12", "evidence_max: 12\nsurprise: true")]
     [InlineData("status: proposed", "status: in-dev")]
+    [InlineData("min_sample: 10,", "min_sample: 0,")]
+    [InlineData("needs_you_above: 0.4,", "needs_you_above: 40,")]
     public void A_config_that_asks_for_less_fails_loading(string from, string to)
     {
         var yaml = Shipped().Replace("\r\n", "\n", StringComparison.Ordinal);
@@ -873,5 +877,73 @@ public sealed class FrictionReportTests
         Assert.Equal(3, lines.Count);
         Assert.Contains("factory-ops PR #77 for #5", lines[1], StringComparison.Ordinal);
         Assert.Empty(FrictionReport.SummaryLines([], "o/factory", Now.AddDays(-1)));
+    }
+
+    // ---- the numbers (ADR-084)
+
+    private static JsonObject M(double hoursAgo, int issue, string stage, string outcome, bool run = false, string? to = null, string repo = "o/shop")
+    {
+        var e = new JsonObject
+        {
+            ["id"] = $"{repo}-{issue}-{stage}-{hoursAgo}",
+            ["ts"] = (MetricNow - TimeSpan.FromHours(hoursAgo)).ToString("O"),
+            ["repo"] = repo,
+            ["issue"] = issue,
+            ["stage"] = stage,
+            ["actor"] = stage,
+            ["outcome"] = outcome,
+        };
+        if (run)
+        {
+            e["model"] = "m";
+        }
+
+        if (to is not null)
+        {
+            e["to_status"] = to;
+        }
+
+        return e;
+    }
+
+    private static readonly DateTimeOffset MetricNow = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+
+    private static MetricLimitsConfig Limits(int minSample = 3) => new() { MinSample = minSample, SpecFirstPassBelow = 0.5, FailedRunsAbove = 0.5 };
+
+    // three specs, each sent back by its critic once; one product's runs mostly crash
+    private static List<JsonObject> MetricStory() =>
+    [
+        .. Enumerable.Range(1, 3).SelectMany(i => new[]
+        {
+            M(30 - i, i, "refiner", "done", run: true),
+            M(29 - i, i, "spec_critic", "done", run: true),
+            M(29 - i, i, "spec_critic", "changes", to: "refining"),
+        }),
+        M(5, 9, "developer", Tick.Crashed, repo: "o/blog"),
+        M(4, 9, "developer", Tick.Crashed, repo: "o/blog"),
+        M(3, 9, "developer", "done", run: true, repo: "o/blog"),
+    ];
+
+    [Fact]
+    public void A_products_number_past_its_limit_is_a_finding_with_the_events_against_it()
+    {
+        var findings = Detectors.MetricLimits(MetricStory(), Limits(), MetricNow - TimeSpan.FromDays(7), MetricNow);
+
+        var spec = Assert.Single(findings, f => f.Fingerprint == "metric:spec_critic_first_pass:o/shop");
+        Assert.Equal("o/shop: specs approved first time is 0% (below 50%)", spec.Title);
+        Assert.Equal(3, spec.Count);   // the three first verdicts that asked for changes
+        Assert.All(spec.Evidence, e => Assert.Equal("changes", e.Outcome));
+        Assert.True(spec.Over);
+
+        var failed = Assert.Single(findings, f => f.Fingerprint == "metric:failed_runs:o/blog");
+        Assert.Equal(2, failed.Count);
+        Assert.Equal(2, findings.Count);   // the shop's runs don't fail; the blog has no spec verdicts
+    }
+
+    [Fact]
+    public void Too_few_items_or_a_limit_of_zero_is_no_finding()
+    {
+        Assert.Empty(Detectors.MetricLimits(MetricStory(), Limits(minSample: 4), MetricNow - TimeSpan.FromDays(7), MetricNow));
+        Assert.Empty(Detectors.MetricLimits(MetricStory(), new MetricLimitsConfig { MinSample = 1 }, MetricNow - TimeSpan.FromDays(7), MetricNow));
     }
 }

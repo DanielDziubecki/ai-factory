@@ -1180,23 +1180,86 @@ async function loadMetrics() {
   renderMetrics();
 }
 
+// higher is better for these; for the other shares, lower is better
+const METRIC_UP = new Set(["spec_critic_first_pass", "reviewer_first_pass"]);
+const SVG = "http://www.w3.org/2000/svg";
+
+function svg(tag, attrs, ...children) {
+  const node = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v !== null && v !== undefined) node.setAttribute(k, v);
+  for (const c of children.flat()) if (c) node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return node;
+}
+
+const pct = (x) => `${Math.round(x * 100)}%`;
+
+// one share as a dumbbell: the week before (hollow) to this week (filled), on a 0-100% track
+function shareRow(m, b) {
+  const W = 220, H = 22, pad = 6, x = (s) => pad + s * (W - 2 * pad);
+  const now = m.share, was = b && b.share !== null && b.share !== undefined ? b.share : null;
+  const marks = [svg("line", { class: "m-track", x1: pad, x2: W - pad, y1: H / 2, y2: H / 2 })];
+  if (was !== null) {
+    marks.push(svg("line", { class: "m-link", x1: x(was), x2: x(now), y1: H / 2, y2: H / 2 }));
+    marks.push(svg("circle", { class: "m-was", cx: x(was), cy: H / 2, r: 5 }, svg("title", {}, `week before: ${pct(was)} (n=${b.sample})`)));
+  }
+  marks.push(svg("circle", { class: "m-now", cx: x(now), cy: H / 2, r: 6 }, svg("title", {}, `this week: ${pct(now)} (n=${m.sample})`)));
+  let trend = null;
+  if (was !== null && Math.abs(now - was) >= 0.02) {
+    const better = (now > was) === METRIC_UP.has(m.key);
+    trend = el("span", { class: better ? "m-better" : "m-worse" }, `${now > was ? "▲" : "▼"} ${Math.round(Math.abs(now - was) * 100)} pts ${better ? "better" : "worse"}`);
+  }
+  return el("div", { class: "m-row", title: m.definition },
+    el("span", { class: "m-name" }, m.label),
+    svg("svg", { class: "m-chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${m.label}: ${pct(now)}${was !== null ? `, week before ${pct(was)}` : ""}` }, marks),
+    el("span", { class: "m-figure" }, el("b", {}, pct(now)), ` n=${m.sample} `, trend));
+}
+
+// a median as the headline, its p90 and the week before underneath
+function quantileTile(m, b, fmt) {
+  return el("div", { class: "m-tile", title: m.definition },
+    el("div", { class: "muted small" }, m.label),
+    el("div", { class: "m-big" }, m.p50 === null || m.p50 === undefined ? "–" : fmt(m.p50)),
+    el("div", { class: "muted small" }, `p90 ${m.p90 === null || m.p90 === undefined ? "–" : fmt(m.p90)} · n=${m.sample}`),
+    el("div", { class: "muted small" }, `week before: ${b && b.p50 !== null && b.p50 !== undefined ? fmt(b.p50) : "–"} (n=${b ? b.sample : 0})`));
+}
+
+const fmtHours = (h) => (h < 1 ? `${Math.round(h * 60)} min` : h < 48 ? `${h.toFixed(1)} h` : `${(h / 24).toFixed(1)} d`);
+
+// why stages ran again: one bar per cause by cost, the costliest first
+function rerunBars(reruns) {
+  if (!reruns.length) return el("div", { class: "empty" }, "Nothing was redone this week.");
+  const max = Math.max(...reruns.map((r) => r.cost_usd), 0.0001);
+  return el("div", { class: "m-bars" }, ...reruns.map((r) => el("div", { class: "m-bar-row", title: `${r.runs} runs, ${usd(r.cost_usd)}, ${r.hours.toFixed(1)} h` },
+    el("span", { class: "m-name" }, r.cause),
+    svg("svg", { class: "m-chart", viewBox: "0 0 220 14", role: "img", "aria-label": `${r.cause}: ${usd(r.cost_usd)}` },
+      svg("rect", { class: "m-bar", x: 0, y: 2, rx: 2, height: 10, width: Math.max(2, (r.cost_usd / max) * 220) })),
+    el("span", { class: "m-figure" }, el("b", {}, usd(r.cost_usd)), ` ${r.runs} runs · ${r.hours.toFixed(1)} h`))));
+}
+
 function renderMetrics() {
   if (!metrics) { $("metrics").replaceChildren(el("div", { class: "empty" }, "Loading…")); return; }
   // the chosen product's numbers, else the whole factory's (or the only product's)
   const scope = metrics.find((s) => s.product === productFilter) || metrics[0];
-  $("metrics-sum").textContent = `${scope.product || "whole factory"}: last 7 days, and the 7 before`;
-  const rows = scope.now.numbers.map((m, i) => {
-    const before = scope.before.numbers[i];
-    return el("div", { class: "run", title: m.definition },
+  $("metrics-sum").textContent = `${scope.product || "whole factory"}: this week against the week before`;
+  const now = Object.fromEntries(scope.now.numbers.map((m) => [m.key, m]));
+  const was = Object.fromEntries(scope.before.numbers.map((m) => [m.key, m]));
+  const shares = scope.now.numbers.filter((m) => m.share !== null && m.share !== undefined);
+  const table = el("details", { class: "m-table" }, el("summary", {}, "As a table, with definitions"),
+    ...scope.now.numbers.map((m) => el("div", { class: "run" },
       el("strong", {}, m.label), " ", m.value, " ",
-      el("span", { class: "muted" }, `(n=${m.sample}; before: ${before.value}, n=${before.sample})`),
-      el("div", { class: "muted small" }, m.definition));
-  });
-  const reruns = scope.now.reruns.length
-    ? [el("div", { class: "run" }, el("strong", {}, "Why stages ran again")),
-      ...scope.now.reruns.map((r) => el("div", { class: "run" }, `${r.cause}: ${r.runs} runs, ${usd(r.cost_usd)}, ${r.hours.toFixed(1)} h`))]
-    : [];
-  $("metrics").replaceChildren(...rows, ...reruns);
+      el("span", { class: "muted" }, `(n=${m.sample}; week before: ${was[m.key].value}, n=${was[m.key].sample})`),
+      el("div", { class: "muted small" }, m.definition))));
+  $("metrics").replaceChildren(
+    el("div", { class: "m-legend muted small" }, svg("svg", { viewBox: "0 0 14 14", class: "m-key" }, svg("circle", { class: "m-was", cx: 7, cy: 7, r: 5 })), " week before  ",
+      svg("svg", { viewBox: "0 0 14 14", class: "m-key" }, svg("circle", { class: "m-now", cx: 7, cy: 7, r: 6 })), " this week"),
+    el("div", { class: "m-rows" }, ...shares.map((m) => shareRow(m, was[m.key]))),
+    el("div", { class: "m-tiles" },
+      quantileTile(now.ticket_cost, was.ticket_cost, (x) => usd(x)),
+      quantileTile(now.ticket_time, was.ticket_time, fmtHours),
+      quantileTile(now.waited_for_you, was.waited_for_you, fmtHours)),
+    el("h3", { class: "m-h" }, "Why stages ran again, by cost"),
+    rerunBars(scope.now.reruns),
+    table);
 }
 
 $("metrics-box").addEventListener("toggle", () => { metricsAt = 0; loadMetrics(); });
