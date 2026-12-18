@@ -696,7 +696,7 @@ public sealed class DashboardTests
             E(2, "developer", Tick.Crashed, 20),
             E(3, "refiner", "done", 30, model: "m"),
         };
-        Assert.Contains("2 of the last hour's 3", Assert.Single(Overall(failing, limits: limits).Holds), StringComparison.Ordinal);
+        Assert.Contains("runs on 2 issue(s) failed or crashed in the last hour's 3", Assert.Single(Overall(failing, limits: limits).Holds), StringComparison.Ordinal);
         Assert.Empty(Overall(failing[..2], limits: limits).Holds);
     }
 

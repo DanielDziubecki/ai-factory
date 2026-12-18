@@ -54,7 +54,7 @@ rate_limits:
 circuit_breakers:
   reopen_limit: 2           # same production fingerprint reopened after N fixes → needs-human
   stage_failure_rate_1h: 0.2   # failed or crashed share of the last hour's stage runs; above it the tick pauses, one push (ADR-040)
-  min_runs_1h: 5               # judged only on at least this many runs, so one failure isn't a 100% rate
+  min_runs_1h: 10              # judged only on at least this many runs; one issue's failures count once (ADR-070). Raised from 5 on 2026-12-18
 
 stalls:                     # one push per stall: an open issue sitting in one status this long (ADR-040)
   status_hours: 12          # a status a tick role works on (refining, critique, in-dev, in-review)

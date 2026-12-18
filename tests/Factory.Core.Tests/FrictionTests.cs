@@ -140,15 +140,15 @@ public sealed class FrictionDetectorTests
     [Fact]
     public void A_breaker_episode_counts_once_however_long_it_holds()
     {
-        // budgets.yml: above 20% of at least 5 runs in the hour before a run trips the breaker
+        // budgets.yml: above 20% of at least 10 runs in the hour before a run trips the breaker; each failure on its own issue
         var events = new List<JsonObject>();
-        for (var i = 0; i < 6; i++)
+        for (var i = 0; i < 11; i++)
         {
-            events.Add(E(30 - (i * 0.1), "refiner", i < 3 ? "needs_human" : "done", "m", issue: i, error: "timed out after 1 min"));
+            events.Add(E(30 - (i * 0.1), "refiner", i < 4 ? "needs_human" : "done", "m", issue: i, error: "timed out after 1 min"));
         }
 
         events.Add(E(20, "refiner", "done", "m"));   // a quiet hour later: the episode is over
-        for (var i = 0; i < 6; i++)
+        for (var i = 0; i < 11; i++)
         {
             events.Add(E(10 - (i * 0.1), "developer", "crashed", issue: i));
         }
