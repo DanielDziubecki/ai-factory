@@ -412,7 +412,7 @@ details[open] > summary::before { transform: rotate(45deg); }
 .msg.live { border-color: var(--run); border-style: dashed; }
 .msg.live .meta::before { content: ""; flex: none; width: var(--space-sm); height: var(--space-sm); border-radius: var(--radius-pill); background: var(--run); animation: pulse 1s ease-in-out infinite; }
 .msg.live .meta { display: flex; align-items: center; gap: var(--space-sm); color: var(--run); }
-.proposal { align-self: stretch; border: 1px solid var(--accent); border-radius: var(--radius-lg); padding: var(--space-lg); background: var(--panel); box-shadow: var(--glow); }
+.proposal { align-self: stretch; overflow-wrap: anywhere; border: 1px solid var(--accent); border-radius: var(--radius-lg); padding: var(--space-lg); background: var(--panel); box-shadow: var(--glow); }
 .proposal.done { border-color: var(--ok); box-shadow: none; }
 .proposal .why { margin: var(--space-xs) 0 var(--space-sm); }
 .proposal .k { font-family: var(--font-mono); font-size: var(--font-size-micro); text-transform: uppercase; letter-spacing: .06em; color: var(--accent); }
@@ -428,9 +428,11 @@ details[open] > summary::before { transform: rotate(45deg); }
   padding: var(--space-sm) var(--space-md); border-radius: var(--radius-xl); border: 1px solid var(--edge); background: var(--bg); color: var(--ink);
 }
 .chat-form button.primary { border-radius: var(--radius-pill); }
-.mic { flex: none; width: var(--space-tap); padding: 0; border-radius: var(--radius-pill); }
+.mic { flex: none; position: relative; width: var(--space-tap); padding: 0; border-radius: var(--radius-pill); }
 .mic svg, .icon { width: var(--space-lg); height: var(--space-lg); fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.mic.on { background: var(--bad); border-color: var(--bad); color: var(--on-fill); animation: pulse 1.2s ease-in-out infinite; }
+/* dictating: the button stays opaque; only a ring outside it pulses, so its icon and fill keep their contrast */
+.mic.on { background: var(--bad); border-color: var(--bad); color: var(--on-fill); }
+.mic.on::after { content: ""; position: absolute; inset: calc(-1 * var(--space-xs)); border: 2px solid var(--bad); border-radius: var(--radius-pill); animation: pulse 1.2s ease-in-out infinite; pointer-events: none; }
 .draft-card .draft-title { display: block; margin: var(--space-xs) 0; font-size: var(--font-size-title); }
 .draft-card { align-self: stretch; }
 .draft-card .draft-body > summary { color: var(--muted); font-size: var(--font-size-small); }
@@ -482,7 +484,7 @@ details[open] > summary::before { transform: rotate(45deg); }
 
 /* reduced motion: nothing moves */
 @media (prefers-reduced-motion: reduce) {
-  .dot, .mic.on, .enter, .status.working::before, .msg.live .meta::before,
+  .dot, .mic.on::after, .enter, .status.working::before, .msg.live .meta::before,
   .chat-log > .msg:last-child, .chat-log > .proposal:last-child { animation: none; }
   .pill, .status::before, .status.idle::before, .status.paused::before, .status.blocked::before,
   button, button:active, button:hover, select, .linkbtn, details > summary::before { transition: none; }
