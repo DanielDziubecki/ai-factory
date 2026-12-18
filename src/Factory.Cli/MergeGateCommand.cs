@@ -75,7 +75,7 @@ public static class MergeGateCommand
         http.DefaultRequestHeaders.UserAgent.ParseAdd("ai-factory-merge-gate");
         var budgets = BudgetsConfig.Load(Path.Combine(paths.Config, "budgets.yml"));
         var gate = new MergeGateRun(gh, new OpenRouterJev(http, attention, key), attention, RiskRules.Load(Path.Combine(paths.Config, "risk-rules.yml")),
-            TransitionRules.Load(paths), new EventLog(FactoryState.EventsPath()), FactoryState.Notifier(http, Console.Error), tokens.Login,
+            TransitionRules.Load(paths), new EventLog(FactoryState.EventsPath()), FactoryState.Notifier(http, Console.Error, paths), tokens.Login,
             budgets.RateLimits.AutoMergesPerDay, Console.Error);
         var steps = await gate.RunAsync(repo, issues, apply, cancellationToken);
         foreach (var s in steps)

@@ -75,6 +75,8 @@ public static class UiCommand
 
         // ADR-049: `tailscale serve` proxies https://<this name> on the tailnet to the loopback port
         var tailnetHost = o.TryGetValue("tailnet-host", out var t) ? UiGuard.TailnetHost(t) : null;
+        // ADR-067: pushes about an issue open its chat here; without a tailnet name the phone can't reach the panel
+        PanelLinks.WriteHost(FactoryState.PanelHostPath(), tailnetHost);
 
         var tokens = FactoryState.GitHub()
             ?? throw new InvalidOperationException($"the UI reads the issues with the factory's GitHub token in {FactoryState.GitHubEnvPath()} (bash scripts/setup-github.sh)");

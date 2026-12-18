@@ -544,6 +544,10 @@ From now on a stage that ends in `needs-human`, an escalation posted with `--pos
 stopped by the daily limit (`budgets.yml: rate_limits.stage_runs_per_day`) send a push. Without
 the file the factory runs without pushes and says so.
 
+While the panel runs on the tailnet (`factory ui --tailnet-host`, §10), a push about an issue opens
+that issue's chat in the panel, with a **GitHub** button for the issue itself (ADR-067). The panel
+records its name in `~/.local/state/factory/panel-host`; there is nothing to set.
+
 **The brakes (ADR-040).** The tick also pushes, once each:
 - when the month's estimated spend (the events' `cost_usd`) reaches 80% of `budgets.yml
   monthly_usd`;

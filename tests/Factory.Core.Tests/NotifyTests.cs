@@ -285,6 +285,77 @@ public sealed class NotifyTests : IDisposable
             ntfy.SendAsync(new Notification("t", "b", Urgency.Normal, null, []), CancellationToken.None));
     }
 
+
+    // ---------- a push opens the panel's chat (ADR-067) ----------
+
+    private static readonly IReadOnlyList<ProductRegistration> TwoProducts =
+        [new ProductRegistration("shop", ["me/shop"]), new ProductRegistration("blog", ["me/Blog", "me/blog-assets"])];
+
+    [Theory]
+    [InlineData("https://github.com/me/shop/issues/3", "https://ai-factory.tail1234.ts.net/#chat-shop-3")]
+    [InlineData("https://github.com/me/shop/issues/3#issuecomment-123", "https://ai-factory.tail1234.ts.net/#chat-shop-3")]
+    [InlineData("https://github.com/ME/blog/issues/57", "https://ai-factory.tail1234.ts.net/#chat-blog-57")]   // repo names ignore case
+    [InlineData("https://github.com/me/shop/pull/3", null)]             // a PR: the chat is per issue
+    [InlineData("https://github.com/me/blog-assets/issues/1", null)]    // not a product's main repo
+    [InlineData("https://github.com/someone/else/issues/1", null)]
+    [InlineData("https://example.com/me/shop/issues/3", null)]
+    [InlineData("https://github.com/me/shop/issues/3/../../x", null)]
+    public void A_registered_products_issue_link_becomes_its_chat_in_the_panel(string link, string? chat)
+    {
+        Assert.Equal(chat, PanelLinks.ChatFor(new Uri(link), "ai-factory.tail1234.ts.net", TwoProducts)?.ToString());
+    }
+
+    [Fact]
+    public void Without_a_panel_or_a_link_there_is_no_chat_link()
+    {
+        Assert.Null(PanelLinks.ChatFor(new Uri("https://github.com/me/shop/issues/3"), null, TwoProducts));
+        Assert.Null(PanelLinks.ChatFor(null, "ai-factory.tail1234.ts.net", TwoProducts));
+    }
+
+    [Fact]
+    public void The_panel_host_file_holds_only_a_tailnet_name_and_goes_when_the_panel_has_none()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "panel-" + Guid.NewGuid().ToString("N"));
+        var path = Path.Combine(dir, PanelLinks.FileName);
+        try
+        {
+            Assert.Null(PanelLinks.ReadHost(path));
+            PanelLinks.WriteHost(path, "AI-Factory.tail1234.ts.net");
+            Assert.Equal("ai-factory.tail1234.ts.net", PanelLinks.ReadHost(path));
+
+            File.WriteAllText(path, "evil.example.com\n");   // anything else in it is ignored
+            Assert.Null(PanelLinks.ReadHost(path));
+            Assert.Throws<ArgumentException>(() => PanelLinks.WriteHost(path, "evil.example.com"));
+
+            PanelLinks.WriteHost(path, null);
+            Assert.False(File.Exists(path));
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task With_a_panel_the_push_opens_the_issues_chat_and_keeps_a_github_button()
+    {
+        var handler = new FakeHandler(HttpStatusCode.OK);
+        using var http = new HttpClient(handler);
+        var ntfy = new NtfyNotifier(http, "https://ntfy.sh", "topic-0123456789abcdefghij",
+            link => PanelLinks.ChatFor(link, "ai-factory.tail1234.ts.net", TwoProducts));
+
+        await ntfy.SendAsync(new Notification("planner needs you (shop)", "b", Urgency.High, new Uri("https://github.com/me/shop/issues/3"), []), CancellationToken.None);
+        await ntfy.SendAsync(new Notification("merged (shop)", "b", Urgency.Normal, new Uri("https://github.com/me/shop/pull/9"), []), CancellationToken.None);
+
+        Assert.Equal("https://ai-factory.tail1234.ts.net/#chat-shop-3", handler.Requests[0].Headers.GetValues("Click").Single());
+        Assert.Equal("view, GitHub, https://github.com/me/shop/issues/3", handler.Requests[0].Headers.GetValues("Actions").Single());
+        Assert.Equal("https://github.com/me/shop/pull/9", handler.Requests[1].Headers.GetValues("Click").Single());   // a PR keeps GitHub
+        Assert.False(handler.Requests[1].Headers.Contains("Actions"));
+    }
+
     [Fact]
     public void The_daily_run_limit_is_read_from_budgets_yml()
     {

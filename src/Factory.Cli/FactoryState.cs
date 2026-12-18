@@ -1,5 +1,6 @@
 using Factory.Core.GitHub;
 using Factory.Core.Notify;
+using Factory.Core.Stages;
 
 namespace Factory.Cli;
 
@@ -67,8 +68,9 @@ public static class FactoryState
     /// <summary>The factory's GitHub token from ~/.config/factory/github.env (ADR-022), or null.</summary>
     public static IGitHubTokenSource? GitHub() => FileTokenSource.Load(GitHubEnvPath());
 
-    /// <summary>The ntfy notifier from ~/.config/factory/ntfy.env (NTFY_TOPIC, optional NTFY_SERVER), or null.</summary>
-    public static INotifier? Notifier(HttpClient http, TextWriter log)
+    /// <summary>The ntfy notifier from ~/.config/factory/ntfy.env (NTFY_TOPIC, optional NTFY_SERVER), or null. With
+    /// <paramref name="paths"/> and a panel on the tailnet, a push about an issue opens its chat (ADR-067).</summary>
+    public static INotifier? Notifier(HttpClient http, TextWriter log, FactoryPaths? paths = null)
     {
         var path = SecretFile.PathFor("ntfy.env", "FACTORY_NTFY_ENV");
         var values = SecretFile.Read(path);
@@ -78,8 +80,18 @@ public static class FactoryState
             return null;
         }
 
-        return new NtfyNotifier(http, values.GetValueOrDefault("NTFY_SERVER", "https://ntfy.sh"), topic);
+        Func<Uri, Uri?>? panelChat = null;
+        if (paths is not null && PanelLinks.ReadHost(PanelHostPath()) is { } host)
+        {
+            var products = ProductRegistration.All(paths);
+            panelChat = link => PanelLinks.ChatFor(link, host, products);
+        }
+
+        return new NtfyNotifier(http, values.GetValueOrDefault("NTFY_SERVER", "https://ntfy.sh"), topic, panelChat);
     }
+
+    /// <summary>The panel's tailnet name, written by `factory ui --tailnet-host` (ADR-067).</summary>
+    public static string PanelHostPath() => Path.Combine(StateDir(), PanelLinks.FileName);
 
     /// <summary>The read-only Langfuse reader from ~/.config/factory/langfuse-viewer.env (ADR-020), or null.</summary>
     public static ILangfuseReader? LangfuseViewer(HttpClient http, TextWriter log)
