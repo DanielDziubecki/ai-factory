@@ -289,7 +289,7 @@ public static class Detectors
                 var bound = limit.ToString("0%", CultureInfo.InvariantCulture);
                 findings.Add(new Finding(
                     $"metric:{key}:{product.Key}", Metric,
-                    $"{product.Key}: {m.Label.ToLowerInvariant()} is {shown} ({(below ? "below" : "above")} {bound})",
+                    $"{product.Key}: {m.Label} is {shown} ({(below ? "below" : "above")} {bound})",
                     $"{m.Definition} Over the window it was {m.Value} on {m.Sample.ToString(CultureInfo.InvariantCulture)} items; friction.yml detectors.metrics wants it {(below ? "at least" : "at most")} {bound}. The events below count against it: look for what they share.",
                     1, Ordered(against)));
             }
