@@ -28,16 +28,33 @@ about one ticket's internals is a note for its spec, not a reason to plan again;
 that delivers the wrong thing, misses part of the idea, slices or orders tickets so they can't be
 built and tested, or needs a decision only Daniel can make.
 
+The test for a blocker or a major: could the planner fix it only by changing which tickets exist,
+what each one delivers, or their order? If adding a sentence to one ticket's body (its acceptance,
+a constraint, a note) would fix it, it is a finding for that ticket's spec, at most `minor`, and never
+keeps the verdict at `changes`. These are spec findings, however real, unless the idea itself is
+about them:
+- races and concurrency between processes, workers, replicas or requests; locks and leases;
+- deploy, rollout and migration order, rollback, upgrades from an older version, bootstrap scripts;
+- test setup, rehearsals and how a ticket proves its acceptance;
+- hardening inside one ticket: limits, timeouts, parsing bounds, input validation, redaction.
+A plan is never finished by naming every failure mode; the refiner, the spec critic, the reviewer
+and CI each catch what belongs to them.
+
+Daniel's answers in the comments are decisions: a scope he cut, a risk he accepted or a way he
+chose is settled. Don't raise it again in another form.
+
 Verdict
 - `approve` — no blocker or major findings about the plan itself. Minor findings and details of
   single tickets are an `approve` with findings: on `/approve` each finding goes into the body of
   the tickets it names, for the refiner. Name the ticket key (`M1-T2`) in every such finding; one
   that names none goes into every ticket.
 - `changes` — fixable by the planner; give concrete suggestions. From the second round on (an
-  earlier "Critique" comment exists), only a blocker, or a blocker from your previous critique
-  that the latest plan left unaddressed, keeps the verdict at `changes`. Anything new goes in as a
-  finding on an `approve`. The loop is bounded (budgets.yml `loops.plan_rounds`): the round that
-  would go past it goes to a human, so ask only for changes worth a round.
+  earlier "Critique" comment exists), only a blocker from your previous critique that the latest
+  plan left unaddressed, or a new blocker in a part of the plan the latest round changed, keeps the
+  verdict at `changes`. A problem in a part that an earlier round already saw and you didn't flag
+  then goes in as a finding on an `approve`: each round looks only at what changed. The loop is
+  bounded (budgets.yml `loops.plan_rounds`): the round that would go past it goes to a human, so ask
+  only for changes worth a round.
 - `escalate` — a product decision is required. Never escalate because the rounds ran out or
   findings remain; decide by the rules above.
 
