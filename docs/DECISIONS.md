@@ -2310,3 +2310,22 @@ GitHub stays whole. The inbox reads less than an issue chat (no body, no PR diff
 a turn cheap; for a decision that needs the code, it sends him to the issue's own chat. Each brief and
 turn is a model run of Claude quota and a gate call, bounded by the chats' daily limit. A brief can be
 wrong or vague like any summary; the waits stay listed under it.
+
+## ADR-081 A tick ends when the factory's code changes under it — amends ADR-041, ADR-060
+
+Status: accepted (2026-12-18)
+
+Context: a looping tick loads the factory's code once and keeps going for as long as it finds work.
+After the PR #137 merge and a pull, a tick that started before the pull ran stages from the old
+binary while they read the new `models.yml`. The old code rejected the new role's input, so three
+stages crashed one after another (job-radar #57, factory-self #125 and #135), and the failure-rate
+breaker paused the factory.
+
+Decision:
+- With `--apply`, the tick records the factory checkout's HEAD when it starts and compares it again
+  before each round. When HEAD has moved, no new stage starts. The tick waits for the stages it
+  already started and then ends; the next tick from cron runs the new code.
+- If git can't report HEAD, the tick goes on as before.
+
+Consequences: a pull on the VPS takes effect at the next tick instead of crashing the running one.
+Stages that were already running when the pull came finish on the code they started with.

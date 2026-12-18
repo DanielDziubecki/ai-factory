@@ -122,12 +122,33 @@ public static class TickCommand
             apply, NameProducts: !o.ContainsKey("product"), Math.Max(1, budgets.RateLimits.TickParallel), retryAfter, []);
         var lanes = products.Select(p => new Lane(p, new CrashLog(events, notifier, p.MainRepo))).ToList();
         var stageStatuses = Tick.StageStatuses(rules, models);
+        // ADR-081: the code and config this tick loaded; a pull under it ends the tick, the next one runs the new code
+        var startSha = apply ? FactoryVersion.Sha(root) : null;
+        var stale = false;
         string? holding = null;
         var failed = broken;
         var pauseSaid = false;
         var round = 0;
         while (true)
         {
+            if (!stale && Tick.CodeChanged(startSha, startSha is null ? null : FactoryVersion.Sha(root)))
+            {
+                stale = true;
+                Console.WriteLine("the factory's code changed under this tick (a pull): nothing new starts; the next tick runs the new code");
+            }
+
+            if (stale)
+            {
+                if (s.Running.Count == 0)
+                {
+                    break;
+                }
+
+                await WaitAsync(s, lanes, cancellationToken);
+                failed += Collect(s.Running, lanes);
+                continue;
+            }
+
             if (apply && control.Paused)
             {
                 if (!pauseSaid)
