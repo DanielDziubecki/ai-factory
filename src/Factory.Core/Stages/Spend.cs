@@ -53,7 +53,8 @@ public static class Spend
     /// Stage runs that ended in the hour before <paramref name="now"/>, all products: each run's
     /// event (it names its model) and each crash (ADR-038). A run fails when it had no valid
     /// output (<c>needs_human</c>, a throttled run included) or crashed. A daily-limit refusal
-    /// names a model but ran nothing, so it isn't a run.
+    /// names a model but ran nothing, so it isn't a run. One issue's failures count once (ADR-070):
+    /// that issue already went to Daniel, and the breaker is for what breaks many issues at once.
     /// </summary>
     public static FailureRate LastHour(IEnumerable<JsonObject> events, DateTimeOffset now)
     {
@@ -64,7 +65,11 @@ public static class Spend
                 && (e["outcome"]?.ToString() == Tick.Crashed
                     || (e["model"] is JsonValue && e["outcome"]?.ToString() is { } outcome && outcome != "budget_exceeded")))
             .ToList();
-        return new(runs.Count, runs.Count(e => e["outcome"]?.ToString() is Tick.Crashed or Tick.FailedRun));
+        var failures = runs.Where(e => e["outcome"]?.ToString() is Tick.Crashed or Tick.FailedRun)
+            .Select((e, i) => IssueOf(e) is { } issue ? $"{e["repo"]}#{issue}" : $"run {i}")   // a failure with no issue counts alone
+            .Distinct(StringComparer.Ordinal)
+            .Count();
+        return new(runs.Count, failures);
     }
 
     /// <summary>The event's time, or null when it has none that parses.</summary>
