@@ -1,0 +1,15 @@
+# Hosts the installers in scripts/vps-setup.sh download from, allowed by the sandbox proxy only
+# while `sandbox.sh provision` runs on a locked network (ADR-068). The agent never gets them:
+# every exit of provision takes them out of the proxy's filter again. One plain host per line.
+# Docker (get.docker.com, then its apt repository)
+get.docker.com
+download.docker.com
+# Node 22 (NodeSource's setup script and apt repository)
+deb.nodesource.com
+# .NET (dot.net redirects to builds.dotnet.microsoft.com, which serves the script and the SDK)
+dot.net
+builds.dotnet.microsoft.com
+# Claude Code (claude.ai/install.sh, on the allowlist already, redirects here)
+downloads.claude.ai
+# Herdr's server part (script, manifest and archive)
+releases.herdr.dev

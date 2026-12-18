@@ -1999,3 +1999,28 @@ Decision:
 Consequences: one tap from a push to the decision. The chat link only works on a device on Daniel's
 tailnet, as the panel itself; elsewhere the GitHub button still works. A stale name (the panel moved,
 the file stayed) opens a dead page until the panel starts again; the GitHub button covers it.
+
+## ADR-068 Provision works on a locked network, through the proxy — amends ADR-011
+
+Status: accepted (2026-12-18)
+
+Context: after the first `lockdown`, the sandbox network allows only DNS and the proxy (ADR-011).
+`provision` downloads its installers directly (Docker, NodeSource, .NET, Claude Code, Herdr), so a
+second product's sandbox couldn't be provisioned: the factory had to be paused, the other sandboxes
+stopped, and the whole network opened with `unlock` for the length of the install.
+
+Decision:
+- **Provision goes through the proxy when the network is locked.** It writes the proxy settings into
+  the new sandbox first, waits for the proxy instead of github.com, writes them again once Docker
+  and the agent exist, and ends with the same self-test as `lockdown`.
+- **The installers' hosts are allowed only while provision runs.** They live in their own file,
+  `factory/sandbox/provision-allowlist.txt`, never in the agents' allowlist. Provision adds them to
+  the proxy's filter at its start and puts the filter back to the allowlist alone before its
+  self-test; an exit trap does the same on any failure.
+- On an open network (before the first `lockdown`), provision connects directly as before.
+- `unlock` stays for maintenance that needs a direct connection.
+
+Consequences: a new product's sandbox is made without pausing the factory or opening the network.
+The proxy serves every sandbox, so for those minutes the others may reach the installers' hosts
+too: download sites, not new places to send data. An installer that moves to a new host makes
+provision fail on it until the host is added to the file in a PR.
