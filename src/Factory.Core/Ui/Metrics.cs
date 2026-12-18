@@ -7,7 +7,7 @@ using Factory.Core.Transitions;
 namespace Factory.Core.Ui;
 
 /// <summary>A number with its sample size and a one-sentence definition (ADR-083).</summary>
-public sealed record Metric(string Key, string Label, string Value, int Sample, string Definition);
+public sealed record Metric(string Key, string Label, string Value, int Sample, string Definition, double? Share = null, double? P50 = null, double? P90 = null);
 
 /// <summary>Why a stage ran again, how often, and what those runs cost (ADR-083).</summary>
 public sealed record RerunCause(string Cause, int Runs, double CostUsd, double Hours);
@@ -97,7 +97,7 @@ public static class Metrics
                 .ToList();
             var passed = firsts.Count(e => e!["outcome"]?.ToString() == Tick.Approved);
             numbers.Add(new(stage + "_first_pass", label, Percent(passed, firsts.Count), firsts.Count,
-                $"Of the {what} whose first {stage} verdict came in this window, the share it approved with no round of changes."));
+                $"Of the {what} whose first {stage} verdict came in this window, the share it approved with no round of changes.", Share(passed, firsts.Count)));
         }
 
         // 2. why stages ran again
@@ -107,7 +107,7 @@ public static class Metrics
         var againCost = reruns.Sum(r => r.CostUsd);
         var allCost = runs.Sum(Cost);
         numbers.Add(new("reruns", "Runs that were redone", $"{Percent(again, runs.Count)} of runs, {Percent(againCost, allCost)} of cost",
-            runs.Count, "Runs of a stage on an issue after its first run of that stage, and their share of the window's cost; the causes are below."));
+            runs.Count, "Runs of a stage on an issue after its first run of that stage, and their share of the window's cost; the causes are below.", Share(againCost, allCost)));
 
         // 3. cost and time per ticket that merged in the window
         var merged = byIssue.Where(kv => kv.Value.Any(e => In(e) && e["to_status"]?.ToString() == "merged"))
@@ -117,9 +117,9 @@ public static class Metrics
         var leads = merged.Select(m => (m.MergedAt - Spend.Ts(m.Events[0])!.Value).TotalHours).ToList();
         var work = merged.Select(m => m.Events.Where(e => Spend.Ts(e) <= m.MergedAt).Sum(e => Ms(e)) / 3_600_000d).ToList();
         numbers.Add(new("ticket_cost", "Cost per merged ticket", $"median {Usd(Median(costs))}, p90 {Usd(P90(costs))}", merged.Count,
-            "Estimated model cost of every run on the issue up to its merge, for the issues merged in this window."));
+            "Estimated model cost of every run on the issue up to its merge, for the issues merged in this window.", null, Median(costs), P90(costs)));
         numbers.Add(new("ticket_time", "Time to merge", $"median {Hours(Median(leads))}, p90 {Hours(P90(leads))}; agents worked median {Hours(Median(work))}",
-            merged.Count, "From the issue's first event to its merge, and the part of it agents spent running, for the issues merged in this window."));
+            merged.Count, "From the issue's first event to its merge, and the part of it agents spent running, for the issues merged in this window.", null, Median(leads), P90(leads)));
 
         // 4. Daniel: escalations of the window's active issues, and how long they waited for him
         var active = byIssue.Where(kv => kv.Value.Any(e => In(e) && IsRun(e))).Select(kv => kv.Value).ToList();
@@ -127,20 +127,20 @@ public static class Metrics
         var asks = active.Sum(list => list.Count(e => In(e) && e["to_status"]?.ToString() == TransitionRules.NeedsHuman));
         var waits = byIssue.Values.SelectMany(list => Waits(list, from, to)).ToList();
         numbers.Add(new("needs_you", "Tickets that needed you", $"{Percent(asked, active.Count)} ({Num(asks)} questions)", active.Count,
-            "Of the issues a stage ran on in this window, the share that went to needs-human at least once."));
+            "Of the issues a stage ran on in this window, the share that went to needs-human at least once.", Share(asked, active.Count)));
         numbers.Add(new("waited_for_you", "Waiting for you", $"median {Hours(Median(waits))}, p90 {Hours(P90(waits))}, total {Hours(waits.Sum())}", waits.Count,
-            "Each stay in needs-human or ready-to-merge that ended in this window, from the move there to the move out."));
+            "Each stay in needs-human or ready-to-merge that ended in this window, from the move there to the move out.", null, Median(waits), P90(waits)));
 
         // 5. work left after a merge
         var parents = followUps.Select(f => (f.Repo, f.Parent)).ToHashSet();
         var withFollowUp = merged.Count(m => parents.Contains(Split(m.Key)));
         numbers.Add(new("follow_ups", "Merged with work left", Percent(withFollowUp, merged.Count), merged.Count,
-            "Of the issues merged in this window, the share with a follow-up issue (\"Follow-up to #N\") opened for leftovers."));
+            "Of the issues merged in this window, the share with a follow-up issue (\"Follow-up to #N\") opened for leftovers.", Share(withFollowUp, merged.Count)));
 
         // 6. failed runs
         var failed = runs.Count(e => Failures.Contains(e["outcome"]?.ToString() ?? ""));
         numbers.Add(new("failed_runs", "Failed runs", Percent(failed, runs.Count), runs.Count,
-            "Of the window's stage runs, the share that crashed, failed or gave no valid output."));
+            "Of the window's stage runs, the share that crashed, failed or gave no valid output.", Share(failed, runs.Count)));
 
         return new MetricsWindow(from, to, numbers, reruns);
     }
@@ -154,20 +154,30 @@ public static class Metrics
         ArgumentNullException.ThrowIfNull(byIssue);
         ArgumentNullException.ThrowIfNull(inWindow);
         var causes = new Dictionary<string, (int Runs, double Cost, double Hours)>(StringComparer.Ordinal);
-        foreach (var list in byIssue.Values)
+        foreach (var (e, cause) in Redone(byIssue.Values).Where(x => inWindow(x.Run)))
+        {
+            var c = causes.GetValueOrDefault(cause);
+            causes[cause] = (c.Runs + 1, c.Cost + Cost(e), c.Hours + (Ms(e) / 3_600_000d));
+        }
+
+        return [.. causes.Select(kv => new RerunCause(kv.Key, kv.Value.Runs, Math.Round(kv.Value.Cost, 4), Math.Round(kv.Value.Hours, 2)))
+            .OrderByDescending(c => c.CostUsd).ThenByDescending(c => c.Runs).ThenBy(c => c.Cause, StringComparer.Ordinal)];
+    }
+
+    /// <summary>Every redone run, each issue's events in time order, with what came right before it.</summary>
+    private static IEnumerable<(JsonObject Run, string Cause)> Redone(IEnumerable<List<JsonObject>> issues)
+    {
+        foreach (var list in issues)
         {
             var seen = new HashSet<string>(StringComparer.Ordinal);
             string? last = null;
             foreach (var e in list)
             {
-                var stage = e["stage"]?.ToString() ?? "";
                 if (IsRun(e))
                 {
-                    if (!seen.Add(stage) && inWindow(e))
+                    if (!seen.Add(e["stage"]?.ToString() ?? ""))
                     {
-                        var cause = last ?? "other";
-                        var c = causes.GetValueOrDefault(cause);
-                        causes[cause] = (c.Runs + 1, c.Cost + Cost(e), c.Hours + (Ms(e) / 3_600_000d));
+                        yield return (e, last ?? "other");
                     }
 
                     if (Failures.Contains(e["outcome"]?.ToString() ?? ""))
@@ -181,9 +191,29 @@ public static class Metrics
                 last = CauseOf(e) ?? last;
             }
         }
+    }
 
-        return [.. causes.Select(kv => new RerunCause(kv.Key, kv.Value.Runs, Math.Round(kv.Value.Cost, 4), Math.Round(kv.Value.Hours, 2)))
-            .OrderByDescending(c => c.CostUsd).ThenByDescending(c => c.Runs).ThenBy(c => c.Cause, StringComparer.Ordinal)];
+    /// <summary>
+    /// The window's events that count against a number (ADR-084), for the judge to cite: the first
+    /// verdicts that weren't approve, the redone runs, the moves to needs-human, the failed runs.
+    /// Events in time order, per issue; a key with no such events gives none.
+    /// </summary>
+    public static IReadOnlyList<JsonObject> Against(IReadOnlyList<JsonObject> events, string key, DateTimeOffset from, DateTimeOffset to)
+    {
+        ArgumentNullException.ThrowIfNull(events);
+        bool In(JsonObject e) => Spend.Ts(e) is { } t && t >= from && t < to;
+        var byIssue = events.GroupBy(Key).Select(g => g.ToList()).ToList();
+        return key switch
+        {
+            "spec_critic_first_pass" or "reviewer_first_pass" => [.. byIssue
+                .Select(list => list.FirstOrDefault(e => Decision(e, key[..key.IndexOf("_first_pass", StringComparison.Ordinal)])))
+                .OfType<JsonObject>()
+                .Where(e => In(e) && e["outcome"]?.ToString() != Tick.Approved)],
+            "reruns" => [.. Redone(byIssue).Select(x => x.Run).Where(In)],
+            "needs_you" => [.. events.Where(e => In(e) && e["to_status"]?.ToString() == TransitionRules.NeedsHuman)],
+            "failed_runs" => [.. events.Where(e => In(e) && IsRun(e) && Failures.Contains(e["outcome"]?.ToString() ?? ""))],
+            _ => [],
+        };
     }
 
     private static string? CauseOf(JsonObject e)
@@ -302,6 +332,8 @@ public static class Metrics
         var rank = (int)Math.Ceiling(q * sorted.Count);
         return sorted[Math.Clamp(rank, 1, sorted.Count) - 1];
     }
+
+    private static double? Share(double part, double whole) => whole <= 0 ? null : Math.Round(part / whole, 4);
 
     private static string Percent(double part, double whole) =>
         whole <= 0 ? "–" : (part / whole).ToString("0%", CultureInfo.InvariantCulture);

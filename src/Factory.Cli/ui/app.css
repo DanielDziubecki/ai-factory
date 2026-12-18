@@ -261,3 +261,29 @@ select { font: inherit; min-height: 40px; padding: 4px 8px; border-radius: 8px; 
 .inbox-brief li { margin: 3px 0; overflow-wrap: anywhere; }
 .inbox-brief .meta, .inbox-brief .why { font-size: 13px; color: var(--muted); }
 .apply-all { align-self: flex-start; }
+
+/* how well it works (ADR-083): before -> after dumbbells, tiles and the redone-runs bars */
+.m-legend { display: flex; align-items: center; gap: 4px; margin: 8px 0 4px; }
+.m-key { width: 14px; height: 14px; }
+.m-rows, .m-bars { display: grid; gap: 6px; margin: 6px 0 12px; }
+.m-row, .m-bar-row { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(140px, 220px) minmax(150px, auto); align-items: center; gap: 10px; }
+.m-name { font-size: 14px; }
+.m-chart { width: 100%; height: auto; overflow: visible; }
+.m-figure { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.m-figure b { color: var(--ink); font-size: 14px; }
+.m-track { stroke: var(--line); stroke-width: 4; stroke-linecap: round; }
+.m-link { stroke: var(--run); stroke-width: 2; opacity: .5; }
+.m-was { fill: var(--panel); stroke: var(--muted); stroke-width: 2; }
+.m-now { fill: var(--run); stroke: var(--panel); stroke-width: 2; }
+.m-bar { fill: var(--due); }
+.m-better { color: var(--ok); }
+.m-worse { color: var(--bad); }
+.m-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin: 4px 0 12px; }
+.m-tile { background: var(--soft); border-radius: 8px; padding: 10px 12px; }
+.m-big { font-size: 26px; font-weight: 600; margin: 2px 0; }
+.m-h { font-size: 14px; margin: 8px 0 2px; }
+.m-table summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+@media (max-width: 640px) {
+  .m-row, .m-bar-row { grid-template-columns: 1fr auto; }
+  .m-row .m-chart, .m-bar-row .m-chart { grid-column: 1 / -1; grid-row: 2; }
+}
