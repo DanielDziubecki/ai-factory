@@ -35,6 +35,10 @@ public static class OutputMarkdown
         {
             Spec(sb, criteria, output);
         }
+        else if (output["decision"] is JsonValue decision)
+        {
+            Triage(sb, decision.ToString(), output);
+        }
         else
         {
             sb.AppendLine("```json").AppendLine(output.ToJsonString(new() { WriteIndented = true })).AppendLine("```");
@@ -47,6 +51,32 @@ public static class OutputMarkdown
 
         Footer(sb, role, traceId);
         return SecretMasker.Mask(sb.ToString());
+    }
+
+    /// <summary>Triage's decision on a proposal (ADR-073): accepted with its type and risk, or a duplicate of which issue.</summary>
+    private static void Triage(StringBuilder sb, string decision, JsonObject output)
+    {
+        var duplicateOf = output["duplicate_of"] is JsonValue n && n.TryGetValue<int>(out var number) ? number : (int?)null;
+        sb.AppendLine(decision switch
+        {
+            "accept" => "## Triage: accepted",
+            "duplicate" => duplicateOf is { } of ? $"## Triage: duplicate of #{of.ToString(CultureInfo.InvariantCulture)}" : "## Triage: duplicate",
+            _ => $"## Triage: {decision}",
+        }).AppendLine();
+        if (output["reason"]?.ToString() is { Length: > 0 } reason)
+        {
+            sb.AppendLine(reason).AppendLine();
+        }
+
+        if (output["proposed_type"]?.ToString() is { Length: > 0 } type)
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"**Type:** {type}");
+        }
+
+        if (output["proposed_risk"]?.ToString() is { Length: > 0 } risk)
+        {
+            sb.AppendLine(CultureInfo.InvariantCulture, $"**Proposed risk:** {risk}");
+        }
     }
 
     private static void Footer(StringBuilder sb, string role, string? traceId) =>
