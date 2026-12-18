@@ -41,6 +41,17 @@ public sealed class IdeaChatTests : IDisposable
     // ---- the draft
 
     [Fact]
+    public void The_prompt_splits_a_big_idea_and_keeps_risky_groundwork_apart()
+    {
+        // ADR-074: job-radar #57 bundled 15 tickets with an encryption cutover, and the plan critic looped
+        var prompt = File.ReadAllText(Path.Combine(Paths.Prompts, "idea-chat.md"));
+
+        Assert.Contains("at most about six tickets", prompt, StringComparison.Ordinal);
+        Assert.Contains("Later idea: …", prompt, StringComparison.Ordinal);
+        Assert.Contains("Risky groundwork (migrations, encryption, auth,", prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_valid_draft_renders_the_issues_description()
     {
         var (draft, error) = Check(Draft());
