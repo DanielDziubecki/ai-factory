@@ -133,7 +133,7 @@ Cap: `budgets.yml: proposals_per_day`.
   whose factory PR a human merged to `merged`, then runs the scheduler, then the role that leaves
   each open issue's status (roles marked `tick: true` in `models.yml`): refiner on `refining`,
   spec critic on `critique`, reviewer on `in-review`, and developer on `in-dev`. The developer has
-  `tick_max: 1`, so one runs at a time, after the others. Stages on different issues run at once (up
+  `tick_max: 2`, so at most two run at once, after the others (ADR-077). Stages on different issues run at once (up
   to `tick_parallel`), one stage per issue at a time; when a stage ends, and every minute, the tick
   looks again and starts what is next. A status label a half-done move lost comes back from the event log
   first (ADR-037). A run the provider throttled, or a stage that crashed, runs again after a
