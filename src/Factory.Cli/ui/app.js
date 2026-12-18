@@ -1209,7 +1209,7 @@ function shareRow(m, b) {
     trend = el("span", { class: better ? "m-better" : "m-worse" }, `${now > was ? "▲" : "▼"} ${Math.round(Math.abs(now - was) * 100)} pts ${better ? "better" : "worse"}`);
   }
   return el("div", { class: "m-row", title: m.definition },
-    el("span", { class: "m-name" }, m.label),
+    el("span", { class: "m-name" }, m.key === "reruns" ? "Cost spent redoing runs" : m.label),
     svg("svg", { class: "m-chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${m.label}: ${pct(now)}${was !== null ? `, week before ${pct(was)}` : ""}` }, marks),
     el("span", { class: "m-figure" }, el("b", {}, pct(now)), ` n=${m.sample} `, trend));
 }

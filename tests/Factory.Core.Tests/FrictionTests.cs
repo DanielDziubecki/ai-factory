@@ -930,7 +930,7 @@ public sealed class FrictionReportTests
         var findings = Detectors.MetricLimits(MetricStory(), Limits(), MetricNow - TimeSpan.FromDays(7), MetricNow);
 
         var spec = Assert.Single(findings, f => f.Fingerprint == "metric:spec_critic_first_pass:o/shop");
-        Assert.Equal("o/shop: specs approved first time is 0% (below 50%)", spec.Title);
+        Assert.Equal("o/shop: Specs approved first time is 0% (below 50%)", spec.Title);
         Assert.Equal(3, spec.Count);   // the three first verdicts that asked for changes
         Assert.All(spec.Evidence, e => Assert.Equal("changes", e.Outcome));
         Assert.True(spec.Over);
