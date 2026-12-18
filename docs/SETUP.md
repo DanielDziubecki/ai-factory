@@ -910,6 +910,10 @@ changes `factory/design/package-lock.json`, after reading the new version's code
 factory-ops role for a fix and opens it as a draft PR to this repository. Both act as the factory's
 account (`ddagents-ai`). Merging stays yours: the merge gate never merges this repository.
 
+A new friction issue opens as `status:proposed` (ADR-071), so the factory's own pipeline triages and
+fixes it in the `factory-self` sandbox; `factory ops` stays for a fix by hand. `status: ""` in
+`friction.yml` keeps them out of the pipeline.
+
 The account has **write access** here, for now (ADR-057): a user-owned repository has no Triage
 role. What stops it merging its own PR is the ruleset on `main`, not missing write access: one
 approval required, stale approvals dismissed, the last push must be approved, and only you (repo

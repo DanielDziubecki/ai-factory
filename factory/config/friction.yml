@@ -9,6 +9,7 @@
 
 repo: DanielDziubecki/ai-factory   # where friction issues and factory-ops PRs go (the factory's own repo)
 label: friction
+status: proposed                  # new friction issues go to triage like any idea (ADR-071); "" keeps them out (ADR-066)
 window_days: 7
 evidence_max: 12                  # events listed in an issue; the count covers them all
 
