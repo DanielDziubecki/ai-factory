@@ -606,6 +606,7 @@ public sealed class DashboardTests
         Assert.True(limits.FailureRate1h > 0);
         Assert.True(limits.MinRuns1h > 0);
         Assert.Equal(0.8, limits.MonthlyAlertAt, 6);
+        Assert.Equal(TimeSpan.FromMinutes(30), limits.RetryAfter);
     }
 
     private static Overall Overall(IReadOnlyList<JsonObject> events, bool paused = false, IReadOnlyList<RunningStage>? running = null,
