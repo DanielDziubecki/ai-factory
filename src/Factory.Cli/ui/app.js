@@ -66,6 +66,15 @@ const many = (v) => (v.products || []).length > 1;
 const tag = (v, product) => (many(v) && product ? el("span", { class: "prod" }, product) : null);
 
 
+// a card rises in once, when it first shows up; the updates every two seconds rebuild it without moving it.
+// Only the cards of the last complete update are kept, so a panel left open doesn't collect every card it ever showed.
+let shownCards = new Set();
+let nextCards = new Set();
+function entering(key, cls) {
+  nextCards.add(key);
+  return shownCards.has(key) ? cls : `${cls} enter`;
+}
+
 function toast(text) {
   const t = el("div", { class: "toast", role: "status" }, text);
   document.body.append(t);
@@ -116,7 +125,7 @@ function renderStatus(v) {
   $("repo").title = shown ? shown.repo : v.repo || (v.products || []).map((p) => p.repo).join(", ");
   $("pill").textContent = o.state;
   $("pill").className = `pill ${o.state}`;
-  $("status").className = `status card ${o.state}`;
+  $("status").className = `status ${o.state}`;
   $("headline").textContent = o.headline;
   $("holds").replaceChildren(...o.holds.map((t) => el("li", {}, t)));
   if (o.breaker_holds) {
@@ -190,7 +199,7 @@ function commands(hint) {
     const cut = text.indexOf(" <");
     const typed = cut < 0 ? text.split(" (")[0] : text.slice(0, cut) + " ";
     const note = cut < 0 ? text.slice(typed.length).trim() : text.slice(cut).trim();
-    return el("span", { class: "cmd" }, typed.trim(), note ? el("span", { class: "hint" }, note) : null,
+    return el("span", { class: "cmd" }, el("span", { class: "typed" }, typed.trim()), note ? el("span", { class: "hint" }, note) : null,
       el("button", { type: "button", title: `copy ${typed.trim()}`, onclick: () => copy(typed) }, "Copy"));
   });
 }
@@ -199,9 +208,10 @@ function renderYou(v) {
   const items = v.waits_for_you;
   $("you-count").textContent = String(items.length);
   $("you-count").className = items.length ? "count hot" : "count";
+  $("you").closest(".you-tray").classList.toggle("quiet", !items.length);   // amber only while something waits
   const cards = items.map((w) => {
     const typed = w.hint.includes("/");
-    return el("div", { class: "card wait" },
+    return el("div", { class: entering(`wait:${w.product}#${w.issue}:${w.kind}`, "card wait") },
       el("div", { class: "title" }, el("span", { class: "kind" }, w.kind), tag(v, w.product), link(w.issue_url, `#${w.issue}`), " ", w.title),
       // the crux in two or three sentences, why it stopped and what you decide (ADR-052); text, never HTML
       w.summary ? el("p", { class: "brief" }, w.summary) : el("div", { class: "why" }, w.why),
@@ -245,7 +255,7 @@ function stream(tail, key) {
 
 function agentCard(v, a, live) {
   const key = `${a.product}|${a.issue}|${a.role}|${a.started}`;
-  return el("div", { class: live ? "card agent live" : "card agent" },
+  return el("div", { class: live ? entering(`agent:${key}`, "card agent live") : "card agent" },
     el("div", { class: "head" },
       live ? el("span", { class: "dot", "aria-hidden": "true" }) : null,
       el("strong", {}, tag(v, a.product), a.issue ? link(issueUrl(v, a.product, a.issue), `#${a.issue}`) : null, " ", a.role),
@@ -422,6 +432,8 @@ function render(v) {
   renderBrief(v);   // the whole factory's waits: never narrowed (ADR-080)
   if (inboxOpen && !$("inbox-facts").textContent) $("inbox-facts").textContent = inboxFacts();
   renderAgents(n);
+  shownCards = nextCards;
+  nextCards = new Set();
   renderBoard(n);
   // the log is most of the page: rebuild it only when its events or tick lines, or the products shown, changed
   const logKey = JSON.stringify([n.events, v.tick_log, productFilter]);
@@ -1036,6 +1048,12 @@ function draftCard(d, running) {
       change));
 }
 
+// " #123" from a GitHub issue address, so the link after Accept or Plan it is short; "" when it has none
+function issueNumber(url) {
+  const m = /\/issues\/(\d+)/.exec(url || "");
+  return m ? ` #${m[1]}` : "";
+}
+
 function renderDraft(d) {
   const nodes = [];
   $("draft-repo").textContent = d.repo;
@@ -1044,7 +1062,7 @@ function renderDraft(d) {
   if (draftOpened) {
     nodes.push(el("div", { class: "proposal done" },
       el("div", { class: "k" }, draftOpened.done === "accepted" ? "Accepted: it goes to refinement" : "Opened as an idea: the planner takes it"),
-      link(draftOpened.url, draftOpened.url) || draftOpened.url,
+      el("div", { class: "actions" }, link(draftOpened.url, `Open issue${issueNumber(draftOpened.url)} ↗`, "linkbtn") || draftOpened.url),
       el("div", { class: "meta" }, `status:${draftOpened.to}`)));
   }
   if (!d.messages.length && !draftOpened && !draftPending) {
@@ -1311,12 +1329,14 @@ function startDictation(input, button) {
 function addDictation(inputId) {
   if (!SpeechRecognitionApi) return;
   const input = $(inputId);
-  const button = el("button", { type: "button", class: "mic big", title: "dictate: speak, then read and send", "aria-label": "Dictate", "aria-pressed": "false" }, "🎤");
+  const icon = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" },
+    svg("rect", { x: 9, y: 3, width: 6, height: 11, rx: 3 }), svg("path", { d: "M5 11a7 7 0 0 0 14 0M12 18v3" }));
+  const button = el("button", { type: "button", class: "mic", title: "dictate: speak, then read and send", "aria-label": "Dictate", "aria-pressed": "false" }, icon);
   button.addEventListener("click", () => {
     if (dictation && dictation.button === button) stopDictation();
     else startDictation(input, button);
   });
-  input.after(button);
+  input.before(button);   // the approved composer: mic, box, Send
 }
 
 addDictation("chat-input");
