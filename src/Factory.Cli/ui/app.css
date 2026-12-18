@@ -123,6 +123,7 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; }
   padding: max(var(--space-md), env(safe-area-inset-top)) max(var(--space-lg), env(safe-area-inset-right)) var(--space-md) max(var(--space-lg), env(safe-area-inset-left));
   background: var(--bg); border-bottom: 1px solid var(--line);
 }
+.top { grid-template-columns: minmax(0, 1fr); }
 .top > * { min-width: 0; }
 .top-id { display: flex; align-items: center; gap: var(--space-sm); min-width: 0; }
 .brand { display: flex; align-items: center; gap: var(--space-sm); font-weight: var(--font-weight-heavy); font-size: var(--font-size-title); letter-spacing: -.01em; white-space: nowrap; min-width: 0; }
@@ -143,10 +144,10 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .pill.paused { color: var(--ink); border-color: var(--edge); }
 .pill.blocked { color: var(--bad); border-color: var(--bad); }
 .top-do { display: flex; gap: var(--space-sm); flex-wrap: wrap; }
-.top-do .products { flex: 1 1 100%; display: flex; }
+.top-do .products { flex: 1 1 100%; display: flex; min-width: 0; }
 .top-do .products:has(select[hidden]) { display: none; }
-.top-do .products select { width: 100%; }
-.top-do button { flex: 1 1 0; }
+.top-do .products select { width: 100%; min-width: 0; }
+.top-do button { flex: 1 1 0; min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: center; }
 
 /* ---------- controls: every tap target is 44px on a phone ---------- */
 button, select, .linkbtn {
@@ -162,7 +163,7 @@ button:disabled { opacity: .45; cursor: default; transform: none; }
 button.primary { background: var(--run); border-color: var(--run); color: var(--on-fill); }
 button.danger { color: var(--bad); border-color: var(--bad); }
 button.small { padding: var(--space-xs) var(--space-md); }
-.linkbtn { display: inline-flex; align-items: center; gap: var(--space-xs); color: var(--run); border-color: var(--run); background: transparent; }
+.linkbtn { display: inline-flex; align-items: center; gap: var(--space-xs); color: var(--run); border-color: var(--run); }
 .linkbtn:hover { text-decoration: none; background: var(--run-bg); }
 select { padding: var(--space-xs) var(--space-md); }
 
@@ -193,7 +194,7 @@ h2 { margin: 0; font-size: var(--font-size-section); font-weight: var(--font-wei
 /* ---------- status: a masthead, not a card ---------- */
 .status { position: relative; margin-top: 0; padding: var(--space-xl) var(--space-lg) var(--space-lg); border-bottom: 1px solid var(--line); overflow: hidden; }
 .status::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--muted); transition: background-color .4s var(--ease); }
-.status.working::before { background: linear-gradient(90deg, transparent, var(--run), transparent); background-size: 50% 100%; background-repeat: no-repeat; animation: sweep 2.4s var(--ease) infinite; }
+.status.working::before { background: linear-gradient(90deg, var(--bg), var(--run), var(--bg)); background-size: 50% 100%; background-repeat: no-repeat; animation: sweep 2.4s var(--ease) infinite; }
 .status.idle::before { background: var(--ok); }
 .status.paused::before { background: var(--edge); }
 .status.blocked::before { background: var(--bad); }
@@ -214,9 +215,9 @@ h2 { margin: 0; font-size: var(--font-size-section); font-weight: var(--font-wei
 /* ---------- waits for you: the only amber on the page ---------- */
 .you-tray { margin: var(--space-lg) 0 0; padding: var(--space-xl) var(--space-lg); background: var(--accent-bg); border-top: 1px solid var(--accent); border-bottom: 1px solid var(--accent); }
 .you-tray h2 { color: var(--accent); }
-.you-tray.quiet { background: transparent; border-color: var(--line); }
+.you-tray.quiet { background: var(--bg); border-color: var(--line); }
 .you-tray.quiet h2 { color: var(--ink); }
-.inbox-open { border-radius: var(--radius-pill); border: 1px solid var(--accent); color: var(--accent); background: transparent; margin-left: auto; }
+.inbox-open { border-radius: var(--radius-pill); border: 1px solid var(--accent); color: var(--accent); background: var(--accent-bg); margin-left: auto; }
 .wait { background: var(--panel); border: 1px solid var(--accent); box-shadow: var(--glow); }
 .kind {
   display: inline-flex; align-items: center; min-height: var(--space-xl); padding: 0 var(--space-sm); border-radius: var(--radius-sm);
@@ -239,7 +240,7 @@ h2 { margin: 0; font-size: var(--font-size-section); font-weight: var(--font-wei
 .cmd .hint { flex: 1; font-size: var(--font-size-micro); }
 .cmd .typed { color: var(--ink); font-weight: var(--font-weight-semibold); }
 .cmd button { flex: none; margin-left: auto; font-family: var(--font-sans); }
-.talk { border-color: var(--accent); color: var(--accent); background: transparent; }
+.talk { border-color: var(--accent); color: var(--accent); background: var(--bg); }
 .wait .talk { background: var(--accent); color: var(--on-fill); }
 
 /* ---------- agents ---------- */
@@ -294,7 +295,7 @@ details[open] > summary::before { transform: rotate(45deg); }
 .run > summary .ts { color: var(--muted); font-family: var(--font-mono); font-size: var(--font-size-micro); }
 .logbar { display: flex; gap: var(--space-sm); align-items: center; flex-wrap: wrap; margin: var(--space-sm) 0; }
 .tabs { display: flex; gap: var(--space-xxs); padding: var(--space-xxs); border-radius: var(--radius-md); background: var(--well); border: 1px solid var(--line); }
-.tab { border-color: transparent; background: transparent; color: var(--muted); }
+.tab { border-color: var(--well); background: var(--well); color: var(--muted); }
 .tab.active { background: var(--panel); color: var(--ink); border-color: var(--edge); }
 .logbar label { display: flex; align-items: center; gap: var(--space-sm); color: var(--muted); font-size: var(--font-size-small); }
 .log { max-height: 60vh; overflow: auto; padding-bottom: var(--space-md); }
@@ -316,7 +317,7 @@ details[open] > summary::before { transform: rotate(45deg); }
 .bar i { display: block; height: 100%; border-radius: var(--radius-pill); background: var(--run); }
 .bar i.full { width: 100%; background: var(--bad); }
 /* friction rows reuse .kind in app.js: neutral there, amber stays for waits */
-.runs .kind { background: transparent; color: var(--ink); border: 1px solid var(--edge); }
+.runs .kind { background: var(--panel); color: var(--ink); border: 1px solid var(--edge); }
 #friction .run { padding: var(--space-sm) 0; overflow-wrap: anywhere; }
 .notes li button { margin-top: var(--space-sm); }
 
@@ -398,8 +399,8 @@ details[open] > summary::before { transform: rotate(45deg); }
 .chat-title { flex: 1 1 100%; min-width: 0; display: flex; align-items: center; gap: var(--space-xs); font-weight: var(--font-weight-semibold); }
 .chat-title span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-weight: var(--font-weight-regular); }
 .chat-top button { flex: 1 1 0; }
-.chat-facts { padding: var(--space-sm) var(--space-lg); font-size: var(--font-size-micro); font-family: var(--font-mono); color: var(--muted); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
-.chat-log { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-lg); display: flex; flex-direction: column; gap: var(--space-md); }
+.chat-facts { padding: var(--space-sm) max(var(--space-lg), env(safe-area-inset-right)) var(--space-sm) max(var(--space-lg), env(safe-area-inset-left)); font-size: var(--font-size-micro); font-family: var(--font-mono); color: var(--muted); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.chat-log { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-lg) max(var(--space-lg), env(safe-area-inset-right)) var(--space-lg) max(var(--space-lg), env(safe-area-inset-left)); display: flex; flex-direction: column; gap: var(--space-md); }
 .msg { max-width: 86%; padding: var(--space-md) var(--space-lg); border-radius: var(--radius-xl); white-space: pre-wrap; overflow-wrap: anywhere; line-height: var(--line-height-body); }
 .msg.daniel { align-self: flex-end; background: var(--ink); color: var(--bg); border-bottom-right-radius: var(--radius-sm); }
 .msg.agent { align-self: flex-start; background: var(--panel); border: 1px solid var(--line); border-bottom-left-radius: var(--radius-sm); }
@@ -444,10 +445,10 @@ details[open] > summary::before { transform: rotate(45deg); }
 @media (min-width: 760px) {
   .m-row, .m-bar-row { grid-template-columns: minmax(9rem, 1fr) minmax(9rem, 14rem) minmax(9rem, auto); }
   .m-row .m-chart, .m-bar-row .m-chart { grid-column: auto; grid-row: auto; }
-  .top { position: sticky; top: 0; z-index: 5; grid-template-columns: auto 1fr; align-items: center; }
+  .top { position: sticky; top: 0; z-index: 5; grid-template-columns: auto minmax(0, 1fr); align-items: center; }
   .top-do { justify-content: flex-end; flex-wrap: nowrap; }
   .top-do .products { flex: 0 1 auto; }
-  .top-do button { flex: none; }
+  .top-do button { flex: 0 1 auto; }
   button, select, .linkbtn { min-height: var(--space-control); }
   .title a, .links a, .run .meta a, .ev .detail a, .chat-title a, .agent .head a, #friction .run a, .proposal .k a { min-height: var(--space-xl); }
   details > summary { min-height: var(--space-control); }
