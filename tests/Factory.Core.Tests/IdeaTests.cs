@@ -92,6 +92,18 @@ public sealed class IdeaFlowTests
     }
 
     [Fact]
+    public void The_plan_critic_keeps_spec_findings_out_of_its_blockers()
+    {
+        // ADR-086: job-radar #57 ran 27 rounds of races, rollout order and test setup as blockers
+        var prompt = File.ReadAllText(Path.Combine(Paths.Prompts, "plan-critic.md")).Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.Contains("The test for a blocker or a major", prompt, StringComparison.Ordinal);
+        Assert.Contains("races and concurrency", prompt, StringComparison.Ordinal);
+        Assert.Contains("deploy, rollout and migration order", prompt, StringComparison.Ordinal);
+        Assert.Contains("Daniel's answers in the comments are decisions", prompt, StringComparison.Ordinal);
+        Assert.Contains("each round looks only at what changed", prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_plan_approve_couldnt_build_is_named()
     {
         Assert.Null(IdeaPlan.Unbuildable(Plans.Valid()));
