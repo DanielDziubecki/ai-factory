@@ -42,6 +42,8 @@ public sealed partial class FrictionConfig
             : c.EvidenceMax is < 1 or > 50 ? "evidence_max must be 1 to 50"
             : null;
         bad ??= c.Detectors.All().FirstOrDefault(d => d.Value is null || d.Value.MinCount < 1) is { Key: { } name } ? $"detectors.{name}.min_count must be at least 1" : null;
+        bad ??= c.Detectors.Metrics.MinSample < 1 ? "detectors.metrics.min_sample must be at least 1"
+            : c.Detectors.Metrics.Limits().Any(l => l.Limit is < 0 or > 1) ? "detectors.metrics limits are shares between 0 and 1" : null;
         bad ??= c.Detectors.CostOutlier.Factor <= 1 ? "detectors.cost_outlier.factor must be above 1"
             : c.Detectors.CostOutlier.MinRuns < 3 ? "detectors.cost_outlier.min_runs must be at least 3"
             : null;
@@ -80,6 +82,30 @@ public sealed class CostOutlierConfig
     public int MinRuns { get; init; }
 }
 
+/// <summary>
+/// The limits the judge holds each product's numbers to (ADR-084), over friction.yml window_days: a
+/// share below a *_below or above an *_above limit, on at least min_sample items, is a finding. 0 is off.
+/// </summary>
+public sealed class MetricLimitsConfig
+{
+    public int MinSample { get; init; } = 10;
+    public double SpecFirstPassBelow { get; init; }
+    public double PrFirstPassBelow { get; init; }
+    public double RedoneCostAbove { get; init; }
+    public double NeedsYouAbove { get; init; }
+    public double FailedRunsAbove { get; init; }
+
+    /// <summary>Each limit: the metric's key, the limit, and whether a value below it (true) or above it (false) is bad.</summary>
+    public IReadOnlyList<(string Key, double Limit, bool Below)> Limits() =>
+    [
+        ("spec_critic_first_pass", SpecFirstPassBelow, true),
+        ("reviewer_first_pass", PrFirstPassBelow, true),
+        ("reruns", RedoneCostAbove, false),
+        ("needs_you", NeedsYouAbove, false),
+        ("failed_runs", FailedRunsAbove, false),
+    ];
+}
+
 public sealed class DetectorsConfig
 {
     public DetectorConfig StageFailure { get; init; } = new();
@@ -89,6 +115,7 @@ public sealed class DetectorsConfig
     public CostOutlierConfig CostOutlier { get; init; } = new();
     public DetectorConfig Stuck { get; init; } = new();
     public DetectorConfig GateRefused { get; init; } = new();
+    public MetricLimitsConfig Metrics { get; init; } = new();
 
     /// <summary>Every detector's least count, by its name in friction.yml.</summary>
     public IReadOnlyDictionary<string, DetectorConfig?> All() => new Dictionary<string, DetectorConfig?>(StringComparer.Ordinal)
@@ -100,6 +127,7 @@ public sealed class DetectorsConfig
         [Detectors.CostOutlier] = new DetectorConfig { MinCount = CostOutlier.MinCount },
         [Detectors.Stuck] = Stuck,
         [Detectors.GateRefused] = GateRefused,
+        [Detectors.Metric] = new DetectorConfig { MinCount = 1 },
     };
 
     public int MinCount(string detector) => All()[detector]!.MinCount;

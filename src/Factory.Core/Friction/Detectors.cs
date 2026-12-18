@@ -48,6 +48,7 @@ public static class Detectors
     public const string CostOutlier = "cost_outlier";
     public const string Stuck = "stuck";
     public const string GateRefused = "gate_refused";
+    public const string Metric = "metrics";
 
     /// <summary>Stages whose lines are the judge's and factory-ops' own bookkeeping, never friction.</summary>
     public const string JudgeStage = "judge";
@@ -74,6 +75,7 @@ public static class Detectors
             .. CostOutliers(window, d.CostOutlier),
             .. StuckIssues(all, world, budgets.Stalls, now, d.Stuck.MinCount),
             .. GateRefusals(window, d.GateRefused.MinCount),
+            .. MetricLimits(all, d.Metrics, from, now),
         ];
     }
 
@@ -253,6 +255,48 @@ public static class Detectors
         e["model"] is JsonValue && e["actor"]?.ToString() == Stage(e) && Outcome(e) != "budget_exceeded";
 
     private static bool IsFailedRun(JsonObject e) => IsRun(e) && Outcome(e) == Tick.FailedRun;
+
+    /// <summary>
+    /// Each product's numbers (ADR-083) held to friction.yml's limits (ADR-084): a share past its limit
+    /// on at least min_sample items is a finding per product and number, with the events that count
+    /// against it as evidence. The factory-wide sum is not judged: a product's own numbers say where.
+    /// </summary>
+    public static IReadOnlyList<Finding> MetricLimits(IReadOnlyList<JsonObject> all, MetricLimitsConfig limits, DateTimeOffset from, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(all);
+        ArgumentNullException.ThrowIfNull(limits);
+        var findings = new List<Finding>();
+        foreach (var product in all.Where(e => IssueOf(e) is > 0 && e["repo"]?.ToString() is { Length: > 0 })
+                     .GroupBy(e => e["repo"]!.ToString()).OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            var events = product.OrderBy(e => Spend.Ts(e)).ToList();
+            var numbers = Ui.Metrics.Window(events, [], from, now).Numbers.ToDictionary(m => m.Key, StringComparer.Ordinal);
+            foreach (var (key, limit, below) in limits.Limits())
+            {
+                if (limit <= 0 || !numbers.TryGetValue(key, out var m) || m.Share is not { } share || m.Sample < limits.MinSample
+                    || (below ? share >= limit : share <= limit))
+                {
+                    continue;
+                }
+
+                var against = Ui.Metrics.Against(events, key, from, now);
+                if (against.Count == 0)
+                {
+                    continue;
+                }
+
+                var shown = share.ToString("0%", CultureInfo.InvariantCulture);
+                var bound = limit.ToString("0%", CultureInfo.InvariantCulture);
+                findings.Add(new Finding(
+                    $"metric:{key}:{product.Key}", Metric,
+                    $"{product.Key}: {m.Label.ToLowerInvariant()} is {shown} ({(below ? "below" : "above")} {bound})",
+                    $"{m.Definition} Over the window it was {m.Value} on {m.Sample.ToString(CultureInfo.InvariantCulture)} items; friction.yml detectors.metrics wants it {(below ? "at least" : "at most")} {bound}. The events below count against it: look for what they share.",
+                    1, Ordered(against)));
+            }
+        }
+
+        return findings;
+    }
 
     private static IReadOnlyList<Evidence> Ordered(IEnumerable<JsonObject> events) =>
         [.. events.OrderBy(e => Spend.Ts(e)).Select(ToEvidence)];
