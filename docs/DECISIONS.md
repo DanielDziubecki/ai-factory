@@ -2381,3 +2381,33 @@ Decision:
 
 Consequences: a process change can be judged by its week before and its week after. The numbers
 are only as good as the log: runs from before a field existed count as zero cost or time.
+
+## ADR-084 The judge holds each product's numbers to limits — amends ADR-057, ADR-083
+
+Status: accepted (2026-12-18)
+
+Context: `factory metrics` (ADR-083) shows how the factory works, but someone has to look at it.
+The daily judge (ADR-057) already turns recurring friction into issues that factory-ops can fix,
+and it should treat a bad number the same way.
+
+Decision:
+- friction.yml `detectors.metrics` sets limits on each product's shares:
+  - specs and PRs approved first time (finding when below the limit);
+  - the share of cost spent redoing runs (finding when above);
+  - the share of tickets that needed Daniel (finding when above);
+  - failed runs (finding when above).
+
+  A share past its limit, over `window_days` and on at least `min_sample` items, is a finding
+  `metric:<key>:<repo>`. A limit of 0 turns that check off.
+- The finding's evidence is the window's events that count against the number, from
+  `Metrics.Against`: the first verdicts that weren't approve, the redone runs, the moves to
+  needs-human, the failed runs. Its explanation gives the definition, the value, the sample and the
+  limit. It is filed, capped and triaged like any friction issue (ADR-071).
+- The factory-wide sum is not judged, because only a product's own numbers say where the problem is.
+- The panel's metrics box draws each share as a dumbbell from last week to this week, with a
+  better/worse label in words. Medians are tiles with their p90, and the redone runs are bars by
+  cost. A table with the definitions stays one click away.
+
+Consequences: a number past its limit reaches the same loop as any friction (issue, triage,
+factory-ops PR, Daniel's merge). The limits are friction thresholds, not brakes: raising one hides
+a finding and never lets more work through.
