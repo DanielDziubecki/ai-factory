@@ -345,6 +345,7 @@ command posted while one runs and another waits cancels the waiting one.
 | What needs me? | ntfy push + Projects view filtered to `status:needs-human` |
 | What keeps going wrong in the factory itself? | `friction` issues in this repo from `factory judge`, the panel's "The factory's own friction" and the daily summary (ADR-057) |
 | How well does the factory work, and did a change help? | `factory metrics` and the panel's "How well it works": six numbers per product and for the whole factory, this week and the week before, each with its sample and definition (ADR-083); the judge files a product's number past friction.yml's limits as friction (ADR-084) |
+| Fallback provider | models.yml `fallback`: a judge whose provider hit its usage limit runs on the fallback, recorded as `fallback_from`; the merge gate holds an approval given on it (ADR-085) |
 
 ## 6. Data flow of one stage run
 

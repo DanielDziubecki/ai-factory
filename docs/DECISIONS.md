@@ -2411,3 +2411,33 @@ Decision:
 Consequences: a number past its limit reaches the same loop as any friction (issue, triage,
 factory-ops PR, Daniel's merge). The limits are friction thresholds, not brakes: raising one hides
 a finding and never lets more work through.
+
+## ADR-085 A judge whose provider hit its usage limit runs on the fallback; its approval never merges by itself — amends ADR-004, ADR-030, ADR-038
+
+Status: accepted (2026-12-18), Daniel's decision
+
+Context: the judges (triage, the spec and plan critics, the reviewer) run on the ChatGPT
+subscription, and the authors run on Claude, so that work is judged by the other model family
+(ADR-004). When ChatGPT's usage limit is reached, every judge fails with "usage limit". The tick
+waits and tries again (ADR-038), and the whole pipeline stops for hours while plenty of the Claude
+subscription is left. The panel showed only "Idle: nothing to run", which doesn't say why.
+
+Decision:
+- models.yml gives a provider a `fallback`: another provider with no fallback of its own (checked
+  at load). `codex` falls back to `claude`.
+- The stage runner switches when the provider's answer is its usage or rate limit
+  (`Tick.IsThrottledError`). It runs the same attempt again on the fallback, once per run. The run's
+  event has the fallback's `family` and `fallback_from` (event.schema.json). The panel's event line
+  says "fallback: openai-codex hit its limit". If the fallback hits its limit too, the run fails as
+  before, and the tick backs off.
+- A reviewer approval given on the fallback carries `fallback_from`. The merge gate holds it: the
+  same model family wrote and judged the code, so Daniel reads and merges it. That keeps ADR-004's
+  independent judge as the last step before main. Critics and triage on the fallback go on as
+  usual, because a later independent review and Daniel still come after them.
+- The panel says why free slots stay free (`Overall.Why`): "N of M slots free", then what each
+  issue in the pipeline waits for (Daniel first, at most eight), or that there is no work left.
+
+Consequences: the pipeline keeps moving through a ChatGPT limit at the cost of Claude usage, and
+critics on the fallback may be more lenient with Claude's own work. `fallback_from` on the event
+lets the metrics (ADR-083) compare those runs with independent ones. Removing `fallback:` from
+models.yml restores the old behaviour.

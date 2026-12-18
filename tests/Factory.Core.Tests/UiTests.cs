@@ -641,6 +641,49 @@ public sealed class DashboardTests
     }
 
     [Fact]
+    public void Idle_with_free_slots_says_what_each_issue_waits_for_you_first()
+    {
+        var o = Overall([E(3, "spec_critic", "escalate", 5, "critique", "needs-human")],
+            issues: [I(57, "plan-review"), I(3, "needs-human")],
+            plan: [new TickStep(57, null, "its last plan_critic run was throttled by the provider; it runs again after 19:45 UTC")]);
+
+        Assert.Equal("idle", o.State);
+        Assert.Equal("3 of 3 slots free: every issue in the pipeline waits for something", o.Why[0]);
+        Assert.StartsWith("#3 (needs-human): waits for you: ", o.Why[1], StringComparison.Ordinal);
+        Assert.Equal("#57 (plan-review): its last plan_critic run was throttled by the provider; it runs again after 19:45 UTC", o.Why[2]);
+        Assert.Equal(3, o.Why.Count);
+    }
+
+    [Fact]
+    public void No_reasons_while_stages_are_due_or_every_slot_runs_and_an_empty_pipeline_says_so()
+    {
+        Assert.Empty(Overall([], issues: [I(2, "refining")], plan: [new TickStep(2, "refiner", "status:refining")]).Why);
+        Assert.Empty(Overall([], issues: [I(1, "in-dev"), I(2, "in-dev"), I(4, "in-dev")],
+            running: [new RunningStage(1, "developer", Now), new RunningStage(2, "developer", Now), new RunningStage(4, "developer", Now)]).Why);
+
+        Assert.Equal(["3 of 3 slots free and no issue in the pipeline: new work starts from an idea or an approved plan"], Overall([]).Why);
+    }
+
+    [Fact]
+    public void Working_below_the_limit_names_what_the_free_slots_wait_for()
+    {
+        var o = Overall([], issues: [I(1, "in-dev"), I(58, "planned")], running: [new RunningStage(1, "developer", Now)]);
+        Assert.Equal("working", o.State);
+        Assert.Equal("2 of 3 slots free: every issue in the pipeline waits for something", o.Why[0]);
+        Assert.Contains(o.Why, w => w.StartsWith("#58 (planned): ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_long_list_names_the_first_issues_and_counts_the_rest()
+    {
+        var rows = Enumerable.Range(1, Dashboard.WhyMax + 3)
+            .Select(n => new PipelineRow(n, "t", "planned", "waiting", "w", null, null, "u", null, null, null, 0, false, false)).ToList();
+        var why = Dashboard.IdleWhy(rows, running: 0, parallel: 4);
+        Assert.Equal(Dashboard.WhyMax + 2, why.Count);
+        Assert.Equal("and 3 more", why[^1]);
+    }
+
+    [Fact]
     public void A_running_stage_makes_it_working()
     {
         var o = Overall([], issues: [I(1, "in-dev"), I(2, "refining")], running: [new RunningStage(1, "developer", Now.AddMinutes(-3))],
