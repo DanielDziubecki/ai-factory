@@ -532,7 +532,9 @@ public sealed class IdeaChatTests : IDisposable
         var html = File.ReadAllText(Path.Combine(Paths.Root, "src", "Factory.Cli", "ui", "index.html"));
 
         Assert.Contains("id=\"draft\"", html, StringComparison.Ordinal);
-        Assert.Contains("id=\"draft-open\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("id=\"draft-open\"", html, StringComparison.Ordinal);   // one "New idea" button, not two
+        Assert.Contains("$(\"idea-open\").addEventListener(\"click\", () => openDraft(\"\"));", js, StringComparison.Ordinal);   // it opens the agent
+        Assert.Contains("id=\"draft-manual\"", html, StringComparison.Ordinal);   // and the plain form stays one click away
         Assert.Contains("post(`${draftPath(product)}/${kind}`, { draft: x.id })", js, StringComparison.Ordinal);   // the id only: the text is the server's
         Assert.Contains("e.key !== \"Enter\" || e.shiftKey", js, StringComparison.Ordinal);
     }
