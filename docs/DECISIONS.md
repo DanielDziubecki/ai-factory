@@ -2174,3 +2174,19 @@ Decision:
 
 Consequences: a plan reaches Daniel after one or two rounds, and the detail lands where the refiner
 reads it. A blocker still stops the plan.
+
+## ADR-077 Two development runs at once and three tickets in development — amends ADR-026, ADR-032
+
+Status: accepted (2026-12-18)
+
+Context: over the last day the factory ran a stage for 94 of 1440 minutes, never more than two at
+once, while `tick_parallel` is 4. With an approved plan, `tick_max: 1` for the developer allowed one
+build at a time across every product, and `wip_in_dev: 2` let two PRs waiting for review or merge
+keep a third ticket from starting. Daniel asked for more in parallel; the VPS has 16 GB and 8 cores,
+and a build with its tests takes about 3–5 GB.
+
+Decision: the developer's `tick_max` is 2 and `wip_in_dev` is 3. `tick_parallel` stays 4, so
+development never takes every slot and the quick stages keep moving beside it.
+
+Consequences: two builds can run at once, in the same or in different sandboxes, each in its own
+worktree. Memory is the thing to watch; if the VPS runs short, lower `tick_max` again.
