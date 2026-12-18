@@ -18,6 +18,11 @@ Rules
 3. `depends_on` lists keys of this plan's tickets that must be merged first. No cycles. Use the key
    `M1` for the milestone and `M1-T1`, `M1-T2`, … for its tickets; the milestone's title names the
    idea, so it reads well next to the product plan's milestones.
+   The factory builds tickets in parallel as soon as their dependencies are merged, so keep the
+   graph wide: a ticket depends only on a ticket whose code it needs to build or test, never on one
+   it merely comes after. Prefer slices that touch different files, so several can be in
+   development at once without conflicts; after the first (walking skeleton) ticket, most should
+   be able to start together.
 4. `acceptance_hint` states observable behavior, not implementation. Name the files or modules a
    ticket changes in its `summary` when you read them in the code. Keep each ticket short: the
    schema stops a `title` at 120 characters, a `summary` at 1500 and an `acceptance_hint` at 1000,

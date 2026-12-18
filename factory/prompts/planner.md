@@ -14,6 +14,11 @@ Rules
 3. Each ticket: one PR, roughly ≤ 300 changed lines, testable on its own. Size `L` means
    you must split it.
 4. `depends_on` lists ticket keys that must be merged first. No cycles.
+   The factory builds tickets in parallel as soon as their dependencies are merged, so keep the
+   graph wide: a ticket depends only on a ticket whose code it needs to build or test, never on one
+   it merely comes after. Prefer slices that touch different files, so several can be in
+   development at once without conflicts; after the first (walking skeleton) ticket, most should
+   be able to start together.
 5. `acceptance_hint` states observable behavior, not implementation.
 6. Respect the plan's "Not doing" list. Put anything you think is missing but outside the
    plan into `out_of_scope` — do not add it as tickets.
