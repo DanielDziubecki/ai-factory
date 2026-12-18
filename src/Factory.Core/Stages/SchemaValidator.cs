@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Json.Schema;
 
 namespace Factory.Core.Stages;
@@ -9,7 +10,7 @@ namespace Factory.Core.Stages;
 /// $ref such as "escalation.schema.json" resolves to the schema with that file name. The schemas
 /// a schema refers to are built first.
 /// </summary>
-public sealed class SchemaValidator
+public sealed partial class SchemaValidator
 {
     private static readonly Uri BaseUri = new("https://ai-factory.invalid/");
     private readonly Dictionary<string, JsonSchema> _schemas = new(StringComparer.Ordinal);
@@ -74,8 +75,23 @@ public sealed class SchemaValidator
 
         var errors = new List<string>();
         Collect(result, errors);
-        return errors.Count > 0 ? errors : ["the output doesn't match the schema"];
+        if (errors.Count == 0)
+        {
+            return ["the output doesn't match the schema"];
+        }
+
+        // The validator's container lines ("Some properties did not match", "Some items do not match", a
+        // failed anyOf) name nothing to fix, and with a few bad fields they pushed the real errors past
+        // the ten a retry shows (a 15-ticket plan, ADR-069): kept only when nothing else is left. Each line once.
+        var leaves = errors.Where(e => !IsContainer(e)).Distinct(StringComparer.Ordinal).ToList();
+        return leaves.Count > 0 ? leaves : [.. errors.Distinct(StringComparer.Ordinal)];
     }
+
+    private static bool IsContainer(string error) =>
+        ContainerError().IsMatch(error);
+
+    [GeneratedRegex(@"^\S*: (properties|items|prefixItems|anyOf|oneOf|allOf|if|then|else|dependentSchemas|\$ref): ")]
+    private static partial Regex ContainerError();
 
     private static void Collect(EvaluationResults node, List<string> errors)
     {
