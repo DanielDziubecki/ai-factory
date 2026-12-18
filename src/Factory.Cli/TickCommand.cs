@@ -106,7 +106,7 @@ public static class TickCommand
         var events = new EventLog(FactoryState.EventsPath()).For(null, startedBy);
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         var notifier = FactoryState.Notifier(http, Console.Error, paths);
-        var retryAfter = TimeSpan.FromMinutes(budgets.RateLimits.RetryAfterMinutes > 0 ? budgets.RateLimits.RetryAfterMinutes : 30);
+        var retryAfter = budgets.RateLimits.RetryAfter;
 
         // Daniel's pause from `factory ui` (ADR-043): nothing new starts, not even the scheduler's moves
         var control = new FactoryControl(FactoryState.ControlPath());

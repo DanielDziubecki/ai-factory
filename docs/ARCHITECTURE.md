@@ -137,7 +137,7 @@ Cap: `budgets.yml: proposals_per_day`.
   to `tick_parallel`), one stage per issue at a time; when a stage ends, and every minute, the tick
   looks again and starts what is next. A status label a half-done move lost comes back from the event log
   first (ADR-037). A run the provider throttled, or a stage that crashed, runs again after a
-  pause; a crash is an event and one push (ADR-038). A wait that outlasts the tick (a human, a pause,
+  pause; the pause after a throttle doubles with each throttle of the role in a row, up to 8 times the base (ADR-078); a crash is an event and one push (ADR-038). A wait that outlasts the tick (a human, a pause,
   a config problem) goes into the event log once per reason, as `stage: tick`, `outcome: waits` (ADR-041). One tick at a time, within the daily run limit. One stage at a time on an issue: `factory stage` holds the issue's lock, and the tick leaves an issue locked by another process alone (ADR-047). An issue whose last run of that role failed (without `--post`; with it, the issue moves to
   `needs-human` on `no_output`, ADR-046) waits for a human, and so does one whose review approved: it waits for the merge. Each round, for a product
   attention.yml lets merge without Daniel, the merge gate (ADR-035, §3.6).

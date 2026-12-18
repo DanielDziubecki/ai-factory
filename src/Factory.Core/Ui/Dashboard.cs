@@ -40,6 +40,9 @@ public sealed record DashboardLimits(int StageRunsPerDay, int TickParallel, doub
     /// <summary>budgets.yml monthly_alert_at: the share of monthly_usd the page warns at.</summary>
     public double MonthlyAlertAt { get; init; } = 0.8;
 
+    /// <summary>budgets.yml rate_limits.retry_after_minutes, resolved as the tick resolves it (ADR-078): the base pause after a throttle or crash.</summary>
+    public TimeSpan RetryAfter { get; init; } = TimeSpan.FromMinutes(30);
+
     /// <summary>From budgets.yml; a key it lacks (or renames) is 0, shown as no limit, never an error.</summary>
     public static DashboardLimits Parse(string budgetsYaml)
     {
@@ -54,6 +57,7 @@ public sealed record DashboardLimits(int StageRunsPerDay, int TickParallel, doub
             FailureRate1h = budgets.CircuitBreakers.StageFailureRate1h,
             MinRuns1h = budgets.CircuitBreakers.MinRuns1h,
             MonthlyAlertAt = budgets.MonthlyAlertAt,
+            RetryAfter = budgets.RateLimits.RetryAfter,
         };
     }
 
