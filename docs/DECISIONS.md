@@ -1669,6 +1669,11 @@ every stage. A product registered before this needs the two new labels in its re
 scripts/create-labels.sh OWNER/NAME`; `factory product add` sets them for a new one), or opening an
 idea fails with gh's error.
 
+Amended (2026-12-18): an idea's plan may have up to 15 tickets (idea-planner.md rule 7), up from 10.
+job-radar#57 came to about 13 one-PR tickets, and splitting it or making tickets larger each cost
+more than a longer plan to read. The one-PR, ~300-line ticket stays; past 15 the planner asks
+Daniel how to split. plan.schema.json allows 25 per milestone and is unchanged.
+
 ## ADR-062 Deploys are code: Railway staging, smoke tests, production, health and rollback after every merge — resolves O-7
 
 Status: accepted (2026-12-17)
