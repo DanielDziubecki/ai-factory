@@ -2024,3 +2024,24 @@ Consequences: a new product's sandbox is made without pausing the factory or ope
 The proxy serves every sandbox, so for those minutes the others may reach the installers' hosts
 too: download sites, not new places to send data. An installer that moves to a new host makes
 provision fail on it until the host is added to the file in a PR.
+
+## ADR-069 Schema errors name the fields to fix; the idea planner aims under its limits
+
+Status: accepted (2026-12-18)
+
+Context: a 15-ticket plan (ADR-061) failed its schema twice in a row: a few ticket summaries were
+1504–1670 characters against a limit of 1500. The retry shows the model ten errors, but the
+validator's list starts with container lines ("Some properties did not match", "Some items do not
+match", repeated per level and per branch), so with a few bad fields the lines that named them
+(`/milestones/0/tickets/3/summary: maxLength …`) never reached the model. Two failed runs also
+tripped the failure-rate breaker and stopped every product for an hour.
+
+Decision:
+- `SchemaValidator.Validate` drops the container lines when anything else is left, and lists each
+  error once. The retry, the event's `error` and the human brief all get the fields to fix first,
+  with the answer's length and a target added to each `maxLength` (`PromptBuilder.WithLengths`).
+- The idea planner's prompt names the ticket fields' limits and asks for about two thirds of each,
+  since models can't count characters; the refiner writes the detail.
+
+Consequences: a retry sees every field that broke the schema, not only the first. No schema
+changes; an output that only fails a container rule (none today) still reports it.
