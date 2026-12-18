@@ -468,6 +468,33 @@ public sealed class DesignTests : IDisposable
         Assert.Contains("status:design", Assert.Throws<InvalidOperationException>(() => stage.TrialStatus("ux_designer", "in-dev", post: false)).Message, StringComparison.Ordinal);
     }
 
+    // --- triage takes proposals in the tick (ADR-073) ---
+
+    [Fact]
+    public void Triage_moves_a_proposal_by_its_decision_and_says_so_in_its_comment()
+    {
+        var stage = new IssueStage(Rules, IssueStageTests.Loops, new PostedCommentTests.Gh(), new EventLog(EventsPath));
+        static JsonObject Triage(string decision, int? duplicateOf = null) => new()
+        {
+            ["decision"] = decision,
+            ["reason"] = "the breaker should count one issue once",
+            ["duplicate_of"] = duplicateOf,
+            ["proposed_type"] = "bug",
+            ["proposed_risk"] = "high",
+            ["injection_suspected"] = false,
+        };
+
+        var accepted = stage.Decide("o/shop", 7, "proposed", "triage", new StageResult(StageOutcome.Done, Triage("accept"), 1, null, null, null));
+        var duplicate = stage.Decide("o/shop", 7, "proposed", "triage", new StageResult(StageOutcome.Done, Triage("duplicate", 3), 1, null, null, null));
+
+        Assert.Equal(("accept", "planned"), (accepted.On, accepted.To));
+        Assert.Equal(("duplicate", "rejected"), (duplicate.On, duplicate.To));
+        var comment = OutputMarkdown.Render("triage", Triage("accept"), null);
+        Assert.Contains("## Triage: accepted", comment, StringComparison.Ordinal);
+        Assert.Contains("**Proposed risk:** high", comment, StringComparison.Ordinal);
+        Assert.Contains("## Triage: duplicate of #3", OutputMarkdown.Render("triage", Triage("duplicate", 3), null), StringComparison.Ordinal);
+    }
+
     // --- the spec labels a UI ticket ---
 
     [Fact]

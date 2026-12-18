@@ -55,7 +55,7 @@ public sealed class TickTests : IDisposable
     {
         var roles = Models.Roles.Where(r => r.Value.Tick).Select(r => r.Key).Order(StringComparer.Ordinal);
 
-        Assert.Equal(["developer", "idea_planner", "plan_critic", "refiner", "reviewer", "spec_critic", "ux_designer"], roles);
+        Assert.Equal(["developer", "idea_planner", "plan_critic", "refiner", "reviewer", "spec_critic", "triage", "ux_designer"], roles);
         Assert.Equal(1, Models.Roles["developer"].TickMax);   // up to an hour per attempt: one per tick (ADR-032)
         Assert.Equal(1, Models.Roles["ux_designer"].TickMax);   // installs its tools and takes screenshots: one per tick (ADR-063)
     }
@@ -69,12 +69,12 @@ public sealed class TickTests : IDisposable
             Issue(5, "status:planned"),        // the scheduler's, not a role's
             Issue(6, "status:needs-human"),    // a human's
             Issue(7, "status:in-dev"),
-            Issue(8, "status:proposed"),       // triage: not tick yet
+            Issue(8, "status:proposed"),       // triage (ADR-073)
             Issue(9, "type:chore"),            // no status
             Issue(10, "status:in-review"),
             Issue(11, "status:merged"));       // nobody's
 
-        Assert.Equal([(3, "refiner"), (4, "spec_critic"), (10, "reviewer"), (7, "developer")], steps.Select(s => (s.Issue, s.Role)));
+        Assert.Equal([(3, "refiner"), (4, "spec_critic"), (8, "triage"), (10, "reviewer"), (7, "developer")], steps.Select(s => (s.Issue, s.Role)));
     }
 
     [Fact]
