@@ -119,6 +119,11 @@ function renderStatus(v) {
   $("status").className = `status card ${o.state}`;
   $("headline").textContent = o.headline;
   $("holds").replaceChildren(...o.holds.map((t) => el("li", {}, t)));
+  if (o.breaker_holds) {
+    // ADR-082: the breaker counts runs from Daniel's reset; new failures trip it again
+    $("holds").append(el("li", {}, el("button", { class: "big primary", onclick: () => act("/api/breaker-reset",
+      "Reset the failure-rate breaker? It forgets the last hour's failures and counts runs from now; new failures trip it again.") }, "↻ Resume despite the breaker")));
+  }
   $("warnings").replaceChildren(...o.warnings.map((t) => el("li", {}, t)));
   const full = h.runs_per_day && h.runs_today >= h.runs_per_day;
   const near = h.runs_per_day && h.runs_today >= 0.8 * h.runs_per_day;

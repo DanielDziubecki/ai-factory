@@ -128,7 +128,7 @@ public sealed record EventRow(DateTimeOffset? Ts, int? Issue, string Stage, stri
 /// (a brake or a silent tick keeps it from starting stages; Holds says which), <c>working</c> (a
 /// stage runs) or <c>idle</c>. Warnings are what may block it soon, or went wrong lately.
 /// </summary>
-public sealed record Overall(string State, string Headline, IReadOnlyList<string> Holds, IReadOnlyList<string> Warnings);
+public sealed record Overall(string State, string Headline, IReadOnlyList<string> Holds, IReadOnlyList<string> Warnings, bool BreakerHolds = false);
 
 public sealed record Health(
     int RunsToday, int RunsPerDay, int Running, int Parallel, DateTimeOffset? LastEvent, DateTimeOffset? TickLogWritten,
@@ -459,11 +459,13 @@ public static class Dashboard
             }
         }
 
+        var breaker = false;
         if (limits.FailureRate1h > 0)
         {
             var rate = Spend.LastHour(all, now);
             if (rate.Runs >= Math.Max(1, limits.MinRuns1h) && rate.Rate > limits.FailureRate1h)
             {
+                breaker = true;
                 holds.Add($"runs on {Num(rate.Failures)} issue(s) failed or crashed in the last hour's {Num(rate.Runs)} stage runs: the breaker starts nothing until the rate drops");
             }
         }
@@ -482,7 +484,7 @@ public static class Dashboard
             : running > 0 ? ("working", $"Working: {Num(running)} stage{Plural(running)} running" + (due > 0 ? $", {Num(due)} due next" : "") + waiting)
             : due > 0 ? ("idle", $"Idle: {Num(due)} stage{Plural(due)} start{(due == 1 ? "s" : "")} at the next round" + waiting)
             : ("idle", "Idle: nothing to run" + waiting);
-        return new Overall(state, headline, holds, warnings);
+        return new Overall(state, headline, holds, warnings, breaker);
     }
 
     /// <summary>One event in plain words, for a person: who did what, and where the issue went.</summary>
@@ -503,6 +505,7 @@ public static class Dashboard
             (Tick.Ui, "stop_requested") => "you asked to stop its run (UI)",
             (Tick.Ui, "paused") => "you paused the factory (UI)",
             (Tick.Ui, "resumed") => "you resumed the factory (UI)",
+            (Tick.Ui, Spend.BreakerReset) => "you reset the failure-rate breaker (UI): it counts runs from here",
             (Tick.Ui, "product_paused") => "you paused this product (UI)",
             (Tick.Ui, "product_resumed") => "you resumed this product (UI)",
             (_, Tick.Stopped) => $"{who} was stopped from the UI",

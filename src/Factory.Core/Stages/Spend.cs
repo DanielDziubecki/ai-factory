@@ -56,11 +56,24 @@ public static class Spend
     /// names a model but ran nothing, so it isn't a run. One issue's failures count once (ADR-070):
     /// that issue already went to Daniel, and the breaker is for what breaks many issues at once.
     /// </summary>
+    /// <summary>The outcome of Daniel's reset of the failure-rate breaker from the panel (ADR-082).</summary>
+    public const string BreakerReset = "breaker_reset";
+
     public static FailureRate LastHour(IEnumerable<JsonObject> events, DateTimeOffset now)
     {
+        ArgumentNullException.ThrowIfNull(events);
+        var all = events as IReadOnlyCollection<JsonObject> ?? [.. events];
         var from = now - TimeSpan.FromHours(1);
+        // ADR-082: Daniel's reset starts the window again; runs before it no longer count
+        var reset = all.Where(e => e["stage"]?.ToString() == Tick.Ui && e["outcome"]?.ToString() == BreakerReset)
+            .Select(Ts).Where(t => t is { } at && at <= now).Max();
+        if (reset is { } r && r > from)
+        {
+            from = r;
+        }
+
         // a chat turn (ADR-054, ADR-064) is no stage run: it counts against the day's runs and the spend, not this breaker
-        var runs = events.Where(e => e["stage"]?.ToString() is { } stage && stage != TickStage && stage != StatusRepair.Stage && !Chat.IssueChat.IsChat(stage)
+        var runs = all.Where(e => e["stage"]?.ToString() is { } stage && stage != TickStage && stage != StatusRepair.Stage && !Chat.IssueChat.IsChat(stage)
                 && Ts(e) is { } ts && ts > from && ts <= now
                 && (e["outcome"]?.ToString() == Tick.Crashed
                     || (e["model"] is JsonValue && e["outcome"]?.ToString() is { } outcome && outcome != "budget_exceeded")))
