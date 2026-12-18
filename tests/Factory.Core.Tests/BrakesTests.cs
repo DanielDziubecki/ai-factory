@@ -96,7 +96,7 @@ public sealed class SpendTests
             Event(Now - TimeSpan.FromMinutes(61), outcome: Tick.FailedRun),                 // older than an hour
             Event(Now - TimeSpan.FromMinutes(50)),                                          // a run that worked
             Event(Now - TimeSpan.FromMinutes(40), outcome: Tick.FailedRun, error: "status 429"),   // throttled
-            Event(Now - TimeSpan.FromMinutes(30), outcome: Tick.Crashed, model: null),      // a crash names no model
+            Event(Now - TimeSpan.FromMinutes(30), issue: 8, outcome: Tick.Crashed, model: null),      // a crash names no model
             Event(Now - TimeSpan.FromMinutes(20), outcome: "escalate"),                     // a question is a run that worked
             Event(Now - TimeSpan.FromMinutes(15), outcome: "budget_exceeded"),              // the daily limit refused: nothing ran
             Event(Now - TimeSpan.FromMinutes(10), stage: "tick", outcome: "waits"),         // the tick's own line (ADR-041)
@@ -109,6 +109,22 @@ public sealed class SpendTests
         Assert.Equal(new FailureRate(4, 2), rate);
         Assert.Equal(0.5, rate.Rate);
         Assert.Equal(0, Spend.LastHour([], Now).Rate);
+    }
+
+    [Fact]
+    public void One_issues_failures_count_once_and_other_issues_each_count()
+    {
+        JsonObject[] events =
+        [
+            Event(Now - TimeSpan.FromMinutes(50), issue: 57, outcome: Tick.FailedRun),
+            Event(Now - TimeSpan.FromMinutes(40), issue: 57, outcome: Tick.FailedRun),   // the same issue again: already with Daniel
+            Event(Now - TimeSpan.FromMinutes(35), issue: 57, outcome: Tick.Crashed, model: null),
+            Event(Now - TimeSpan.FromMinutes(30), issue: 57, outcome: Tick.FailedRun, repo: "o/blog"),   // another repo's 57
+            Event(Now - TimeSpan.FromMinutes(20), issue: 9, outcome: Tick.FailedRun),
+            Event(Now - TimeSpan.FromMinutes(10), issue: 9),
+        ];
+
+        Assert.Equal(new FailureRate(6, 3), Spend.LastHour(events, Now));
     }
 }
 
@@ -173,7 +189,7 @@ public sealed class TickBrakesTests : IDisposable
         Assert.Equal(1000, b.MonthlyUsd);
         Assert.Equal(0.8, b.MonthlyAlertAt);
         Assert.Equal(0.2, b.CircuitBreakers.StageFailureRate1h);
-        Assert.Equal(5, b.CircuitBreakers.MinRuns1h);
+        Assert.Equal(10, b.CircuitBreakers.MinRuns1h);
         Assert.Equal(2, b.CircuitBreakers.ReopenLimit);
         Assert.Equal(12, b.Stalls.StatusHours);
         Assert.Equal(48, b.Stalls.HumanHours);
@@ -252,7 +268,7 @@ public sealed class TickBrakesTests : IDisposable
     private static JsonObject[] Runs(int ok, int failed) =>
     [
         .. Enumerable.Range(0, ok).Select(i => SpendTests.Event(Now - TimeSpan.FromMinutes(10 + i))),
-        .. Enumerable.Range(0, failed).Select(i => SpendTests.Event(Now - TimeSpan.FromMinutes(5 + i), outcome: Tick.Crashed, model: null)),
+        .. Enumerable.Range(0, failed).Select(i => SpendTests.Event(Now - TimeSpan.FromMinutes(5 + i), issue: 100 + i, outcome: Tick.Crashed, model: null)),   // each on its own issue
     ];
 
     [Fact]
@@ -264,7 +280,7 @@ public sealed class TickBrakesTests : IDisposable
         await brakes.HoldAsync(Runs(ok: 3, failed: 2), apply: true, CancellationToken.None);
 
         Assert.NotNull(hold);
-        Assert.Contains("2 of the last hour's 5 stage runs failed or crashed (40%", hold, StringComparison.Ordinal);
+        Assert.Contains("runs on 2 issue(s) failed or crashed in the last hour's 5 stage runs (40%", hold, StringComparison.Ordinal);
         Assert.Contains("paused", Assert.Single(_phone.Sent).Title, StringComparison.Ordinal);
 
         // the hour moved on: the episode ends, and the next one pushes again

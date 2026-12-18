@@ -123,7 +123,7 @@ public sealed class TickBrakes(BudgetsConfig budgets, BrakeLedger ledger, INotif
             var rate = Spend.LastHour(events, now);
             if (rate.Runs >= Math.Max(1, breaker.MinRuns1h) && rate.Rate > breaker.StageFailureRate1h)
             {
-                var why = $"{Num(rate.Failures)} of the last hour's {Num(rate.Runs)} stage runs failed or crashed ({Percent(rate.Rate)}, budgets.yml circuit_breakers.stage_failure_rate_1h {Percent(breaker.StageFailureRate1h)}); the tick starts nothing until the rate is below it";
+                var why = $"runs on {Num(rate.Failures)} issue(s) failed or crashed in the last hour's {Num(rate.Runs)} stage runs ({Percent(rate.Rate)}, budgets.yml circuit_breakers.stage_failure_rate_1h {Percent(breaker.StageFailureRate1h)}); the tick starts nothing until the rate is below it";
                 hold ??= why;
                 await PushOnceAsync(FailureKey, new Notification(
                     "Factory paused: too many failed stage runs",

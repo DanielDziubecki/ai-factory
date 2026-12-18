@@ -557,7 +557,8 @@ records its name in `~/.local/state/factory/panel-host`; there is nothing to set
 - at 100%, when the tick starts nothing more this month (`factory stage … --post` by hand still
   runs);
 - when more than `circuit_breakers.stage_failure_rate_1h` of the last hour's runs failed or
-  crashed, which pauses the tick until the rate drops;
+  crashed (judged on at least `min_runs_1h` runs; one issue's repeated failures count once, ADR-070),
+  which pauses the tick until the rate drops;
 - when an issue sits in one status too long (`stalls`: 12 h where a stage should move it, 48 h
   waiting for you).
 
