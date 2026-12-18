@@ -2175,6 +2175,23 @@ Decision:
 Consequences: a plan reaches Daniel after one or two rounds, and the detail lands where the refiner
 reads it. A blocker still stops the plan.
 
+## ADR-076 The planners keep the dependency graph wide — amends ADR-061
+
+Status: accepted (2026-12-18)
+
+Context: the scheduler starts a ticket once the tickets it depends on are merged, and the tick runs
+stages on different issues at once. Plans chained their tickets (T1 → T2 → T3 …) by the order they
+were written, so after an approval one or two tickets could start and the rest waited, however many
+slots were free.
+
+Decision: `planner.md` and `idea-planner.md` say the factory builds tickets in parallel, so a ticket
+depends only on one whose code it needs to build or test, and slices should touch different files.
+After the walking skeleton most tickets should be able to start together. The plan critic's ordering
+check names a needless dependency as a finding.
+
+Consequences: an approved plan fills the WIP limits instead of feeding one ticket at a time. Two
+parallel tickets can still touch the same file; CI and the reviewer catch a clash as before.
+
 ## ADR-077 Two development runs at once and three tickets in development — amends ADR-026, ADR-032
 
 Status: accepted (2026-12-18)

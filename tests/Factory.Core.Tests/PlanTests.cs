@@ -244,6 +244,18 @@ public sealed class PlanApprovalTests : IDisposable
         Assert.Equal(new Dictionary<string, int> { ["M1-T1"] = 100, ["M1-T2"] = 101, ["M1-T3"] = 102 }, saved.Tickets);
     }
 
+    [Theory]
+    [InlineData("planner.md")]
+    [InlineData("idea-planner.md")]
+    public void The_planners_keep_the_dependency_graph_wide(string prompt)
+    {
+        // ADR-076: chained dependencies left one ticket buildable at a time
+        var text = File.ReadAllText(Path.Combine(FactoryPaths.Discover(AppContext.BaseDirectory).Prompts, prompt));
+
+        Assert.Contains("graph wide", text, StringComparison.Ordinal);
+        Assert.Contains("never on one\n   it merely comes after", text.Replace("\r", "", StringComparison.Ordinal), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task The_plan_reviews_notes_go_into_the_tickets_they_name()
     {
