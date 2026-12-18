@@ -77,6 +77,30 @@ public sealed class TickTests : IDisposable
         Assert.Equal([(3, "refiner"), (4, "spec_critic"), (8, "triage"), (10, "reviewer"), (7, "developer")], steps.Select(s => (s.Issue, s.Role)));
     }
 
+    // --- an issue that builds on another waits for it (ADR-079) ---
+
+    [Fact]
+    public void Follow_ups_and_waits_for_lines_name_what_an_issue_waits_for()
+    {
+        Assert.Equal([125], OpenIssue.Dependencies("Follow-up to #125: Refresh the panel", "body"));
+        Assert.Equal([57, 12], OpenIssue.Dependencies("Tailored CV", "## Related issues\n- #57: Waits for #57's sign-in.\n- #20: Builds on the rating.\nWaits for: #12\n"));
+        Assert.Empty(OpenIssue.Dependencies("Tailored CV", "- #20: Builds on the rating by #20.\nIt waits for: #3 in prose"));
+        Assert.Equal([4], OpenIssue.ParseList("""[{"number": 9, "labels": [], "title": "Follow-up to #4: x", "body": ""}]""")[0].WaitsFor);
+    }
+
+    [Fact]
+    public void An_issue_waits_while_what_it_builds_on_is_open_and_unmerged()
+    {
+        var follow = Issue(8, "status:proposed") with { WaitsFor = [5] };
+
+        var waiting = Assert.Single(Plan(follow, Issue(5, "status:in-review")), s => s.Issue == 8);
+        Assert.Null(waiting.Role);
+        Assert.Contains("waits for #5", waiting.Reason, StringComparison.Ordinal);
+
+        Assert.Equal("triage", Assert.Single(Plan(follow, Issue(5, "status:merged")), s => s.Issue == 8).Role);   // its code is on main
+        Assert.Equal("triage", Assert.Single(Plan(follow)).Role);   // closed: not in the open list
+    }
+
     [Fact]
     public void Two_statuses_wait_for_a_human()
     {

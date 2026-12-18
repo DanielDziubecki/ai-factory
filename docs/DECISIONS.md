@@ -2232,3 +2232,23 @@ budgets.yml at start, so a changed delay shows there after a restart.
 Consequences: an hours-long limit costs a handful of runs instead of one every half hour. A run
 requested from the UI still overrides any pause (ADR-043). `stage_runs_per_day`, the failure
 breaker, the per-ticket budget and the pushes per throttled run are unchanged.
+
+## ADR-079 An issue that builds on another waits for it — amends ADR-053, ADR-061, ADR-073
+
+Status: accepted (2026-12-18)
+
+Context: three of the five things waiting for Daniel were "wait until the issue this builds on is
+merged": two follow-ups (ADR-053) of tickets whose PRs hadn't merged, which triage now takes
+(ADR-073), and an idea (job-radar #58) that needs #57's code. Each stage escalated to ask, and each
+recommended waiting.
+
+Decision:
+- The tick reads each open issue's title and body. An issue waits for issue N when its title starts
+  "Follow-up to #N", or when its body has a line "Waits for: #N" or the related-issue line
+  "- #N: Waits for …" an idea draft renders.
+- While N is open and not in `status:merged` or `deployed`, no stage runs on the issue; the tick's
+  reason is "it waits for #N to merge or close". A closed or merged N lets it go on.
+- `idea-chat.md` writes such a related line only for a real dependency, never for an overlap.
+
+Consequences: dependency waits leave Daniel's list and show on the board and in the panel as waits.
+A line in an issue can only make it wait, never run anything.

@@ -74,6 +74,10 @@ the one Daniel accepts. When nothing in it changed, leave the block out; the car
   the refiner settles or asks them.
   Settle what you can with Daniel first.
 - `related`: only issues from the list you were given, by number.
+- When the idea builds on an open issue that must merge first (it needs that issue's code or data),
+  list it in `related` with a note that starts with "Waits for" ("Waits for #57's sign-in and CV
+  upload"). The factory then starts planning only once that issue is merged or closed, instead of
+  asking Daniel. Use it only for a real dependency, never for an issue that merely overlaps.
 - The title is one line, at most 120 characters. The rendered description (problem, outcome, the
   lists) must stay under 8000 characters: keep it tight.
 - Say in your prose what changed in the draft; the block itself never shows as text.
