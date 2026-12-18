@@ -1,0 +1,166 @@
+using System.Text.Json.Nodes;
+using Factory.Core.Stages;
+using Factory.Core.Ui;
+
+namespace Factory.Core.Tests;
+
+public sealed class MetricsTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
+
+    private static JsonObject E(double hoursAgo, int issue, string stage, string outcome, double? cost = null, bool run = false,
+        string? to = null, long? ms = null, string repo = "o/shop")
+    {
+        var e = new JsonObject
+        {
+            ["ts"] = (Now - TimeSpan.FromHours(hoursAgo)).ToString("O"),
+            ["repo"] = repo,
+            ["issue"] = issue,
+            ["stage"] = stage,
+            ["actor"] = stage,
+            ["outcome"] = outcome,
+        };
+        if (run)
+        {
+            e["model"] = "m";
+        }
+
+        if (cost is not null)
+        {
+            e["cost_usd"] = cost;
+        }
+
+        if (to is not null)
+        {
+            e["to_status"] = to;
+        }
+
+        if (ms is not null)
+        {
+            e["duration_ms"] = ms;
+        }
+
+        return e;
+    }
+
+    // issue 1: spec approved first time, review asked for changes once, merged; issue 2: escalated to Daniel, answered, still open
+    private static readonly JsonObject[] Story =
+    [
+        E(50, 1, "refiner", "done", cost: 1, run: true, ms: 3_600_000),
+        E(49, 1, "spec_critic", "done", cost: 0.5, run: true),
+        E(49, 1, "spec_critic", "approve", to: "ready"),
+        E(40, 1, "developer", "done", cost: 4, run: true, ms: 7_200_000),
+        E(39, 1, "reviewer", "done", cost: 1, run: true),
+        E(39, 1, "reviewer", "changes", to: "in-dev"),
+        E(30, 1, "developer", "done", cost: 2, run: true, ms: 3_600_000),
+        E(29, 1, "reviewer", "done", cost: 1, run: true),
+        E(29, 1, "reviewer", "approve", to: "ready-to-merge"),
+        E(20, 1, "merge", "pr_merged", to: "merged"),
+        E(45, 2, "refiner", "done", cost: 1, run: true),
+        E(44, 2, "spec_critic", "done", cost: 0.5, run: true),
+        E(44, 2, "spec_critic", "escalate", to: "needs-human"),
+        E(34, 2, "command", "answer", to: "refining"),
+        E(33, 2, "refiner", "done", cost: 1, run: true),
+        E(32, 2, "refiner", Tick.Crashed),
+        E(31, 2, "refiner", "done", cost: 1, run: true),
+        E(31, 2, "issue_chat", "replied", cost: 3, run: true),   // a chat turn is no stage run
+    ];
+
+    private static Dictionary<string, Metric> Numbers(IReadOnlyList<JsonObject> events, IReadOnlyList<FollowUp>? followUps = null) =>
+        Metrics.Window(events, followUps ?? [], Now - TimeSpan.FromDays(7), Now).Numbers.ToDictionary(m => m.Key);
+
+    [Fact]
+    public void First_pass_counts_each_issues_first_verdict_only()
+    {
+        var n = Numbers(Story);
+        Assert.Equal("50%", n["spec_critic_first_pass"].Value);   // 1 approved, 2 escalated
+        Assert.Equal(2, n["spec_critic_first_pass"].Sample);
+        Assert.Equal("0%", n["reviewer_first_pass"].Value);       // its first verdict asked for changes; the later approval doesn't count
+        Assert.Equal(1, n["reviewer_first_pass"].Sample);
+    }
+
+    [Fact]
+    public void Reruns_are_named_by_what_came_before_them()
+    {
+        var byIssue = Story.GroupBy(e => $"{e["repo"]}#{e["issue"]}").ToDictionary(g => g.Key, g => g.ToList());
+        var causes = Metrics.Reruns(byIssue, _ => true).ToDictionary(c => c.Cause);
+
+        Assert.Equal(new RerunCause("review asked for changes", 2, 3, 1), causes["review asked for changes"]);   // developer and reviewer again
+        Assert.Equal(2, causes["your answer"].Runs);    // the refiner after it, and the crash
+        Assert.Equal(1, causes["a failed run"].Runs);   // the refiner after the crash
+        Assert.Equal(3, causes.Count);
+        Assert.Equal("review asked for changes", Metrics.Reruns(byIssue, _ => true)[0].Cause);   // the costliest first
+    }
+
+    [Fact]
+    public void A_merged_ticket_reports_cost_time_and_work_left()
+    {
+        var n = Numbers(Story, [new FollowUp("o/shop", 9, 1)]);
+        Assert.Equal("median $9.50, p90 $9.50", n["ticket_cost"].Value);   // every run up to the merge, chats excluded
+        Assert.StartsWith("median 30.0 h, p90 30.0 h; agents worked median 4.0 h", n["ticket_time"].Value, StringComparison.Ordinal);
+        Assert.Equal("100%", n["follow_ups"].Value);
+        Assert.Equal("0%", Numbers(Story)["follow_ups"].Value);
+    }
+
+    [Fact]
+    public void Daniels_part_counts_escalations_and_his_waits()
+    {
+        var n = Numbers(Story);
+        Assert.Equal("50% (1 questions)", n["needs_you"].Value);
+        Assert.Equal(2, n["needs_you"].Sample);
+        Assert.Equal(2, n["waited_for_you"].Sample);   // 10 h in needs-human, 9 h waiting to merge
+        Assert.Equal("median 9.0 h, p90 10.0 h, total 19.0 h", n["waited_for_you"].Value);
+    }
+
+    [Fact]
+    public void Failed_runs_and_redone_runs_are_shares_of_the_windows_runs()
+    {
+        var n = Numbers(Story);
+        Assert.Equal("9%", n["failed_runs"].Value);   // 1 crash of 11 stage runs
+        Assert.Equal(11, n["failed_runs"].Sample);
+        Assert.StartsWith("45% of runs, 38% of cost", n["reruns"].Value, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_window_counts_only_its_own_events_and_an_empty_one_says_so()
+    {
+        var empty = Metrics.Window(Story, [], Now - TimeSpan.FromDays(30), Now - TimeSpan.FromDays(20)).Numbers;
+        Assert.All(empty, m => Assert.Equal(0, m.Sample));
+        Assert.Equal("–", empty.Single(m => m.Key == "failed_runs").Value);
+        Assert.All(empty, m => Assert.False(string.IsNullOrWhiteSpace(m.Definition)));
+    }
+
+    [Fact]
+    public void Each_product_has_its_scope_and_the_factory_sums_them()
+    {
+        JsonObject[] events = [.. Story, E(10, 5, "refiner", Tick.Crashed, repo: "o/blog")];
+        var scopes = Metrics.Build(events, [("shop", "o/shop"), ("blog", "o/blog")], [], Now, 7);
+
+        Assert.Equal(["", "shop", "blog"], scopes.Select(s => s.Product));
+        Assert.Equal(12, scopes[0].Now.Numbers.Single(m => m.Key == "failed_runs").Sample);
+        Assert.Equal(1, scopes[2].Now.Numbers.Single(m => m.Key == "failed_runs").Sample);
+        Assert.Equal(Now - TimeSpan.FromDays(7), scopes[1].Before.To);   // the window before, for before and after
+        Assert.Single(Metrics.Build(Story, [("shop", "o/shop")], [], Now, 7));   // one product: no factory-wide scope
+    }
+
+    [Theory]
+    [InlineData(new double[] { }, null, null)]
+    [InlineData(new double[] { 5 }, 5d, 5d)]
+    [InlineData(new double[] { 4, 1, 3, 2 }, 2d, 4d)]
+    [InlineData(new double[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }, 5d, 9d)]
+    public void Medians_and_p90_are_values_from_the_sample(double[] xs, double? median, double? p90)
+    {
+        Assert.Equal(median, Metrics.Median(xs));
+        Assert.Equal(p90, Metrics.P90(xs));
+    }
+
+    [Fact]
+    public void The_report_shows_each_number_with_its_sample_the_window_before_and_its_definition()
+    {
+        var text = Metrics.Render(Metrics.Build(Story, [("shop", "o/shop")], [], Now, 7));
+        Assert.Contains("== shop (o/shop), 2026-12-11 12:00 to 2026-12-18 12:00", text, StringComparison.Ordinal);
+        Assert.Contains("  Failed runs: 9% (n=11); before: – (n=0)", text, StringComparison.Ordinal);
+        Assert.Contains("crashed, failed or gave no valid output", text, StringComparison.Ordinal);
+        Assert.Contains("    review asked for changes: 2 runs, $3.00, 1.0 h", text, StringComparison.Ordinal);
+    }
+}

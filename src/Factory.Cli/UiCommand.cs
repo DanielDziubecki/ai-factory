@@ -120,6 +120,8 @@ public static class UiCommand
         app.MapGet("/app.js", () => Results.Content(Asset("app.js"), "text/javascript; charset=utf-8"));
         app.MapGet("/app.css", () => Results.Content(Asset("app.css"), "text/css; charset=utf-8"));
         app.MapGet("/api/state", async (CancellationToken ct) => Results.Content(Serialize(await source.ViewAsync(ct)), "application/json"));
+        // ADR-083: how well the factory works, per product and for all of them, from the event log
+        app.MapGet("/api/metrics", () => Results.Content(JsonSerializer.Serialize(source.Metrics(), Json), "application/json"));
         app.MapGet("/api/stream", async (HttpContext context) =>
         {
             context.Response.Headers.ContentType = "text/event-stream";
@@ -402,6 +404,17 @@ public static class UiCommand
                 Outcome = outcome,
             });
             return Results.Ok(new { done = outcome });
+        }
+
+        /// <summary>The last 7 days' numbers and the 7 before (ADR-083); follow-ups from the issues the page last read.</summary>
+        public IReadOnlyList<MetricsScope> Metrics()
+        {
+            var followUps = _products.SelectMany(p => p.Issues.Concat(p.Closed)
+                .Select(i => (i.Number, Parents: OpenIssue.Dependencies(i.Title, null)))
+                .Where(x => x.Parents.Count > 0)
+                .Select(x => new FollowUp(p.Product.MainRepo, x.Number, x.Parents[0]))).ToList();
+            return Factory.Core.Ui.Metrics.Build(new EventReader(_events.Path).All(), [.. _products.Select(p => (p.Product.Name, p.Product.MainRepo))],
+                followUps, DateTimeOffset.UtcNow, 7);
         }
 
         private async Task ReadGitHubAsync(ProductSource p, CancellationToken cancellationToken)
