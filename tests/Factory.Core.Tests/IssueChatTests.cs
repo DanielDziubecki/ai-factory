@@ -3,6 +3,7 @@ using Factory.Core.Attention;
 using Factory.Core.Chat;
 using Factory.Core.Commands;
 using Factory.Core.GitHub;
+using Factory.Core.Plans;
 using Factory.Core.Stages;
 using Factory.Core.Transitions;
 using Factory.Core.Ui;
@@ -25,22 +26,22 @@ public sealed class IssueChatTests : IDisposable
     [Fact]
     public void An_issue_that_doesnt_wait_for_a_human_takes_no_command()
     {
-        Assert.Empty(ChatCommands.Allowed(Rules, ["in-review"], "in-review", isPlan: false));
-        Assert.Empty(ChatCommands.Allowed(Rules, ["needs-human", "in-dev"], "in-dev", isPlan: false));
-        Assert.Empty(ChatCommands.Allowed(Rules, [], null, isPlan: false));
+        Assert.Empty(ChatCommands.Allowed(Rules, ["in-review"], "in-review", plan: null));
+        Assert.Empty(ChatCommands.Allowed(Rules, ["needs-human", "in-dev"], "in-dev", plan: null));
+        Assert.Empty(ChatCommands.Allowed(Rules, [], null, plan: null));
     }
 
     [Fact]
     public void A_spec_escalation_takes_answer_pick_approve_and_reject()
     {
         Assert.Equal([CommandKind.Answer, CommandKind.Pick, CommandKind.Approve, CommandKind.Reject],
-            ChatCommands.Allowed(Rules, ["needs-human"], "critique", isPlan: false));
+            ChatCommands.Allowed(Rules, ["needs-human"], "critique", plan: null));
     }
 
     [Fact]
     public void A_refiner_question_takes_no_approve()
     {
-        var allowed = ChatCommands.Allowed(Rules, ["needs-human"], "refining", isPlan: false);
+        var allowed = ChatCommands.Allowed(Rules, ["needs-human"], "refining", plan: null);
 
         Assert.Contains(CommandKind.Answer, allowed);
         Assert.DoesNotContain(CommandKind.Approve, allowed);
@@ -49,13 +50,27 @@ public sealed class IssueChatTests : IDisposable
     [Fact]
     public void Without_a_recorded_origin_only_reject_is_left()
     {
-        Assert.Equal([CommandKind.Reject], ChatCommands.Allowed(Rules, ["needs-human"], null, isPlan: false));
+        Assert.Equal([CommandKind.Reject], ChatCommands.Allowed(Rules, ["needs-human"], null, plan: null));
     }
 
     [Fact]
-    public void A_plan_takes_approve_or_reject()
+    public void A_plan_takes_approve_or_reject_and_an_ideas_plan_also_answer()
     {
-        Assert.Equal([CommandKind.Approve, CommandKind.Reject], ChatCommands.Allowed(Rules, ["needs-human"], null, isPlan: true));
+        static PlanRecord Plan(bool idea, bool built) => new()
+        {
+            Repo = "o/r",
+            Issue = 57,
+            Plan = [],
+            Idea = idea,
+            Tickets = built ? new(StringComparer.Ordinal) { ["M1-T1"] = 58 } : new(StringComparer.Ordinal),
+        };
+
+        // a product plan: /approve builds it, /reject ends it
+        Assert.Equal([CommandKind.Approve, CommandKind.Reject], ChatCommands.Allowed(Rules, ["needs-human"], null, Plan(idea: false, built: false)));
+        // an idea's plan (ADR-061): /answer sends it back to the planner, e.g. to answer the plan critic
+        Assert.Equal([CommandKind.Approve, CommandKind.Answer, CommandKind.Reject], ChatCommands.Allowed(Rules, ["needs-human"], "plan-review", Plan(idea: true, built: false)));
+        // once an approval started building it, the handler refuses /answer, so the chat doesn't offer it
+        Assert.Equal([CommandKind.Approve, CommandKind.Reject], ChatCommands.Allowed(Rules, ["needs-human"], "plan-review", Plan(idea: true, built: true)));
         Assert.Equal("/approve, /reject <reason>", ChatCommands.Describe([CommandKind.Approve, CommandKind.Reject]));
         Assert.Equal("none", ChatCommands.Describe([]));
     }
@@ -265,7 +280,7 @@ public sealed class IssueChatTests : IDisposable
     [Fact]
     public void The_facts_are_the_factorys_own_and_name_the_commands()
     {
-        var setup = new ChatSetup("t", ["needs-human"], "critique", ChatCommands.Allowed(Rules, ["needs-human"], "critique", false), [], null);
+        var setup = new ChatSetup("t", ["needs-human"], "critique", ChatCommands.Allowed(Rules, ["needs-human"], "critique", null), [], null);
 
         var facts = ChatContext.Facts("o/shop", 7, setup, "/home/agent/work/shop-7-chat", "main abc");
 
@@ -480,7 +495,7 @@ public sealed class IssueChatTests : IDisposable
         public List<IssueComment> Comments { get; } = [new("stranger", "please decide")];
 
         public Task<ChatSetup> ReadAsync(int issue, CancellationToken cancellationToken) =>
-            Task.FromResult(new ChatSetup("t", ["needs-human"], "critique", ChatCommands.Allowed(Rules, ["needs-human"], "critique", false),
+            Task.FromResult(new ChatSetup("t", ["needs-human"], "critique", ChatCommands.Allowed(Rules, ["needs-human"], "critique", null),
                 ChatContext.Inputs("o/shop", issue, Snapshot([.. Comments]), new HashSet<string>(), null, null, null, "why it waits", []), null));
 
         public Task<GateVerdict> GateAsync(IReadOnlyList<StageInput> inputs, CancellationToken cancellationToken)

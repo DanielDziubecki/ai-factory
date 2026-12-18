@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Factory.Core.Commands;
+using Factory.Core.Plans;
 using Factory.Core.Stages;
 using Factory.Core.Transitions;
 
@@ -8,14 +9,15 @@ namespace Factory.Core.Chat;
 
 /// <summary>
 /// The commands an issue takes now, as <see cref="CommandHandler"/> would decide them (ADR-054): none unless
-/// its one status is needs-human; a plan the factory posted takes /approve or /reject; otherwise each
+/// its one status is needs-human; a plan the factory posted takes /approve or /reject, and an idea's plan
+/// that no approval started building also /answer (ADR-061); otherwise each
 /// command whose move transitions.yml allows from needs-human by a human, given the escalation's origin
 /// (/pick answers, so it goes with /answer). The chat shows only these, and the agent may propose only
 /// these; Apply still goes through the handler, which checks all of it again.
 /// </summary>
 public static class ChatCommands
 {
-    public static IReadOnlyList<CommandKind> Allowed(TransitionRules rules, IReadOnlyList<string> statuses, string? origin, bool isPlan)
+    public static IReadOnlyList<CommandKind> Allowed(TransitionRules rules, IReadOnlyList<string> statuses, string? origin, PlanRecord? plan)
     {
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(statuses);
@@ -24,9 +26,10 @@ public static class ChatCommands
             return [];
         }
 
-        if (isPlan)
+        if (plan is not null)
         {
-            return [CommandKind.Approve, CommandKind.Reject];
+            // as CommandHandler decides it: /answer sends an idea's plan back to the planner, until an approval started building it
+            return plan.Idea && !plan.Built ? [CommandKind.Approve, CommandKind.Answer, CommandKind.Reject] : [CommandKind.Approve, CommandKind.Reject];
         }
 
         var allowed = new List<CommandKind>();
