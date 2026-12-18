@@ -56,6 +56,13 @@ public sealed class RateLimitsConfig
     public int RetryAfterMinutes { get; init; }
 
     /// <summary>
+    /// The base pause before a throttled or crashed stage runs again (ADR-038, ADR-078): <see cref="RetryAfterMinutes"/>,
+    /// or 30 minutes when that is 0 or less. The tick and the panel both read it here, so they show the same retry time.
+    /// </summary>
+    [YamlIgnore]
+    public TimeSpan RetryAfter => TimeSpan.FromMinutes(RetryAfterMinutes > 0 ? RetryAfterMinutes : 30);
+
+    /// <summary>
     /// Turns of `factory ui`'s issue chat in one UTC day, all issues together (ADR-054); each is a model run and
     /// counts against <see cref="StageRunsPerDay"/> too. 0 or less: no chat turn runs (fails closed).
     /// </summary>

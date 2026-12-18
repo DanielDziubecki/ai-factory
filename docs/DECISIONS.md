@@ -2207,3 +2207,28 @@ development never takes every slot and the quick stages keep moving beside it.
 
 Consequences: two builds can run at once, in the same or in different sandboxes, each in its own
 worktree. Memory is the thing to watch; if the VPS runs short, lower `tick_max` again.
+
+## ADR-078 A throttled stage backs off while it stays throttled — amends ADR-038
+
+Status: accepted (2026-12-18)
+
+Context: ADR-038 retries a throttled stage after a fixed `rate_limits.retry_after_minutes` (30).
+During an account limit that lasts hours, that is a run every half hour that fails again: on
+2026-12-14 the developer on job-radar#9 was throttled 7 times in a row, each run counting against
+`stage_runs_per_day`, the failure breaker (ADR-040, ADR-070) and sending a push. The panel also built
+its plan with the default 30 minutes, whatever budgets.yml said.
+
+Decision: when the same role is throttled several times in a row on one issue, the pause doubles
+each time: `retry_after × min(2^(streak−1), 8)`, so 30, 60, 120, 240, 240… minutes. The streak counts
+the issue's last-word events (`Tick.IsLastWord`) newest first: throttled runs of the role count, the
+injection gate's clean record before each run is skipped, and anything else ends it (a run with
+another outcome, a crash, another role's run, a gate record that is not clean, a run requested from
+the UI). Status repairs and journaled waits are not last words, so they neither end nor extend it.
+The factor and the cap are code constants derived from the base delay; no budgets.yml key is added.
+A crash keeps the fixed pause. The tick and the panel resolve the base delay the same way
+(`RateLimitsConfig.RetryAfter`: `retry_after_minutes`, or 30 when it is 0 or less); the panel reads
+budgets.yml at start, so a changed delay shows there after a restart.
+
+Consequences: an hours-long limit costs a handful of runs instead of one every half hour. A run
+requested from the UI still overrides any pause (ADR-043). `stage_runs_per_day`, the failure
+breaker, the per-ticket budget and the pushes per throttled run are unchanged.

@@ -163,6 +163,52 @@ public static class Tick
     private static JsonObject? LastWord(IReadOnlyList<JsonObject> events, int issue) =>
         events.LastOrDefault(e => IssueOf(e) == issue && IsLastWord(e));
 
+    /// <summary>The most a throttle's pause grows to, as a multiple of <see cref="TickState.RetryAfter"/> (ADR-078).</summary>
+    public const int MaxBackoff = 8;
+
+    /// <summary>
+    /// How many of the role's runs in a row the provider throttled on the issue (ADR-078): its last-word events
+    /// newest first, skipping the injection gate's clean records (one comes before every run); any other event ends it.
+    /// </summary>
+    private static int ThrottleStreak(List<JsonObject> events, int issue, string role)
+    {
+        var streak = 0;
+        for (var i = events.Count - 1; i >= 0; i--)
+        {
+            var e = events[i];
+            if (IssueOf(e) != issue || !IsLastWord(e))
+            {
+                continue;
+            }
+
+            if (e["stage"]?.ToString() == Attention.InjectionGate.EventStage && e["outcome"]?.ToString() == "clean")
+            {
+                continue;
+            }
+
+            if (e["stage"]?.ToString() != role || e["model"] is null || !IsThrottled(e))
+            {
+                break;
+            }
+
+            streak++;
+        }
+
+        return streak;
+    }
+
+    /// <summary>The pause after the streak-th throttle in a row: the base, doubled each time, at most <see cref="MaxBackoff"/> times it.</summary>
+    private static TimeSpan Backoff(TimeSpan baseDelay, int streak)
+    {
+        var factor = 1;
+        for (var i = 1; i < streak && factor < MaxBackoff; i++)
+        {
+            factor *= 2;
+        }
+
+        return baseDelay * Math.Min(factor, MaxBackoff);
+    }
+
     private static int? IssueOf(JsonObject e) => e["issue"] is JsonValue n && n.TryGetValue<int>(out var number) ? number : null;
 
     /// <summary>A failed run the provider throttled (429, rate or usage limit): the next try may well work (ADR-038).</summary>
@@ -259,10 +305,11 @@ public static class Tick
                 && (last["outcome"]?.ToString() == Crashed || (last["model"] is not null && IsThrottled(last))))
             {
                 var at = DateTimeOffset.TryParse(last["ts"]?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var ts) ? ts : DateTimeOffset.MinValue;
-                var again = at + state.RetryAfter;
+                var crashed = last["outcome"]?.ToString() == Crashed;
+                var again = at + (crashed ? state.RetryAfter : Backoff(state.RetryAfter, ThrottleStreak(events, issue.Number, role)));
                 if ((state.Now ?? DateTimeOffset.UtcNow) < again)
                 {
-                    var why = last["outcome"]?.ToString() == Crashed ? "crashed" : "was throttled by the provider";
+                    var why = crashed ? "crashed" : "was throttled by the provider";
                     steps.Add(new(issue.Number, null, $"its last {role} run {why}; it runs again after {again.UtcDateTime.ToString("HH:mm", CultureInfo.InvariantCulture)} UTC"));
                     continue;
                 }

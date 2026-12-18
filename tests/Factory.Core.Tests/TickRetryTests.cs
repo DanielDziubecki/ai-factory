@@ -20,22 +20,52 @@ public sealed class TickRetryTests : IDisposable
 
     private string EventsPath => Path.Combine(_tmp, "events.jsonl");
 
-    private void Failed(string error, string? model = "m/x", string outcome = Tick.FailedRun) => new EventLog(EventsPath).Append(new StageEvent
+    private void Failed(string error, string? model = "m/x", string outcome = Tick.FailedRun, DateTimeOffset? at = null, int issue = 12, string stage = "developer") =>
+        new EventLog(EventsPath).Append(new StageEvent
+        {
+            Ts = at ?? T0,
+            Repo = "o/shop",
+            Issue = issue,
+            Stage = stage,
+            Actor = model is null ? TransitionRules.SystemActor : stage,
+            Model = model,
+            Attempt = model is null ? null : 1,
+            Outcome = outcome,
+            Error = error,
+        });
+
+    private TickStep Step(TimeSpan after) => StepAt(T0 + after);
+
+    private TickStep StepAt(DateTimeOffset now, TimeSpan? retryAfter = null) =>
+        Assert.Single(Tick.Plan("o/shop", [new OpenIssue(12, ["status:in-dev"])], Rules, Models, new EventReader(EventsPath),
+            TickState.Idle with { Now = now, RetryAfter = retryAfter ?? TimeSpan.FromMinutes(30) }));
+
+    /// <summary>The injection gate's record StageCommand writes before each issue-stage run (outcome 'clean' when clean).</summary>
+    private void Gate(DateTimeOffset at, int issue = 12, string outcome = "clean", string stage = "developer") => new EventLog(EventsPath).Append(new StageEvent
     {
-        Ts = T0,
+        Ts = at,
         Repo = "o/shop",
-        Issue = 12,
-        Stage = "developer",
-        Actor = model is null ? TransitionRules.SystemActor : "developer",
-        Model = model,
-        Attempt = model is null ? null : 1,
+        Issue = issue,
+        Stage = Factory.Core.Attention.InjectionGate.EventStage,
+        Actor = stage,
         Outcome = outcome,
-        Error = error,
     });
 
-    private TickStep Step(TimeSpan after) =>
-        Assert.Single(Tick.Plan("o/shop", [new OpenIssue(12, ["status:in-dev"])], Rules, Models, new EventReader(EventsPath),
-            TickState.Idle with { Now = T0 + after }));
+    private const string Throttle = "pi's provider stopped with error: Incomplete Claude Code upstream response (status 429, upstream said: This request would exceed your account's rate limit)";
+
+    /// <summary>N runs of [clean gate, throttled developer run], 32 minutes apart; returns the newest run's time.</summary>
+    private DateTimeOffset Throttles(int n, DateTimeOffset start, int issue = 12)
+    {
+        var at = start;
+        for (var i = 0; i < n; i++)
+        {
+            at = start + TimeSpan.FromMinutes(32 * i);
+            Gate(at - TimeSpan.FromSeconds(5), issue);
+            Failed(Throttle, at: at, issue: issue);
+        }
+
+        return at;
+    }
 
     [Theory]
     [InlineData("pi's provider stopped with error: Incomplete Claude Code upstream response (status 429, upstream said: rate limit)")]
@@ -48,6 +78,233 @@ public sealed class TickRetryTests : IDisposable
         Assert.Null(early.Role);
         Assert.Contains("throttled", early.Reason, StringComparison.Ordinal);
         Assert.Equal("developer", Step(TimeSpan.FromMinutes(31)).Role);
+    }
+
+    [Fact]
+    public void A_throttled_run_after_a_clean_gate_waits_the_base_pause()
+    {
+        Gate(T0 - TimeSpan.FromSeconds(5));
+        Failed(Throttle);
+
+        var early = Step(TimeSpan.FromMinutes(29));
+        Assert.Null(early.Role);
+        Assert.Contains("throttled", early.Reason, StringComparison.Ordinal);
+        Assert.Equal("developer", Step(TimeSpan.FromMinutes(31)).Role);
+    }
+
+    [Theory]
+    [InlineData(1, 30)]
+    [InlineData(2, 60)]
+    [InlineData(3, 120)]
+    [InlineData(4, 240)]
+    [InlineData(6, 240)]
+    public void Consecutive_throttles_double_the_pause_up_to_eight_times_the_base(int throttles, int pauseMinutes)
+    {
+        var newest = Throttles(throttles, T0);
+
+        var early = StepAt(newest + TimeSpan.FromMinutes(pauseMinutes - 1));
+        Assert.Null(early.Role);
+        Assert.Contains("throttled", early.Reason, StringComparison.Ordinal);
+        Assert.Equal("developer", StepAt(newest + TimeSpan.FromMinutes(pauseMinutes + 1)).Role);
+    }
+
+    [Fact]
+    public void The_wait_reason_names_the_doubled_retry_time()
+    {
+        var newest = Throttles(3, T0);
+
+        var step = StepAt(newest + TimeSpan.FromMinutes(119));
+        var again = (newest + TimeSpan.FromMinutes(120)).UtcDateTime.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Contains($"after {again} UTC", step.Reason, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("schema")]
+    [InlineData("success")]
+    [InlineData("crash")]
+    public void Another_developer_outcome_restarts_the_streak(string between)
+    {
+        var earlier = Throttles(2, T0);
+        var mid = earlier + TimeSpan.FromMinutes(70);
+        Gate(mid - TimeSpan.FromSeconds(5));
+        switch (between)
+        {
+            case "schema":
+                Failed("the answer didn't match development.schema.json", at: mid);
+                break;
+            case "success":
+                Failed("", outcome: "in-review", at: mid);
+                break;
+            default:
+                Failed("boom", model: null, outcome: Tick.Crashed, at: mid);
+                break;
+        }
+
+        var newest = mid + TimeSpan.FromMinutes(40);
+        Gate(newest - TimeSpan.FromSeconds(5));
+        Failed(Throttle, at: newest);
+
+        Assert.Null(StepAt(newest + TimeSpan.FromMinutes(29)).Role);
+        Assert.Equal("developer", StepAt(newest + TimeSpan.FromMinutes(31)).Role);
+    }
+
+    [Fact]
+    public void A_gate_record_that_is_not_clean_restarts_the_streak()
+    {
+        var earlier = Throttles(2, T0);
+        Gate(earlier + TimeSpan.FromMinutes(70), outcome: "unavailable");
+        var newest = earlier + TimeSpan.FromMinutes(100);
+        Gate(newest - TimeSpan.FromSeconds(5));
+        Failed(Throttle, at: newest);
+
+        Assert.Null(StepAt(newest + TimeSpan.FromMinutes(29)).Role);
+        Assert.Equal("developer", StepAt(newest + TimeSpan.FromMinutes(31)).Role);
+    }
+
+    private void Repair(DateTimeOffset at) => new EventLog(EventsPath).Append(new StageEvent
+    {
+        Ts = at,
+        Repo = "o/shop",
+        Issue = 12,
+        Stage = StatusRepair.Stage,
+        Actor = TransitionRules.SystemActor,
+        Outcome = "repaired",
+    });
+
+    private void Wait(DateTimeOffset at) => new EventLog(EventsPath).Append(new StageEvent
+    {
+        Ts = at,
+        Repo = "o/shop",
+        Issue = 12,
+        Stage = Tick.WaitStage,
+        Actor = TransitionRules.SystemActor,
+        Outcome = Tick.Waits,
+        Reason = "its last developer run was throttled by the provider; it runs again after 10:30 UTC",
+    });
+
+    [Fact]
+    public void Repairs_and_journaled_waits_neither_end_nor_extend_the_streak()
+    {
+        var at = T0;
+        for (var i = 0; i < 3; i++)
+        {
+            at = T0 + TimeSpan.FromMinutes(32 * i);
+            Repair(at - TimeSpan.FromSeconds(10));
+            Gate(at - TimeSpan.FromSeconds(5));
+            Failed(Throttle, at: at);
+            Wait(at + TimeSpan.FromMinutes(1));
+            Repair(at + TimeSpan.FromMinutes(2));
+        }
+
+        Assert.Null(StepAt(at + TimeSpan.FromMinutes(119)).Role);
+        Assert.Equal("developer", StepAt(at + TimeSpan.FromMinutes(121)).Role);
+    }
+
+    private void RunRequested(DateTimeOffset at) => new EventLog(EventsPath).Append(new StageEvent
+    {
+        Ts = at,
+        Repo = "o/shop",
+        Issue = 12,
+        Stage = Tick.Ui,
+        Actor = "daniel",
+        Outcome = Tick.RunRequested,
+    });
+
+    [Fact]
+    public void A_run_requested_from_the_ui_overrides_the_backoff()
+    {
+        var newest = Throttles(3, T0);
+        var request = newest + TimeSpan.FromMinutes(5);
+        RunRequested(request);
+
+        var step = StepAt(request);
+        Assert.Equal("developer", step.Role);
+        Assert.Contains("run requested from the UI", step.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_run_requested_from_the_ui_ends_the_streak()
+    {
+        var earlier = Throttles(3, T0);
+        RunRequested(earlier + TimeSpan.FromMinutes(5));
+        var newest = earlier + TimeSpan.FromMinutes(6);
+        Gate(newest - TimeSpan.FromSeconds(5));
+        Failed(Throttle, at: newest);
+
+        Assert.Null(StepAt(newest + TimeSpan.FromMinutes(29)).Role);
+        Assert.Equal("developer", StepAt(newest + TimeSpan.FromMinutes(31)).Role);
+    }
+
+    [Theory]
+    [InlineData("reviewer", true)]
+    [InlineData("refiner", false)]
+    public void A_run_of_another_role_ends_the_developer_streak(string other, bool throttled)
+    {
+        var earlier = Throttles(2, T0);
+        var mid = earlier + TimeSpan.FromMinutes(40);
+        Gate(mid - TimeSpan.FromSeconds(5), stage: other);
+        if (throttled)
+        {
+            Failed(Throttle, at: mid, stage: other);
+        }
+        else
+        {
+            Failed("", outcome: "critique", at: mid, stage: other);
+        }
+
+        var newest = mid + TimeSpan.FromMinutes(40);
+        Gate(newest - TimeSpan.FromSeconds(5));
+        Failed(Throttle, at: newest);
+
+        Assert.Null(StepAt(newest + TimeSpan.FromMinutes(29)).Role);
+        Assert.Equal("developer", StepAt(newest + TimeSpan.FromMinutes(31)).Role);
+    }
+
+    [Fact]
+    public void Crashes_in_a_row_keep_the_fixed_pause()
+    {
+        var at = T0;
+        for (var i = 0; i < 3; i++)
+        {
+            at = T0 + TimeSpan.FromMinutes(32 * i);
+            Gate(at - TimeSpan.FromSeconds(5));
+            Failed("gh pr checks failed", model: null, outcome: Tick.Crashed, at: at);
+        }
+
+        Assert.Equal("developer", StepAt(at + TimeSpan.FromMinutes(31)).Role);
+    }
+
+    [Fact]
+    public void One_issues_streak_does_not_lengthen_another_issues_pause()
+    {
+        var newest9 = Throttles(4, T0, issue: 9);
+        var t1 = newest9 + TimeSpan.FromMinutes(1);
+        Gate(t1 - TimeSpan.FromSeconds(5));
+        Failed(Throttle, at: t1);
+
+        var steps = Tick.Plan("o/shop", [new OpenIssue(9, ["status:in-dev"]), new OpenIssue(12, ["status:in-dev"])], Rules, Models,
+            new EventReader(EventsPath), TickState.Idle with { Now = t1 + TimeSpan.FromMinutes(31) });
+        Assert.Equal("developer", Assert.Single(steps, s => s.Issue == 12).Role);
+        Assert.Null(Assert.Single(steps, s => s.Issue == 9).Role);
+    }
+
+    [Fact]
+    public void The_backoff_doubles_the_configured_base_delay()
+    {
+        var newest = Throttles(3, T0);
+
+        Assert.Null(StepAt(newest + TimeSpan.FromMinutes(39), TimeSpan.FromMinutes(10)).Role);
+        Assert.Equal("developer", StepAt(newest + TimeSpan.FromMinutes(41), TimeSpan.FromMinutes(10)).Role);
+    }
+
+    [Theory]
+    [InlineData("rate_limits:\n  retry_after_minutes: 10\n", 10)]
+    [InlineData("rate_limits:\n  retry_after_minutes: 0\n", 30)]
+    [InlineData("rate_limits:\n  tick_parallel: 2\n", 30)]
+    public void The_tick_and_the_panel_resolve_the_same_base_delay(string yaml, int minutes)
+    {
+        Assert.Equal(TimeSpan.FromMinutes(minutes), BudgetsConfig.Parse(yaml).RateLimits.RetryAfter);
+        Assert.Equal(TimeSpan.FromMinutes(minutes), Factory.Core.Ui.DashboardLimits.Parse(yaml).RetryAfter);
     }
 
     [Fact]
