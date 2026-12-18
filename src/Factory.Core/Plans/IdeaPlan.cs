@@ -27,6 +27,22 @@ public static class IdeaPlan
     public const int DescriptionMax = 8000;
 
     /// <summary>Whether a role plans an idea: it works on an issue and writes a plan.</summary>
+    /// <summary>
+    /// The findings the plan critic gave with its approval (ADR-075), one line each, to go into the
+    /// tickets they name; none for any other verdict, whose findings the planner handles.
+    /// </summary>
+    public static IReadOnlyList<string> ReviewNotes(JsonObject? critique)
+    {
+        if (critique?["verdict"]?.ToString() != "approve" || critique["findings"] is not JsonArray findings)
+        {
+            return [];
+        }
+
+        return [.. findings.OfType<JsonObject>()
+            .Select(f => $"{f["severity"]}: {f["issue"]} Suggestion: {f["suggestion"]}".Trim())
+            .Select(n => SecretMasker.Mask(n))];
+    }
+
     public static bool Plans(RoleConfig role) =>
         role.Input == RoleConfig.IssueInput && string.Equals(role.Schema, PlanSchema, StringComparison.Ordinal);
 
