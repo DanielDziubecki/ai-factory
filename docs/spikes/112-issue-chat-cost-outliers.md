@@ -49,14 +49,15 @@ too, but is null on a `replied` event.
   are overwritten, not summed.
 - **The cache split.** `PiOutput.Parse` sets `InputTokens = input + cacheRead + cacheWrite` and
   keeps `CacheReadTokens` and `CacheWriteTokens` on the record, but `ChatTurn.Record` writes only
-  `tokens_in`, so the event can't say how much of the prompt was a cache read (cheap) and how much
-  a cache write or fresh input (dear).
+  `tokens_in`, so the event can't say how much of the recorded input was a cache read (cheap) and
+  how much a cache write or fresh input (dear).
 
 **Unknown from the code:** whether the last `message_end`'s usage covers one model call or the
 whole `claude-code` session depends on the provider. The Pi fixtures
 (`tests/Factory.Core.Tests/Fixtures/pi/claude.jsonl`, `openai.jsonl`) were recorded with
 `--no-tools`, a single call, so they can't tell. Until that is known, `tokens_in` and `cost_usd`
-of a chat turn with tool calls may be either the last call's or the turn's total.
+of a chat turn with tool calls may be either the last call's or the turn's total. So a recorded
+`tokens_in` is not known to be the turn's initial prompt, nor the cumulative input across its calls.
 
 ## What a turn's prompt carries
 
@@ -123,7 +124,7 @@ It refuses to print a table it can't tie to #112's snapshot:
    and a `ts` in the published UTC minute, and needs exactly one. A later update of #112 or a new
    issue that also says count 4 doesn't match.
 2. **The cohort.** It rebuilds the window `(ts − 7 days, ts]` with `Detectors.CostOutliers`'
-   filter and needs exactly 16 runs, a median that the judge would display as `0.055`, all four
+   filter and `Detectors.Find`'s bounds (`ts > from && ts <= now`) and needs exactly 16 runs, a median that the judge would display as `0.055`, all four
    flagged ids in it, and the runs above 3 × the median to be exactly those four. The display
    check copies the judge's rounding, not Python's: .NET's `median.ToString("0.000")` rounds the
    number's 15-significant-digit form half away from zero (0.0545 shows as `0.055`), while
@@ -131,7 +132,15 @@ It refuses to print a table it can't tie to #112's snapshot:
    therefore rounds `f"{x:.15g}"` with `Decimal` and `ROUND_HALF_UP`; that rule agreed with .NET 10's
    output on 300,000 sampled values, half-way cases included. The ratios and the outlier test use
    the unrounded median, as the judge does.
-3. Otherwise it stops with "the historical cohort could not be verified: …" and the reason (for
+3. **Timestamps at full precision.** `Spend.Ts` reads `ts` as a `DateTimeOffset`, which keeps
+   100 ns ticks, and System.Text.Json writes up to 7 fractional digits. Python's
+   `datetime.fromisoformat` keeps only 6 (3.11+) or rejects 7 (3.10 and older), so a run one tick
+   from a bound could land on the wrong side. The command therefore parses `ts` itself into an
+   integer count of UTC 100 ns ticks (0 to 7 fractional digits, `Z` or `±hh:mm`). A `ts` with
+   no offset, an offset beyond `DateTimeOffset`'s ±14:00, a UTC instant outside its range
+   (0001-01-01 to 9999-12-31) or anything else that doesn't parse is skipped, as before. That
+   integer is used for the window, the judge's minute and the prior-replies order. It prints both window bounds in UTC with 7 fractional digits.
+4. Otherwise it stops with "the historical cohort could not be verified: …" and the reason (for
    example a rotated log), and prints no medians.
 
 It then prints one row per flagged id and the typical-turn medians, plus two context columns used
@@ -144,7 +153,8 @@ means the injection gate ran in that turn, not why it ran.
 python3 -I - ~/.local/state/factory/events.jsonl <<'PY'
 import json, sys, statistics
 from decimal import Decimal, ROUND_HALF_UP
-from datetime import datetime, timedelta, timezone
+import re
+from datetime import datetime
 
 # what #112 states, written in by hand (never read from issue text)
 FLAGGED = ["01a27f5d-f46c-79b4-ae17-89dc87e788fc", "01a27fa9-c34f-79fd-b62c-a8c7bfbd6b53",
@@ -153,12 +163,41 @@ REPO, ISSUE, FINGERPRINT, COUNT = "DanielDziubecki/ai-factory", 112, "cost-outli
 PUBLISHED_MINUTE = "2026-12-18 05:17"     # "as of ... UTC" in #112's body
 RUNS, MEDIAN_SHOWN, FACTOR, STAGE, WINDOW_DAYS = 16, "0.055", 3.0, "issue_chat", 7
 
-def ts(e):
-    try:
-        t = datetime.fromisoformat(e["ts"])
-    except (KeyError, TypeError, ValueError):
+# An event's ts as whole UTC 100 ns ticks (an int), like Spend.Ts's DateTimeOffset: System.Text.Json
+# writes 0 to 7 fractional digits and a Z or +hh:mm offset. datetime keeps only 6, so the fraction
+# is read here. No offset, an offset beyond DateTimeOffset's +-14:00, a UTC instant outside
+# DateTimeOffset's range, or anything else that doesn't parse: None (the event is skipped).
+TICKS_PER_SECOND, TICKS_PER_DAY = 10_000_000, 86_400 * 10_000_000
+MAX_TICKS = 3_652_059 * TICKS_PER_DAY - 1   # DateTime.MaxValue.Ticks: 9999-12-31T23:59:59.9999999
+TS = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,7}))?(Z|[+-]\d{2}:\d{2})", re.ASCII)
+
+def ticks(s):
+    m = TS.fullmatch(s) if isinstance(s, str) else None
+    if m is None:
         return None
-    return t if t.tzinfo is not None else None
+    y, mo, d, h, mi, sec = (int(g) for g in m.groups()[:6])
+    try:
+        day = datetime(y, mo, d, h, mi, sec).toordinal() - 1   # also rejects a 30 February or hour 24
+    except ValueError:
+        return None
+    t = day * TICKS_PER_DAY + (h * 3600 + mi * 60 + sec) * TICKS_PER_SECOND + int((m.group(7) or "").ljust(7, "0"))
+    if m.group(8) != "Z":
+        oh, om = int(m.group(8)[1:3]), int(m.group(8)[4:6])
+        if om > 59 or oh * 60 + om > 14 * 60:
+            return None
+        t -= (1 if m.group(8)[0] == "+" else -1) * (oh * 60 + om) * 60 * TICKS_PER_SECOND
+    return t if 0 <= t <= MAX_TICKS else None
+
+def ts(e):
+    return ticks(e.get("ts"))
+
+def utc(t, digits=7):   # ticks as "YYYY-MM-DDTHH:MM:SS.fffffffZ" (digits=7) or "YYYY-MM-DD HH:MM" (digits=None)
+    day, rest = divmod(t, TICKS_PER_DAY)
+    sec, frac = divmod(rest, TICKS_PER_SECOND)
+    date = datetime.fromordinal(day + 1).strftime("%Y-%m-%d")
+    if digits is None:
+        return f"{date} {sec // 3600:02d}:{sec % 3600 // 60:02d}"
+    return f"{date}T{sec // 3600:02d}:{sec % 3600 // 60:02d}:{sec % 60:02d}.{frac:07d}Z"
 
 def stop(why):
     sys.exit("the historical cohort could not be verified: " + why)
@@ -177,12 +216,12 @@ with open(sys.argv[1], encoding="utf-8") as f:
 judge = [e for e in events if e.get("stage") == "judge" and e.get("repo") == REPO and e.get("issue") == ISSUE
          and e.get("outcome") in ("friction_opened", "friction_updated")
          and e.get("reason") == f"{FINGERPRINT} count {COUNT}"
-         and ts(e).astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M") == PUBLISHED_MINUTE]
+         and utc(ts(e), None) == PUBLISHED_MINUTE]
 if len(judge) != 1:
     stop(f"{len(judge)} judge events match {REPO}#{ISSUE}, '{FINGERPRINT} count {COUNT}' at {PUBLISHED_MINUTE} UTC (need exactly 1)")
 now = ts(judge[0])
-start = now - timedelta(days=WINDOW_DAYS)
-print(f"judge event {judge[0].get('id')} ({judge[0].get('outcome')}); window ({start.isoformat()}, {now.isoformat()}]")
+start = now - WINDOW_DAYS * TICKS_PER_DAY   # Detectors.Find: from = now - WindowDays, kept: from < ts <= now
+print(f"judge event {judge[0].get('id')} ({judge[0].get('outcome')}); window ({utc(start)}, {utc(now)}]")
 
 def cost(e):
     c = e.get("cost_usd")
@@ -246,6 +285,93 @@ event that must be left out; an unparsable line; an earlier count-2 judge event)
   judge displays as $0.055 and Python's `:.3f` as 0.054): verified and printed, ratios to 0.0545;
   a cohort with median 0.0544 (displayed as $0.054): stopped, "displays as $0.054".
 
+Timestamp checks, run with Python 3.12. Each one is a separate log: the **timestamp baseline**
+below, plus exactly the one line or one change that the case names.
+
+The timestamp baseline (one JSON object per line; flagged and typical runs all have `stage` and
+`actor` `issue_chat`, `model` `m`, `outcome` `replied`, `repo` `DanielDziubecki/job-radar`):
+
+| Line | `id` | `ts` | Other fields |
+| --- | --- | --- | --- |
+| judge | `judge-112` | `2026-12-18T05:17:30.1234564+00:00` (now; its 7th digit is 4, so one tick either side keeps the first six digits) | `stage`/`actor` `judge`, `repo` `DanielDziubecki/ai-factory`, `issue` 112, `outcome` `friction_opened`, `reason` `cost-outlier:issue_chat count 4` |
+| earlier judge | `judge-112-count2` | `2026-12-16T09:00:00Z` | as the judge line, `reason` `cost-outlier:issue_chat count 2` |
+| flagged | `01a27f5d-f46c-79b4-ae17-89dc87e788fc` | `2026-12-15T10:00:00.1234565Z` (T) | `issue` 16, `cost_usd` 0.20 |
+| flagged | `01a27fa9-c34f-79fd-b62c-a8c7bfbd6b53` | `2026-12-13T08:00:00Z` | `issue` 14, `cost_usd` 0.25 |
+| flagged | `01a27fdb-28a4-7517-9b51-d1edd6218ab6` | `2026-12-14T08:00:00Z` | `issue` 14, `cost_usd` 0.30 |
+| flagged | `01a28323-562a-7aa1-bf37-21246f92c23e` | `2026-12-17T10:00:00.5Z` | `issue` 21, `cost_usd` 0.35 |
+| typical ×12 | `typical-01` … `typical-12` | `2026-12-DDT12:00:00Z`, DD = 12, 13, … 17, 12, 13, … 17 in turn | `issue` 101 … 112, `cost_usd` 0.040, 0.042, … 0.062 (steps of 0.002) |
+| left out | `before-window`, `after-judge`, `budget`, `zero-cost`, `system` | `2026-12-10T12:00:00Z`, `2026-12-18T06:00:00Z`, then `2026-12-16T12:00:00Z` ×3 | `cost_usd` 0.05, except `budget` (`outcome` `budget_exceeded`), `zero-cost` (`cost_usd` 0) and `system` (`actor` `system`) |
+| unparsable | — | — | the line `not json at all` |
+
+On the baseline the command prints exactly (the four flagged rows' prior-replies values are
+0, 0, 1, 0: `01a27fdb-…` follows `01a27fa9-…` on job-radar#14):
+
+```
+judge event judge-112 (friction_opened); window (2026-12-11T05:17:30.1234564Z, 2026-12-18T05:17:30.1234564Z]
+verified: 16 runs, unrounded median 0.055 (shown as $0.055), outliers = the 4 flagged ids
+id | issue | cost_usd | ratio to unrounded median | tokens_in | tokens_out | duration_ms | prior logged replies on the issue | same-job events
+01a27f5d-f46c-79b4-ae17-89dc87e788fc | DanielDziubecki/job-radar#16 | 0.200000 | 3.64 | n/a | n/a | n/a | 0 | -
+01a27fa9-c34f-79fd-b62c-a8c7bfbd6b53 | DanielDziubecki/job-radar#14 | 0.250000 | 4.55 | n/a | n/a | n/a | 0 | -
+01a27fdb-28a4-7517-9b51-d1edd6218ab6 | DanielDziubecki/job-radar#14 | 0.300000 | 5.45 | n/a | n/a | n/a | 1 | -
+01a28323-562a-7aa1-bf37-21246f92c23e | DanielDziubecki/job-radar#21 | 0.350000 | 6.36 | n/a | n/a | n/a | 0 | -
+median of the 12 typical runs | - | 0.051000 | 0.93 | n/a | n/a | n/a | - | -
+```
+
+Below, **W** is that first (window) line, **V** is that second (`verified: 16 runs, …`) line followed
+by the same table, and **S17** is the stop line
+`the historical cohort could not be verified: the window holds 17 costed issue_chat runs, #112 reports 16 (log rotated or edited?)`.
+Every log prints W first.
+
+Window cases: each adds one extra costed typical run (`id` `extra`, `issue` 300, `cost_usd` 0.05,
+otherwise like a typical run) with this `ts`:
+
+| Extra run's `ts` | Expected after W | Why (`Detectors.Find`: `ts > from && ts <= now`) |
+| --- | --- | --- |
+| `2026-12-11T05:17:30.1234563Z` (start − 1 tick) | V | before the window |
+| `2026-12-11T05:17:30.1234564Z` (start) | V | `from` itself is excluded |
+| `2026-12-11T05:17:30.1234565Z` (start + 1 tick) | S17 | inside |
+| `2026-12-18T05:17:30.1234563Z` (now − 1 tick) | S17 | inside |
+| `2026-12-18T05:17:30.1234564Z` (now) | S17 | `now` itself is included |
+| `2026-12-18T05:17:30.1234565Z` (now + 1 tick) | V | after the judge |
+| `2026-12-17T00:00:00Z` (no fractional digits) | S17 | inside |
+| `2026-12-11T06:17:31+02:00` (04:17:31 UTC; its clock reads inside) | V | before the window by its UTC instant |
+| `2026-12-11T04:17:31-02:00` (06:17:31 UTC; its clock reads before) | S17 | inside by its UTC instant |
+| `2026-12-18T07:17:29+02:00` (05:17:29 UTC; its clock reads after) | S17 | inside by its UTC instant |
+| `2026-12-18T04:17:31-02:00` (06:17:31 UTC; its clock reads inside) | V | after the judge by its UTC instant |
+| `2026-12-17T00:00:00` (no offset) | V | skipped, as `ts()` always did |
+| `2026-12-17 sometime` (unparsable) | V | skipped |
+| `2026-12-17T12:00:00+14:01` (offset beyond ±14:00) | V | skipped, as `DateTimeOffset` rejects it |
+| `2026-12-17T12:00:00.12345678Z` (8 fractional digits) | V | skipped (not what System.Text.Json writes) |
+
+Judge cases:
+
+| Change to the baseline | Expected |
+| --- | --- |
+| the judge's `ts` rewritten as `2026-12-18T07:17:30.1234564+02:00` | W, then V (same minute and window by its UTC instant) |
+| one more judge line, otherwise like `judge-112` (`id` `bad-judge`), with `ts` `0001-01-01T00:00:00+01:00` (before `DateTimeOffset`'s range in UTC) | W, then V: skipped, no traceback |
+| the same with `ts` `9999-12-31T23:59:59-01:00` (after the range in UTC) | W, then V: skipped, no traceback |
+| the same with `ts` `2026-12-18T19:18:30+14:01` (05:17:30 UTC, offset beyond ±14:00) | W, then V: skipped, not a second match |
+
+Prior-replies cases: each adds one uncosted `issue_chat` `replied` event (`id` `reply`, no `cost_usd`,
+so the cohort stays 16) on the named flagged run's issue. Every log prints W, then V's lines with
+only the named row's "prior logged replies on the issue" value changed as shown:
+
+| Case | Flagged run's `ts` | Reply's `ts` | Value on that row |
+| --- | --- | --- | --- |
+| same instant, reply's clock reads later | `01a27f5d-…` as baseline, T | `2026-12-15T12:00:00.1234565+02:00` | 0 |
+| same instant, reply's clock reads earlier | `01a27f5d-…` rewritten `2026-12-15T12:00:00.1234565+02:00` | `2026-12-15T10:00:00.1234565Z` | 0 |
+| same instant, other offset, trailing zeros, reply's clock reads later | `01a28323-…` as baseline, `2026-12-17T10:00:00.5Z` | `2026-12-17T12:00:00.5000000+02:00` (on job-radar#21) | 0 |
+| same instant, fewer digits, reply's clock reads earlier | `01a28323-…` rewritten `2026-12-17T12:00:00.5000000+02:00` | `2026-12-17T10:00:00.5Z` (on job-radar#21) | 0 |
+| T − 1 tick | `01a27f5d-…` as baseline, T | `2026-12-15T10:00:00.1234564Z` | 1 |
+| T + 1 tick | `01a27f5d-…` as baseline, T | `2026-12-15T10:00:00.1234566Z` | 0 |
+
+The checks tell faulty parsers apart: the earlier `fromisoformat` command verifies the start + 1 tick
+log, stops on the now + 1 tick log, prints 0 for T − 1 tick and counts the 8-digit run; a parser
+that ignores the offset gets every row whose clock reads on the other side wrong (including the
+judge in `+02:00`, and 1 instead of 0 where the reply's clock reads earlier); and a parser without
+the range checks raises a traceback on the out-of-range judge lines and stops with "2 judge events
+ match" on the `+14:01` one.
+
 To see one event in full: `grep -F '01a28323-562a-7aa1-bf37-21246f92c23e' ~/.local/state/factory/events.jsonl`.
 
 ## What the data can and cannot establish
@@ -260,15 +386,17 @@ above 3 × the judge's unrounded median, which the issue displays as $0.055.
 
 These are hypotheses, not findings. For each (the judge's three, plus a long conversation): the
 pattern of recorded metrics that would be consistent with it, and whether `events.jsonl` alone can
-decide it. `tokens_in` and `cost_usd` are aggregates of one turn (or of its last call, see "Unknown
-from the code"), with no split by prompt part, cache use or call, so no pattern below identifies
-which input drove a cost.
+decide it. `tokens_in` and `cost_usd` each cover either a turn's last call or the whole turn (see
+"Unknown from the code"), with no split by prompt part, cache use or call, so no pattern below identifies
+which input drove a cost. A recorded `tokens_in` is the input the provider counted for whatever
+span it reports; it is not known to be the turn's initial prompt or its cumulative input.
 
 1. **An input that grew** (a long issue thread, many PR comments, a large PR diff, many or long
    event lines, a long conversation; all of these vary per issue and per turn).
    Consistent pattern: high `tokens_in`, ordinary `tokens_out`; the same issue's later turns stay
-   high. **events.jsonl can't decide it.** `tokens_in` is one number for the whole prompt, and the
-   issue's comments and PR are not in the log. Missing record: **per-input sizes** (characters of
+   high. **events.jsonl can't decide it.** `tokens_in` is one recorded total with no split by
+   input, over a span that is unknown (the last call or the whole turn), and the issue's comments
+   and PR are not in the log. Missing record: **per-input sizes** (characters of
    each `StageInput`, the diff before and after `CutDiff`, the history kept) written on the turn.
 2. **A loop of tool calls** (the agent reads file after file in the worktree; what it reads is
    variable context too).
@@ -281,10 +409,13 @@ which input drove a cost.
 3. **A prompt that reads too much** (the fixed part, the role prompt and the schema, is the same
    on every turn). Consistent pattern: a large fixed part raises every turn's `tokens_in`, typical
    ones included, so it would lift the median rather than make outliers on its own. **events.jsonl
-   can only weigh against a simple total-token explanation:** if typical turns' `tokens_in` sit
-   near the flagged ones', the prompt's total size is not what sets the four apart. It can't show
-   which inputs did or didn't contribute, because the same total can be made of different parts
-   and cache reads and writes cost differently. Missing record: **per-input sizes** and the
+   can only weigh against an explanation based on the recorded token total:** if typical turns'
+   recorded `tokens_in` sit near the flagged ones', that recorded number is not what sets the four
+   apart. It says nothing either way about the initial prompt's size or the cumulative input across
+   the turn's calls: `PiOutput.Parse` keeps only the last assistant message's usage, and the span
+   the provider counted is unknown, so both stay unresolved. Nor can it show which inputs did or
+   didn't contribute, because the same total can be made of different parts and cache reads and
+   writes cost differently. Missing records: **per-input sizes**, **per-call usage** and the
    **cache split** per call.
 4. **A long conversation history** (up to about 40,000 characters of earlier messages, resent each
    turn). Consistent pattern: `tokens_in` rising turn by turn within one conversation, the flagged
