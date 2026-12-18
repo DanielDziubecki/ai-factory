@@ -57,15 +57,28 @@ public sealed class FrictionFiler(IGh gh, string factoryLogin, FrictionConfig co
         return opened;
     }
 
+    /// <summary>The labels a new friction issue gets: the friction label, and with a status (ADR-071) the pipeline's entry labels.</summary>
+    public static IReadOnlyList<string> Labels(FrictionConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        List<string> labels = ["--label", config.Label];
+        if (config.Status.Length > 0)
+        {
+            labels.AddRange(["--label", "status:" + config.Status, "--label", "source:agent"]);
+        }
+
+        return labels;
+    }
+
     private async Task<int> OpenAsync(FrictionStep step, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var body = FrictionIssues.Body(step, config, now);
         string[] create = ["issue", "create", "--repo", config.Repo, "--title", FrictionIssues.Title(step.Finding), "--body-file", "-"];
-        var result = await gh.RunAsync(config.Repo, [.. create, "--label", config.Label], body, cancellationToken);
+        var result = await gh.RunAsync(config.Repo, [.. create, .. Labels(config)], body, cancellationToken);
         if (result.ExitCode != 0)
         {
             // the account may not label issues here (no write access): the marker is what the judge reads back
-            log.WriteLine($"warning: couldn't open the issue with the {config.Label} label ({SecretMasker.Mask(result.Stderr.Trim())}); opening it without");
+            log.WriteLine($"warning: couldn't open the issue with its labels ({string.Join(", ", Labels(config).Where(l => l != "--label"))}) ({SecretMasker.Mask(result.Stderr.Trim())}); opening it without");
             result = await gh.RunAsync(config.Repo, create, body, cancellationToken);
         }
 
