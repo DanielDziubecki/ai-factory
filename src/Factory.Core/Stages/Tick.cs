@@ -1,14 +1,47 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Factory.Core.Notify;
 using Factory.Core.Transitions;
 
 namespace Factory.Core.Stages;
 
-/// <summary>An open issue as `gh issue list --json number,labels,createdAt` shows it; createdAt may be missing.</summary>
-public sealed record OpenIssue(int Number, IReadOnlyList<string> Labels, DateTimeOffset? CreatedAt = null)
+/// <summary>
+/// An open issue as `gh issue list --json number,labels,createdAt,title,body` shows it; createdAt may be
+/// missing. <see cref="WaitsFor"/>: the issues it builds on (ADR-079), from its title and body.
+/// </summary>
+public sealed partial record OpenIssue(int Number, IReadOnlyList<string> Labels, DateTimeOffset? CreatedAt = null)
 {
+    /// <summary>
+    /// The issues this one waits for (ADR-079): a follow-up waits for the issue it follows (its title
+    /// starts "Follow-up to #N"), and an idea or ticket for each line "Waits for: #N", or the related
+    /// issue line "- #N: Waits for …" an idea draft renders. Only a wait comes of it, never a run.
+    /// </summary>
+    public IReadOnlyList<int> WaitsFor { get; init; } = [];
+
+    public static IReadOnlyList<int> Dependencies(string? title, string? body)
+    {
+        var found = new List<int>();
+        if (title is not null && FollowUpOf().Match(title) is { Success: true } follow)
+        {
+            found.Add(int.Parse(follow.Groups[1].Value, CultureInfo.InvariantCulture));
+        }
+
+        foreach (Match m in WaitLine().Matches(body ?? ""))
+        {
+            found.Add(int.Parse(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value, CultureInfo.InvariantCulture));
+        }
+
+        return [.. found.Distinct()];
+    }
+
+    [GeneratedRegex(@"^Follow-up to #([0-9]{1,9})\b", RegexOptions.CultureInvariant)]
+    private static partial Regex FollowUpOf();
+
+    [GeneratedRegex(@"^(?:- #([0-9]{1,9}): Waits for\b|Waits for: #([0-9]{1,9})\b)", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex WaitLine();
+
     private const string StatusPrefix = "status:";
 
     public IReadOnlyList<string> Statuses =>
@@ -24,7 +57,10 @@ public sealed record OpenIssue(int Number, IReadOnlyList<string> Labels, DateTim
                     i.GetProperty("number").GetInt32(),
                     i.GetProperty("labels").EnumerateArray().Select(l => l.GetProperty("name").GetString() ?? "").ToList(),
                     i.TryGetProperty("createdAt", out var created) && created.ValueKind == JsonValueKind.String
-                        && DateTimeOffset.TryParse(created.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) ? at : null))
+                        && DateTimeOffset.TryParse(created.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at) ? at : null)
+                {
+                    WaitsFor = Dependencies(Text(i, "title"), Text(i, "body")),
+                })
                 .OrderBy(i => i.Number)
                 .ToList();
         }
@@ -33,6 +69,9 @@ public sealed record OpenIssue(int Number, IReadOnlyList<string> Labels, DateTim
             throw new InvalidOperationException("gh issue list returned no issue list", ex);
         }
     }
+
+    private static string? Text(JsonElement issue, string name) =>
+        issue.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 }
 
 /// <summary>
@@ -225,6 +264,20 @@ public static class Tick
             || error.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
             || error.Contains("usage limit", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// The first issue this one waits for (ADR-079) that is still open and not merged: an issue missing
+    /// from the open list is closed, so done; one in status:merged or deployed has its code on main.
+    /// </summary>
+    public static int? Blocker(OpenIssue issue, IReadOnlyList<OpenIssue> open)
+    {
+        ArgumentNullException.ThrowIfNull(issue);
+        ArgumentNullException.ThrowIfNull(open);
+        return issue.WaitsFor
+            .Where(n => n != issue.Number)
+            .Select(n => open.FirstOrDefault(o => o.Number == n))
+            .FirstOrDefault(o => o is not null && !o.Statuses.Any(s => s is "merged" or "deployed"))?.Number;
+    }
+
     /// <summary>The statuses a role the tick runs moves an issue from: where an issue waits for a stage, not a human.</summary>
     public static IReadOnlySet<string> StageStatuses(TransitionRules rules, ModelsConfig models)
     {
@@ -262,6 +315,13 @@ public static class Tick
             if (roles.Count > 1)
             {
                 steps.Add(new(issue.Number, null, $"status:{statuses[0]} is left by {string.Join(" and ", roles)}; transitions.yml must make it one role"));
+                continue;
+            }
+
+            // ADR-079: an issue that builds on an open, unmerged one waits for it instead of asking Daniel
+            if (Blocker(issue, issues) is { } blocker)
+            {
+                steps.Add(new(issue.Number, null, $"it waits for #{blocker.ToString(CultureInfo.InvariantCulture)} to merge or close"));
                 continue;
             }
 
