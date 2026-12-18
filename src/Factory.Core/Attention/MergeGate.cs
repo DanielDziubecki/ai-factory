@@ -114,7 +114,11 @@ public sealed record PrFacts(int Number, string Title, string Body, string HeadS
 }
 
 /// <summary>The approval the merge gate requires: the reviewer's last word on the issue, for this PR at this commit.</summary>
-public sealed record ReviewApproval(int Pr, string HeadSha);
+public sealed record ReviewApproval(int Pr, string HeadSha)
+{
+    /// <summary>Set when the review ran on a fallback provider (ADR-085): the author's family judged it, so only Daniel merges it.</summary>
+    public string? FallbackFrom { get; init; }
+}
 
 public enum GateKind
 {
@@ -194,7 +198,7 @@ public static class MergeGate
         return last is not null && last["outcome"]?.ToString() == Tick.Approved
             && last["pr"] is JsonValue p && p.TryGetValue<int>(out var pr)
             && last["head_sha"]?.ToString() is { } sha && Stages.PullRequests.IsSha(sha)
-            ? new ReviewApproval(pr, sha)
+            ? new ReviewApproval(pr, sha) { FallbackFrom = last["fallback_from"]?.ToString() is { Length: > 0 } f ? f : null }
             : null;
     }
 
@@ -249,6 +253,11 @@ public static class MergeGate
             return Hold(approval is null
                 ? "the reviewer's last word on the issue isn't an approval of a recorded commit"
                 : $"the review approved PR #{Num(approval.Pr)} at {ShortSha(approval.HeadSha)}, not PR #{Num(pr.Number)} at its head {ShortSha(pr.HeadSha)}");
+        }
+
+        if (approval.FallbackFrom is { } from)
+        {
+            return Hold($"the review ran on the fallback model after {from} hit its usage limit, so the same model family wrote and judged the code (ADR-085): Daniel reads and merges it");
         }
 
         switch (Checks(pr, config.Jev, out var why))

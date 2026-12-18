@@ -17,6 +17,9 @@ public enum StageOutcome
 
 public sealed record StageResult(StageOutcome Outcome, JsonObject? Output, int Attempts, PiOutput? LastPi, string? Error, string? TraceId)
 {
+    /// <summary>The provider whose usage limit sent the run to its fallback (ADR-085).</summary>
+    public string? FallbackFrom { get; init; }
+
     public bool InjectionSuspected => Output?["injection_suspected"]?.GetValue<bool>() == true;
 
     /// <summary>The one-line summary for the terminal; Pi's model and tokens only when Pi ran.</summary>
@@ -147,6 +150,25 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
             if (pi.ProviderFailed)
             {
                 var reason = $"pi's provider stopped with {pi.StopReason}: {Tail(SecretMasker.Mask(pi.ErrorMessage ?? "no error message"))}";
+                // ADR-085: its usage limit, and a fallback in models.yml: the same attempt again on the fallback
+                if (Tick.IsThrottledError(reason) && provider.Fallback is { } fallback && record.FallbackFrom is null)
+                {
+                    var from = provider.Provider;
+                    provider = models.Providers[fallback];
+                    model = $"{provider.Provider}/{provider.Model}";
+                    record = record with { FallbackFrom = from };
+                    generation?.SetTag("fallback_from", from);
+                    Console.Error.WriteLine($"{request.Role}: {from} hit its limit; this run goes on with {model} (ADR-085)");
+                    if (!PiArguments.Listed(await runner.ListModelsAsync(request.Product.Sandbox, PiArguments.ListModels(models.Harness, provider), cancellationToken), model))
+                    {
+                        return Finish(request, record, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId,
+                            $"{from} hit its limit and the fallback {model} isn't listed in sandbox {request.Product.Sandbox}: {reason}");
+                    }
+
+                    attempt--;
+                    continue;
+                }
+
                 generation?.SetTag("error.message", reason);
                 generation?.SetStatus(ActivityStatusCode.Error, "provider error");
                 return Finish(request, record, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId, reason);
@@ -174,7 +196,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
     private StageResult Finish(StageRequest request, RunRecord record, ProviderConfig provider, string model, int attempts, PiOutput? pi,
         StageOutcome outcome, JsonObject? output, Activity? stage, string? traceId, string? error)
     {
-        var result = new StageResult(outcome, output, attempts, pi, error, traceId);
+        var result = new StageResult(outcome, output, attempts, pi, error, traceId) { FallbackFrom = record.FallbackFrom };
         stage?.SetTag("langfuse.trace.metadata.outcome", Label(outcome));
         if (outcome == StageOutcome.NeedsHuman)
         {
@@ -190,6 +212,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
             Attempt = attempts == 0 ? null : attempts,
             Actor = request.Role,
             Family = provider.Provider,
+            FallbackFrom = record.FallbackFrom,
             Model = model,
             Outcome = Label(outcome),
             TokensIn = pi?.InputTokens,

@@ -128,7 +128,14 @@ public sealed record EventRow(DateTimeOffset? Ts, int? Issue, string Stage, stri
 /// (a brake or a silent tick keeps it from starting stages; Holds says which), <c>working</c> (a
 /// stage runs) or <c>idle</c>. Warnings are what may block it soon, or went wrong lately.
 /// </summary>
-public sealed record Overall(string State, string Headline, IReadOnlyList<string> Holds, IReadOnlyList<string> Warnings, bool BreakerHolds = false);
+public sealed record Overall(string State, string Headline, IReadOnlyList<string> Holds, IReadOnlyList<string> Warnings, bool BreakerHolds = false)
+{
+    /// <summary>
+    /// Why no more stages run (ADR-085): when slots of budgets.yml tick_parallel are free and nothing is
+    /// due, what each issue in the pipeline waits for, in the factory's words, and whether any work is left.
+    /// </summary>
+    public IReadOnlyList<string> Why { get; init; } = [];
+}
 
 public sealed record Health(
     int RunsToday, int RunsPerDay, int Running, int Parallel, DateTimeOffset? LastEvent, DateTimeOffset? TickLogWritten,
@@ -484,7 +491,37 @@ public static class Dashboard
             : running > 0 ? ("working", $"Working: {Num(running)} stage{Plural(running)} running" + (due > 0 ? $", {Num(due)} due next" : "") + waiting)
             : due > 0 ? ("idle", $"Idle: {Num(due)} stage{Plural(due)} start{(due == 1 ? "s" : "")} at the next round" + waiting)
             : ("idle", "Idle: nothing to run" + waiting);
-        return new Overall(state, headline, holds, warnings, breaker);
+        return new Overall(state, headline, holds, warnings, breaker) { Why = state is "idle" or "working" && due == 0 && running < Math.Max(1, limits.TickParallel) ? IdleWhy(rows, running, limits.TickParallel) : [] };
+    }
+
+    /// <summary>The most issues <see cref="IdleWhy"/> names; the rest are counted.</summary>
+    public const int WhyMax = 8;
+
+    /// <summary>
+    /// Why the free slots stay free (ADR-085): the free slot count, then each issue that isn't running
+    /// and what it waits for (Daniel first), or that no issue is in the pipeline at all.
+    /// </summary>
+    public static IReadOnlyList<string> IdleWhy(IReadOnlyList<PipelineRow> rows, int running, int parallel)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        var free = Math.Max(1, parallel) - running;
+        var waiting = rows.Where(r => r.State is "waiting" or "you")
+            .OrderBy(r => r.State == "you" ? 0 : 1).ThenBy(r => r.Product, StringComparer.Ordinal).ThenBy(r => r.Issue)
+            .ToList();
+        var why = new List<string>
+        {
+            waiting.Count == 0
+                ? $"{Num(free)} of {Num(Math.Max(1, parallel))} slots free and no issue in the pipeline: new work starts from an idea or an approved plan"
+                : $"{Num(free)} of {Num(Math.Max(1, parallel))} slots free: every issue in the pipeline waits for something",
+        };
+        why.AddRange(waiting.Take(WhyMax).Select(r =>
+            $"{(r.Product.Length > 0 ? r.Product + " " : "")}#{Num(r.Issue)} ({r.Status}): {(r.State == "you" ? "waits for you: " : "")}{r.Why}"));
+        if (waiting.Count > WhyMax)
+        {
+            why.Add($"and {Num(waiting.Count - WhyMax)} more");
+        }
+
+        return why;
     }
 
     /// <summary>One event in plain words, for a person: who did what, and where the issue went.</summary>
@@ -730,6 +767,11 @@ public static class Dashboard
         if (e["model"]?.ToString() is { Length: > 0 } model)
         {
             parts.Add(model);
+        }
+
+        if (e["fallback_from"]?.ToString() is { Length: > 0 } from)
+        {
+            parts.Add($"fallback: {from} hit its limit");   // ADR-085
         }
 
         if (e["tokens_in"] is JsonValue ti && ti.TryGetValue<long>(out var tin) && e["tokens_out"] is JsonValue to && to.TryGetValue<long>(out var tout))

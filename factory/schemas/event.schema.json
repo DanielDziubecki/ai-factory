@@ -66,6 +66,13 @@
         "null"
       ]
     },
+    "fallback_from": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "description": "the provider whose usage limit sent the run to its fallback provider, named in family (ADR-085)"
+    },
     "model": {
       "type": [
         "string",

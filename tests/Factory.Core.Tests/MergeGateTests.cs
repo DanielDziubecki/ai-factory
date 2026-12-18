@@ -230,6 +230,15 @@ public sealed class MergeGateTests
     }
 
     [Fact]
+    public void An_approval_given_on_the_fallback_model_holds_for_daniel()
+    {
+        var d = Brakes(Facts(), Approved with { FallbackFrom = "openai-codex" });
+        Assert.Equal(GateKind.Hold, d.Kind);
+        Assert.Contains("fallback model", d.Reason, StringComparison.Ordinal);
+        Assert.NotEqual(GateKind.Hold, Brakes(Facts()).Kind);   // the same PR approved by the other family goes on
+    }
+
+    [Fact]
     public void An_approval_of_another_commit_or_pr_holds()
     {
         Assert.Equal(GateKind.Hold, MergeGate.Brakes(Repo, Facts(), null, MergeGate.Risk(Facts(), Rules), Config, 0, 5).Kind);
@@ -503,6 +512,11 @@ public sealed class MergeGateTests
         Assert.Null(MergeGate.ApprovalOf([Event("reviewer", "approve", sha: Head, issue: 8)], Repo, 7));
         Assert.Null(MergeGate.ApprovalOf([Event("reviewer", "approve", sha: "not-a-sha")], Repo, 7));
         Assert.Null(MergeGate.ApprovalOf([Event("reviewer", "approve", sha: Head, pr: null)], Repo, 7));
+
+        // ADR-085: an approval given on the fallback says so
+        var fallback = Event("reviewer", "approve", sha: Head);
+        fallback["fallback_from"] = "openai-codex";
+        Assert.Equal(Approved with { FallbackFrom = "openai-codex" }, MergeGate.ApprovalOf([fallback], Repo, 7));
     }
 
     [Fact]
