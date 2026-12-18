@@ -271,6 +271,7 @@ public static class UiCommand
                     var state = new TickState(mine.ToDictionary(r => r.Issue, r => r.Role), new Dictionary<int, string>(), _limits.TickParallel)
                     {
                         Now = now,
+                        RetryAfter = _limits.RetryAfter,
                         Others = [.. running.Where(r => !Mine(r.Product)).Select(r => r.Role)],
                     };
                     var plan = Tick.Plan(repo, [.. p.Issues.Select(i => new OpenIssue(i.Number, i.Labels))], _rules, _models, new EventReader(_events.Path), state);
