@@ -410,10 +410,20 @@ public sealed class FrictionFilerTests : IDisposable
         var (args, stdin) = Assert.Single(gh.Calls);
         Assert.Equal(["issue", "create", "--repo", "DanielDziubecki/ai-factory"], args.Take(4));
         Assert.Contains("friction", args);
+        Assert.Contains("status:proposed", args);   // ADR-071
         Assert.DoesNotContain(args, a => a.Contains("factory-friction", StringComparison.Ordinal));   // the body never goes as an argument
         Assert.Contains("fingerprint=\"rounds-out:reviewer\"", stdin, StringComparison.Ordinal);
         var e = Assert.Single(new Notify.EventReader(events.Path).All());
         Assert.Equal((FrictionIssues.OpenedOutcome, Detectors.JudgeStage, 41), (e["outcome"]!.ToString(), e["stage"]!.ToString(), e["issue"]!.GetValue<int>()));
+    }
+
+    [Fact]
+    public void A_status_sends_new_friction_into_the_pipeline_and_none_keeps_it_out()
+    {
+        Assert.Equal(["--label", "friction"], FrictionFiler.Labels(new FrictionConfig { Label = "friction" }));   // ADR-066: no status, the tick doesn't take it
+
+        var entering = FrictionDetectorTests.Config();   // the shipped friction.yml
+        Assert.Equal(["--label", "friction", "--label", "status:proposed", "--label", "source:agent"], FrictionFiler.Labels(entering));
     }
 
     [Fact]
@@ -462,6 +472,7 @@ public sealed class FrictionConfigTests
         Assert.Equal("DanielDziubecki/ai-factory", c.Repo);
         Assert.Contains("risk:high", c.Ops.Labels);
         Assert.Equal("", c.Ops.HeadRepo);   // write access for now; the fork path below is the fallback
+        Assert.Equal("proposed", c.Status);   // ADR-071: new friction goes to triage
         Assert.All(c.Detectors.All().Values, d => Assert.True(d!.MinCount >= 1));
     }
 
@@ -473,6 +484,7 @@ public sealed class FrictionConfigTests
     [InlineData("  eval_k: 3", "  eval_k: 0")]
     [InlineData("  head_repo: \"\"", "  head_repo: \"not a repo\"")]
     [InlineData("evidence_max: 12", "evidence_max: 12\nsurprise: true")]
+    [InlineData("status: proposed", "status: in-dev")]
     public void A_config_that_asks_for_less_fails_loading(string from, string to)
     {
         var yaml = Shipped().Replace("\r\n", "\n", StringComparison.Ordinal);
