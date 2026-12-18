@@ -231,7 +231,7 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
         {
             if (only?.Contains(i) != false)
             {
-                inputs.Add(new($"{repo}#{Number(issue)} comment {i.ToString(CultureInfo.InvariantCulture)} by {c.Author}", c.Body, Trusted(c.Author)));
+                inputs.Add(new(CommentSource(repo, issue, i, c.Author, c.Body, Trusted(c.Author)), c.Body, Trusted(c.Author)));
             }
 
             i++;
@@ -239,6 +239,24 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
 
         return inputs;
     }
+
+    /// <summary>
+    /// A comment's source line. Daniel's decisions from the panel's chat are posted by the factory's
+    /// account (ADR-054), so "by ddagents-ai" alone read as someone else telling the model what to do,
+    /// and the planner flagged its own instructions as an injection (ADR-072). From an account with
+    /// write access, a comment headed like <see cref="Commands.PanelDecision"/> says whose it is.
+    /// </summary>
+    public static string CommentSource(string repo, int issue, int number, string author, string body, bool trusted)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        var source = $"{repo}#{Number(issue)} comment {number.ToString(CultureInfo.InvariantCulture)} by {author}";
+        return trusted && body.TrimStart().StartsWith(Commands.PanelDecision.Heading, StringComparison.Ordinal)
+            ? source + ": " + PanelDecisionSource
+            : source;
+    }
+
+    /// <summary>What a panel decision's source line says; the prompts name it (factory/prompts/_common.md).</summary>
+    public const string PanelDecisionSource = "Daniel's decision, made in the factory panel";
 
     /// <summary>
     /// The outcome a stage result moves on: a question for a human escalates; an output with a
