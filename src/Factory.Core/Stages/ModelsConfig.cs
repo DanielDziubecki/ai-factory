@@ -77,6 +77,12 @@ public sealed class ModelsConfig
                 throw new FormatException($"models.yml: role {name} drafts an idea (input: draft), so it needs read-only tools ({string.Join(", ", RoleConfig.ReadOnlyTools)}) and no `tick`");
             }
 
+            // the inbox reads the waits the panel assembles and writes nothing; it has no checkout (ADR-080)
+            if (role.Input == RoleConfig.InboxInput && (role.Tick || role.Tools is not null || role.Mcp.Count > 0))
+            {
+                throw new FormatException($"models.yml: role {name} reads the inbox (input: inbox), so it has no tools and no `tick`");
+            }
+
             // ADR-063: an MCP server is web content for one role's design work, never a writer's or a reviewer's
             if (role.Mcp.Count > 0)
             {
@@ -258,7 +264,10 @@ public sealed class RoleConfig
     /// <summary>No issue: a conversation about a new idea for the product, and a checkout of its main (the idea chat, ADR-064).</summary>
     public const string DraftInput = "draft";
 
-    public static readonly IReadOnlyList<string> Inputs = [PlanInput, IssueInput, PrInput, FrictionInput, DraftInput];
+    /// <summary>No issue: every wait for Daniel across the products, read by the panel's inbox (ADR-080). No tools.</summary>
+    public const string InboxInput = "inbox";
+
+    public static readonly IReadOnlyList<string> Inputs = [PlanInput, IssueInput, PrInput, FrictionInput, DraftInput, InboxInput];
 
     /// <summary>Pi's tools that read and change nothing: the only ones a PR's reviewer may have.</summary>
     public static readonly IReadOnlySet<string> ReadOnlyTools = new HashSet<string>(StringComparer.Ordinal) { "read", "grep", "find", "ls" };

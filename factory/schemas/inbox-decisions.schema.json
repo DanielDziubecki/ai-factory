@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "factory/inbox-decisions.schema.json",
+  "title": "Inbox chat: the decisions the agent proposes (ADR-080)",
+  "description": "The JSON object inside the ```decisions block that ends an inbox_chat answer when Daniel settled on decisions. The page shows each with its own Apply button and an Apply all; only Daniel's press runs one, through the same code as a comment command on that issue.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "decisions"
+  ],
+  "properties": {
+    "decisions": {
+      "description": "One per issue at most; only issues the facts list, with a command each takes now.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "product",
+          "issue",
+          "command",
+          "reason"
+        ],
+        "properties": {
+          "product": {
+            "description": "The issue's product, exactly as the facts name it.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "issue": {
+            "description": "The issue number, as the facts give it.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "command": {
+            "description": "The command, without the slash: one the facts say this issue takes now.",
+            "type": "string",
+            "enum": [
+              "answer",
+              "pick",
+              "approve",
+              "reject"
+            ]
+          },
+          "argument": {
+            "description": "answer: the answer as the next stage should read it; pick: the option number 1-4; reject: the reason; approve: leave it out.",
+            "type": "string",
+            "maxLength": 4000
+          },
+          "reason": {
+            "description": "One sentence for the issue's record: why this is the decision.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          }
+        }
+      }
+    }
+  }
+}

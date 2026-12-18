@@ -44,7 +44,11 @@
 
   <div class="duo">
   <section>
-    <h2>Waits for you <span id="you-count" class="count"></span></h2>
+    <div class="you-head">
+      <h2>Waits for you <span id="you-count" class="count"></span></h2>
+      <button id="inbox-open" type="button" class="inbox-open" hidden title="talk every wait through in one conversation and decide several at once">📥 Inbox</button>
+    </div>
+    <div id="inbox-brief" class="card inbox-brief" hidden aria-live="polite"></div>
     <div id="you" class="cards"></div>
   </section>
 
@@ -105,6 +109,19 @@
   <form id="chat-form" class="chat-form">
     <textarea id="chat-input" rows="2" maxlength="4000" placeholder="Ask about this issue, or say what you decide…" aria-label="Your message"></textarea>
     <button id="chat-send" type="submit" class="primary big">Send</button>
+  </form>
+</aside>
+<aside id="inbox" class="chat" hidden aria-label="Talk every wait through">
+  <header class="chat-top">
+    <div class="chat-title"><strong>Inbox</strong> <span id="inbox-name"></span></div>
+    <button id="inbox-new" type="button" class="small" title="start the inbox chat over; the old one is kept on the server">New chat</button>
+    <button id="inbox-close" type="button" class="small" aria-label="Close the inbox">✕ Close</button>
+  </header>
+  <div id="inbox-facts" class="chat-facts"></div>
+  <div id="inbox-log" class="chat-log" aria-live="polite"></div>
+  <form id="inbox-form" class="chat-form">
+    <textarea id="inbox-input" rows="2" maxlength="4000" placeholder="Ask what needs you, or say what you decide about several issues…" aria-label="Your message"></textarea>
+    <button id="inbox-send" type="submit" class="primary big">Send</button>
   </form>
 </aside>
 <aside id="draft" class="chat" hidden aria-label="Draft a new idea with AI">
