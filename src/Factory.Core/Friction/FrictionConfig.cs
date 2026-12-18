@@ -9,6 +9,12 @@ public sealed partial class FrictionConfig
 {
     public string Repo { get; init; } = "";
     public string Label { get; init; } = "";
+
+    /// <summary>
+    /// The pipeline status a new friction issue enters with (ADR-071): "proposed" sends it to triage like any
+    /// idea; "" keeps it out of the pipeline (ADR-066's rule), for `factory ops` or Daniel to take.
+    /// </summary>
+    public string Status { get; init; } = "";
     public int WindowDays { get; init; }
     public int EvidenceMax { get; init; } = 12;
     public DetectorsConfig Detectors { get; init; } = new();
@@ -31,6 +37,7 @@ public sealed partial class FrictionConfig
     {
         string? bad = !RepoName().IsMatch(c.Repo) ? "repo must be owner/name"
             : string.IsNullOrWhiteSpace(c.Label) ? "label is missing"
+            : c.Status is not ("" or "proposed") ? "status must be proposed or empty"
             : c.WindowDays is < 1 or > 30 ? "window_days must be 1 to 30"
             : c.EvidenceMax is < 1 or > 50 ? "evidence_max must be 1 to 50"
             : null;
