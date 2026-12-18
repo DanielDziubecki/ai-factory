@@ -27,6 +27,9 @@ public static class FactoryState
     /// <summary>`factory ui`'s issue chats, one file per issue (ADR-054).</summary>
     public static string ChatsPath() => Path.Combine(StateDir(), "chats");
 
+    /// <summary>The inbox's brief on what needs Daniel (ADR-080): `factory ui` writes it, `factory summary` sends it.</summary>
+    public static string InboxBriefPath() => Path.Combine(StateDir(), "inbox", "brief.json");
+
     /// <summary>One chat process per issue (ADR-054): a lock beside the stages' ones, never one of them.</summary>
     public static string ChatLocksPath() => Path.Combine(StateDir(), "locks", "chat");
 

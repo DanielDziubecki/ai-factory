@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "factory/inbox-brief.schema.json",
+  "title": "Inbox brief: what needs Daniel across the products (ADR-080)",
+  "description": "The JSON object inside the ```brief block of an inbox_brief answer. The panel shows the sentences at the top of the page and the daily summary sends them; each is about one wait the factory listed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "sentences"
+  ],
+  "properties": {
+    "sentences": {
+      "description": "At most five, ordered by what unblocks the most work first.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "product",
+          "issue",
+          "text"
+        ],
+        "properties": {
+          "product": {
+            "description": "The wait's product, exactly as the facts name it.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "issue": {
+            "description": "The wait's issue number, as the facts give it.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "text": {
+            "description": "One plain sentence naming the issue (for example `job-radar #57`) and the one action it needs from Daniel.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          }
+        }
+      }
+    }
+  }
+}

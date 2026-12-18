@@ -147,6 +147,9 @@ public sealed record DashboardView(
 
     /// <summary>The products the view shows (ADR-060), for the page's switcher.</summary>
     public IReadOnlyList<ProductView> Products { get; init; } = [];
+
+    /// <summary>The inbox's brief on what needs Daniel across the products (ADR-080), or null with nothing waiting; set by `factory ui`.</summary>
+    public Chat.InboxBriefView? Brief { get; init; }
 }
 
 /// <summary>
@@ -523,6 +526,14 @@ public static class Dashboard
             (Chat.IdeaChat.Role, Chat.IssueChat.Refused) => "an idea chat turn didn't run" + (text is null ? "" : ": " + text),
             (Chat.IdeaChat.Role, _) when outcome.StartsWith(Chat.IssueChat.GatePrefix, StringComparison.Ordinal) =>
                 $"the idea chat's injection gate: {outcome[Chat.IssueChat.GatePrefix.Length..]}",
+            (Chat.Inbox.BriefRole, Chat.IssueChat.Replied) => "the inbox wrote its brief",
+            (Chat.Inbox.BriefRole, Chat.IssueChat.Failed) => "the inbox's brief wasn't written" + (text is null ? "" : ": " + text),
+            (Chat.Inbox.BriefRole, Chat.IssueChat.Refused) => "the inbox's brief didn't run" + (text is null ? "" : ": " + text),
+            (Chat.Inbox.ChatRole, Chat.IssueChat.Replied) => "the inbox chat answered you",
+            (Chat.Inbox.ChatRole, Chat.IssueChat.Failed) => "the inbox chat gave no answer" + (text is null ? "" : ": " + text),
+            (Chat.Inbox.ChatRole, Chat.IssueChat.Refused) => "an inbox chat turn didn't run" + (text is null ? "" : ": " + text),
+            (Chat.Inbox.BriefRole or Chat.Inbox.ChatRole, _) when outcome.StartsWith(Chat.IssueChat.GatePrefix, StringComparison.Ordinal) =>
+                $"the inbox's injection gate: {outcome[Chat.IssueChat.GatePrefix.Length..]}",
             (Plans.IdeaPlan.IntakeStage, _) when e["to_status"]?.ToString() == "planned" => "you accepted a drafted idea in the panel, for refinement",
             (Plans.IdeaPlan.IntakeStage, _) => "you opened a new idea in the panel",
             (Spend.TickStage, _) => "the tick: " + (text ?? outcome),

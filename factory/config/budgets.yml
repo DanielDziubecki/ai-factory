@@ -15,7 +15,7 @@ timeouts_minutes:           # per stage run; the stage executor kills the run an
   develop: 60
   review: 15
   check: 15                 # the executor's own `make check` of a developer's worktree (ADR-026)
-  chat: 10                  # one turn of `factory ui`'s issue chat: the agent reads and answers (ADR-054)
+  chat: 10                  # one turn of `factory ui`'s issue chat: the agent reads and answers (ADR-054); also the inbox's brief and turns (ADR-080)
   ops: 20                   # one factory-ops run: it reads the factory's repo and proposes a fix (ADR-057)
   design: 25                # the UX designer: Awwwards lookups, the mockup, then the executor's screenshots (ADR-063)
 
@@ -47,7 +47,7 @@ rate_limits:
   wip_refining: 3
   retry_after_minutes: 30   # a throttled (429) or crashed stage runs again after this (ADR-038)
   tick_parallel: 4           # most stages one tick runs at once, all issues and products together (ADR-034); Daniel raised it from 3 on 2026-12-18 (a larger subscription; 16 GB holds 3-4 builds)
-  chat_turns_per_day: 60    # `factory ui`'s issue chat, all issues; each turn also counts in stage_runs_per_day (ADR-054)
+  chat_turns_per_day: 60    # `factory ui`'s issue chat, all issues; each turn also counts in stage_runs_per_day (ADR-054); with the idea chat and the inbox's brief and turns (ADR-064, ADR-080)
   friction_issues_per_day: 3  # new issues `factory judge` opens a day; updating an open one is free (ADR-057)
   ops_runs_per_day: 3       # runs of the factory-ops role a day; each is also a stage run (ADR-057)
 

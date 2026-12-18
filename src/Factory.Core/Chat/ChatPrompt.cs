@@ -85,6 +85,12 @@ public static class ChatPrompt
                 .Append(m.Applied is { } done ? $"; Daniel {done.Status} it)\n" : ")\n");
         }
 
+        foreach (var decision in m.Decisions ?? [])
+        {
+            sb.Append(CultureInfo.InvariantCulture, $"(you proposed for {decision.Name}: {decision.Body.Split('\n')[0]}")
+                .Append(decision.Applied is { } a ? $"; Daniel applied it: {a.Status}{(a.To is null ? "" : ", status:" + a.To)})\n" : ")\n");
+        }
+
         if (m.Proposal is { } p)
         {
             sb.Append(CultureInfo.InvariantCulture, $"(you proposed: {p.Body.Split('\n')[0]}")

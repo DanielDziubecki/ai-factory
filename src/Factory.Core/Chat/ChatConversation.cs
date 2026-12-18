@@ -39,6 +39,9 @@ public sealed record ChatMessage
     /// <summary>The idea chat's draft in this reply (ADR-064), checked by the executor.</summary>
     public IdeaDraft? Draft { get; init; }
 
+    /// <summary>The inbox chat's decisions in this reply (ADR-080), checked by the executor, each with its own Apply.</summary>
+    public IReadOnlyList<InboxProposal>? Decisions { get; init; }
+
     /// <summary>Set once Daniel applied this message's proposal (ADR-054), or accepted or planned its draft (ADR-064).</summary>
     public ChatApplied? Applied { get; init; }
 }

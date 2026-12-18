@@ -42,6 +42,7 @@ public static class UiCommand
     // an unchanged view isn't sent again, but at least this often, so the page's "ago" times move on
     private static readonly TimeSpan PushAnyway = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan LockEvery = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan BriefEvery = TimeSpan.FromMinutes(2);
     private const int RunsShown = 8;
     private const int LogBytes = 256 * 1024;
 
@@ -175,10 +176,46 @@ public static class UiCommand
             new UiIdeaChat(paths, product, tokens, http, source.Refresh, app.Lifetime.ApplicationStopping).Map(app);
         }
 
+        // ADR-080: the brief on what needs Daniel across the products, and one chat about every wait
+        var inbox = new UiInbox(paths, products, tokens, http, source.InboxWaits, source.Refresh, app.Lifetime.ApplicationStopping);
+        inbox.Map(app);
+        source.Brief = inbox.Brief;
+
         Console.WriteLine($"factory ui for {string.Join(", ", products.Select(x => x.MainRepo))} on http://localhost:{port.ToString(CultureInfo.InvariantCulture)} (127.0.0.1 only; Ctrl+C stops it)");
         await app.StartAsync(cancellationToken);
+        // the brief follows the waits with no page open too, so the daily summary sends a current one (ADR-080)
+        _ = KeepReadingAsync(source, app.Lifetime.ApplicationStopping);
         await app.WaitForShutdownAsync(cancellationToken);
         return 0;
+    }
+
+    /// <summary>Builds the view every few minutes while no page asks for it: GitHub at most every 30 seconds, as for a page.</summary>
+    private static async Task KeepReadingAsync(Source source, CancellationToken stopping)
+    {
+        while (!stopping.IsCancellationRequested)
+        {
+            try
+            {
+                await source.ViewAsync(stopping);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or JsonException)
+            {
+                Console.Error.WriteLine("ui: " + SecretMasker.Mask(ex.Message));
+            }
+
+            try
+            {
+                await Task.Delay(BriefEvery, stopping);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
     }
 
     private static string Serialize(DashboardView view) => JsonSerializer.Serialize(view, Json);
@@ -218,6 +255,14 @@ public static class UiCommand
         private bool _tickRunning;
         private bool _refresh = true;
         private DashboardView? _last;
+        private IReadOnlyList<Factory.Core.Chat.InboxWait> _inbox = [];
+        private readonly PlanStore _plans = new(FactoryState.PlansPath());
+
+        /// <summary>The brief for the inbox's waits (ADR-080), set by the inbox once it exists.</summary>
+        public Func<IReadOnlyList<Factory.Core.Chat.InboxWait>, Factory.Core.Chat.InboxBriefView?>? Brief { get; set; }
+
+        /// <summary>Every wait for Daniel across the products as the inbox reads them, from the last view (ADR-080).</summary>
+        public IReadOnlyList<Factory.Core.Chat.InboxWait> InboxWaits() => _inbox;
 
         /// <summary>What the page says on why the issue waits: the wait's summary, else its row's reason (ADR-052), for the issue chat (ADR-054).</summary>
         public string? WaitText(string product, int issue) =>
@@ -300,7 +345,12 @@ public static class UiCommand
                 }
 
                 // ADR-057: the factory's own friction, from the events the judge and factory-ops write; one list for every product
-                return _last = Dashboard.BuildAll(inputs) with { Friction = FrictionReport.Rows(events, _frictionRepo, now.AddDays(-7)) };
+                var view = Dashboard.BuildAll(inputs) with { Friction = FrictionReport.Rows(events, _frictionRepo, now.AddDays(-7)) };
+                // ADR-080: the waits with the commands each takes, as the issue chat decides them, and their brief
+                var repos = _products.ToDictionary(p => p.Product.Name, p => p.Product.MainRepo, StringComparer.Ordinal);
+                _inbox = Factory.Core.Chat.InboxWaits.From(view.WaitsForYou, repos,
+                    (repo, issue, kind) => Factory.Core.Chat.InboxWaits.Allowed(_rules, kind, EventReader.OriginOf(events, repo, issue), _plans.Load(repo, issue)));
+                return _last = view with { Brief = Brief?.Invoke(_inbox) };
             }
             finally
             {
