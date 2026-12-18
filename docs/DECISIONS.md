@@ -2154,3 +2154,23 @@ idea of its own. The idea planner's limit (15, ADR-061) stays as the hard ceilin
 
 Consequences: Daniel opens big work as a sequence of small ideas, each planned and approved on a
 product that already runs; no code or schema changes.
+
+## ADR-075 The plan critic converges; its findings on an approval go into the tickets — amends ADR-061
+
+Status: accepted (2026-12-18)
+
+Context: on job-radar #57 the plan critic asked for changes in every round. Most findings were the
+internals of single tickets (migration mechanics, readiness checks) that the refiner and the spec
+critic settle per ticket anyway, so the plan never reached `/approve` and the factory had no tickets
+to build. The spec critic already converges from its second round; the plan critic did not.
+
+Decision:
+- `plan-critic.md` judges the plan, not the specs. From the second round on only a blocker, or an
+  unaddressed blocker from its previous critique, keeps `changes`; anything new goes in as a finding
+  on an `approve`. Every such finding names the ticket key (`M1-T2`).
+- When the critic approves with findings, the executor keeps them with the plan record
+  (`review_notes`). On `/approve` each ticket's body lists, under "From the plan review", the notes
+  that name its key and those that name no ticket. A new plan round starts without notes.
+
+Consequences: a plan reaches Daniel after one or two rounds, and the detail lands where the refiner
+reads it. A blocker still stops the plan.
