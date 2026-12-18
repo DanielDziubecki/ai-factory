@@ -251,7 +251,7 @@ public sealed class ChatTurn(ChatRole role, IChatWorld world, IAgentRunner runne
     /// it gave no answer in the factory's words (secrets masked), and how long it took. Shared by the issue chat and
     /// the idea chat (ADR-054, ADR-064).
     /// </summary>
-    public static async Task<(PiOutput? Pi, string? Error, TimeSpan Took)> RunPiAsync(ChatRole role, IAgentRunner runner, string prompt, string worktree,
+    public static async Task<(PiOutput? Pi, string? Error, TimeSpan Took)> RunPiAsync(ChatRole role, IAgentRunner runner, string prompt, string? worktree,
         ChatLive live, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(role);

@@ -36,7 +36,7 @@ providers:
 # docs/PRODUCT_PLAN.md on main), `issue` (the issue given with --issue) or `pr` (that issue and the
 # open PR the developer stage opened for it: its diff, its comments, and a worktree at its head;
 # ADR-030). `friction` (a friction issue `factory judge` filed in the factory's own repo, its evidence and a
-# read-only checkout of that repo's main; only `factory ops` runs it, ADR-057). `draft` (no issue: a conversation about a new idea and a read-only checkout of the product's main; only `factory ui` runs it, ADR-064). A `pr` role's tools must be read-only. Where a role works follows from its input and
+# read-only checkout of that repo's main; only `factory ops` runs it, ADR-057). `draft` (no issue: a conversation about a new idea and a read-only checkout of the product's main; only `factory ui` runs it, ADR-064). `inbox` (no issue: every wait for Daniel across the products, as the panel lists them; no tools; only `factory ui` runs it, ADR-080). A `pr` role's tools must be read-only. Where a role works follows from its input and
 # tools: an `issue` role whose tools only read gets a checkout of main (ADR-042), one with any other
 # tool a development worktree (ADR-026); a `plan` role gets no tools. The executor knows
 # no role by name beyond this. `tick: true`: `factory tick` runs the role on its own, on every open
@@ -59,6 +59,8 @@ roles:
   prod_triage:   {provider: claude, prompt: prod-triage.md, schema: triage.schema.json,       budget: triage, input: issue}
   issue_chat:    {provider: claude, prompt: issue-chat.md,  schema: chat-proposal.schema.json, budget: chat, input: issue, tools: read_only}   # `factory ui`'s issue chat: talks an issue through with Daniel, proposes one command (ADR-054)
   idea_chat:     {provider: claude, prompt: idea-chat.md,   schema: idea-draft.schema.json, budget: chat, input: draft, tools: read_only}   # `factory ui`'s Draft with AI: shapes a new idea with Daniel into one draft ticket (ADR-064)
+  inbox_brief:   {provider: claude, prompt: inbox-brief.md, schema: inbox-brief.schema.json, budget: chat, input: inbox}   # `factory ui`'s brief: at most five sentences on what needs Daniel across the products, cached per set of waits (ADR-080)
+  inbox_chat:    {provider: claude, prompt: inbox-chat.md,  schema: inbox-decisions.schema.json, budget: chat, input: inbox}   # `factory ui`'s Inbox: one conversation about every wait, several decisions at once (ADR-080)
   factory_ops:   {provider: claude, prompt: factory-ops.md, schema: ops-proposal.schema.json, budget: ops, input: friction, tools: read_only}   # `factory ops`: a friction issue in the factory's repo, a fix proposed as a draft PR (ADR-057)
   ux_designer:   {provider: claude, prompt: ux-designer.md, schema: design.schema.json, budget: design, input: issue, tools: designer, workspace: design, mcp: [awwwards], tick: true, tick_max: 1}   # drafts the screens of an area:ui ticket for Daniel's approval (ADR-063)
 

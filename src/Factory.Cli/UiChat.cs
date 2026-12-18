@@ -198,8 +198,7 @@ internal sealed class UiChat
         CommandDecision d;
         try
         {
-            d = await handler.HandleAsync(new CommandRequest(_product.MainRepo, issue, TransitionRules.HumanActor, proposal.Body, CommandVia.Panel, proposal.Reason),
-                apply: true, context.RequestAborted);
+            d = await PanelApply.DecideAsync(handler, _product.MainRepo, issue, proposal.Body, proposal.Reason, context.RequestAborted);
         }
         catch (InvalidOperationException ex)
         {

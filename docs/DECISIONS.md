@@ -2252,3 +2252,61 @@ Decision:
 
 Consequences: dependency waits leave Daniel's list and show on the board and in the panel as waits.
 A line in an issue can only make it wait, never run anything.
+
+## ADR-080 One inbox for every wait: a brief, and one chat that decides several issues — amends ADR-021, ADR-052, ADR-054
+
+Status: accepted (2026-12-18)
+
+Context: with two products, Daniel often has several waits at once. Each wait carries its crux
+(ADR-052) and its own chat (ADR-054), so deciding five things meant reading five cards and opening
+five chats, one issue at a time. He wanted to know in a few sentences what needs him, and to talk
+all the waits through in one conversation, as he talks to his orchestrator, deciding several issues
+in one go. ADR-079 already took the dependency waits off his list.
+
+Decision:
+- Two new roles in models.yml with the new input `inbox` (no issue: every wait for Daniel across the
+  products, as the panel lists them). An `inbox` role has no tools and no `tick`; only `factory ui`
+  runs it, in the first product's sandbox. Its events are the whole factory's (`repo` "", issue 0).
+  Both count as chat turns: in `rate_limits.chat_turns_per_day` and `stage_runs_per_day`, never as a
+  stage run for the tick, the breaker or a stall (`IssueChat.IsChat`).
+- The inbox's waits are the page's "waits for you" across the products (`InboxWaits.From`): product,
+  repo, issue, title, kind, the wait's summary (or its short reason), and the commands the issue takes
+  now, decided as the issue chat decides them (`ChatCommands`): a plan or an escalation by its origin
+  and plan record; a merge, a closed issue or a failed deploy none.
+- The brief (`inbox_brief`, `inbox-brief.md`, `inbox-brief.schema.json`): at most five plain
+  sentences, ordered by what unblocks the most work, each naming its issue (`shop #57`) and the one
+  action it needs. It reads the factory's facts (each wait's kind and commands), each title as untrusted
+  data the injection gate reads, and the page's sentences as the factory's own records (trusted, as in
+  ADR-054). A sentence about an issue that isn't one of the waits is dropped. It is cached per set of
+  waits in `inbox/brief.json` under the state directory: the key is a hash over every wait's product,
+  issue, kind, title, summary and commands (`InboxWaits.Key`), so a page refresh runs no model and only
+  a new, gone or changed wait does. A failed brief is tried again for the same waits after 30 minutes.
+  The page never waits for it: it shows the last brief, marked when it was written for earlier waits,
+  while a new one is written in the background. `factory ui` builds its view every two minutes with no
+  page open too, so the brief follows the waits. `factory summary` (the daily push, ADR-021) starts
+  with the same brief, read from that file, with its time.
+- The inbox chat (`inbox_chat`, `inbox-chat.md`, `inbox-decisions.schema.json`): "📥 Inbox" next to
+  "Waits for you" opens one conversation about every wait (a pane like the issue chat's: full screen
+  on a phone; dictation as in ADR-065). A turn reads the page's waits, each issue read again from
+  GitHub: its title, the page's sentence and its newest three comments (each cut at 3,000 characters),
+  trusted only from accounts with write access (ADR-027); its commands from its status now. The gate
+  reads them when they changed since it last let them through, as in ADR-054. Daniel's messages are
+  his; everything else is data. One file (`chats/factory-inbox-0.json`) and one lock for the whole
+  inbox; "New chat" keeps the old file.
+- An answer can end with one ```` ```decisions ```` block: several `{product, issue, command,
+  argument, reason}`, at most one per issue. The executor keeps each that names a wait the turn read,
+  a command that issue takes now, and parses as the same command with `CommandParser`; it drops the
+  others and says why. The decisions of the newest answer that aren't applied are open.
+- Each open decision has its own Apply, and two or more an "Apply all". Both go through the issue
+  chat's path (`PanelApply`): under that issue's chat lock (a running issue chat refuses it),
+  `CommandHandler` by `human` via the panel, the `## Decided in the factory panel` comment (ADR-054,
+  ADR-072). Apply all applies them in the agent's order, issue by issue; a refusal doesn't stop the
+  rest and leaves that decision open. An applied decision wakes the tick (ADR-041) and has the page
+  read GitHub again. The page's token, Host and Origin checks hold, as for every action.
+
+Consequences: Daniel reads five sentences and decides several issues from one conversation, from his
+phone too; each issue still gets its own decision comment, event and label move, so the trail on
+GitHub stays whole. The inbox reads less than an issue chat (no body, no PR diff, no code), which keeps
+a turn cheap; for a decision that needs the code, it sends him to the issue's own chat. Each brief and
+turn is a model run of Claude quota and a gate call, bounded by the chats' daily limit. A brief can be
+wrong or vague like any summary; the waits stay listed under it.
