@@ -35,7 +35,7 @@ public sealed class GitHubChatWorld(ProductRegistration product, IGh gh, string 
 
         var reader = new EventReader(events.Path);
         var origin = reader.OriginOf(repo, issue);
-        var allowed = ChatCommands.Allowed(rules, snapshot.Open ? snapshot.Statuses : [], origin, plans.Load(repo, issue) is not null);
+        var allowed = ChatCommands.Allowed(rules, snapshot.Open ? snapshot.Statuses : [], origin, plans.Load(repo, issue));
         var inputs = ChatContext.Inputs(repo, issue, snapshot, writers, pr, diff, prWriters, waitSummary(issue), reader.All());
         return new ChatSetup(snapshot.Title, snapshot.Statuses, origin, allowed, inputs, pr);
     }
