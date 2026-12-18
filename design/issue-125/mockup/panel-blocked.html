@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark light">
+<title>factory · blocked, logs on tick.log, friction and health open</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-id">
+    <div class="brand"><span class="mark" aria-hidden="true"></span>factory <span id="repo"></span></div>
+    <span id="pill" class="pill blocked">blocked</span>
+    <span id="conn" class="conn">● <span class="conn-text">live</span></span>
+  </div>
+  <div class="top-do">
+    <label class="products"><span class="sr">product</span> <select id="product-filter" aria-label="Show one product or all of them"><option>all products (2)</option></select></label>
+    <button id="idea-open" type="button">New idea</button>
+    <button id="pause" type="button" class="danger">Pause factory</button>
+  </div>
+</header>
+<main>
+  <section id="status" class="status blocked" aria-live="polite">
+    <div class="kicker">Fri 18 Dec · 09:12</div>
+    <div id="headline" class="headline">Blocked: the daily budget is spent.</div>
+    <ul id="holds" class="notes bad"><li>The breaker opened after 3 crashes in a row on #120. <button type="button" class="primary">Reset the breaker</button></li></ul>
+    <ul id="warnings" class="notes warn"></ul>
+    <div id="stats" class="stats">
+      <span>runs today <b class="bad">40/40</b></span>
+      <span>spent today <b class="bad">$20.30</b></span>
+      <span>open PRs <b>1</b></span>
+      <span>GitHub read <b>40 s ago</b></span>
+    </div>
+  </section>
+
+  <div class="duo">
+    <section class="you-tray" aria-labelledby="you-h">
+      <div class="sec-head"><h2 id="you-h">Waits for you <span id="you-count" class="count hot">1</span></h2></div>
+      <div id="you" class="cards">
+        <article class="card wait">
+          <div class="title"><span class="kind">plan</span><span class="prod">job-radar</span><a href="#issue-70">#70</a> Weekly digest: group offers by city and drop duplicates</div>
+          <p class="brief">The planner split the idea into 3 tickets. The plan critic found no blocker; approve it, or answer with what to change.</p>
+          <div class="hint">Comment on the issue with one of:</div>
+          <div class="do">
+            <span class="cmd"><span class="typed">/approve</span><span class="hint">accept the plan</span><button type="button">Copy</button></span>
+            <span class="cmd"><span class="typed">/answer</span><span class="hint">&lt;text&gt;</span><button type="button">Copy</button></span>
+          </div>
+          <div class="do"><button type="button" class="talk">Talk it through</button><a class="linkbtn" href="#issue-70">Open issue #70 ↗</a></div>
+        </article>
+      </div>
+    </section>
+    <section class="agents-col" aria-labelledby="agents-h">
+      <div class="sec-head"><h2 id="agents-h">Agents now <span id="agents-count" class="count">0</span></h2></div>
+      <div id="agents" class="cards"><div class="empty">No agent is running. Next round: #120 development.</div></div>
+    </section>
+  </div>
+
+  <section aria-labelledby="board-h">
+    <div class="sec-head"><h2 id="board-h">Tickets by stage <span id="tickets-count" class="count">2</span></h2></div>
+    <div id="board" class="board">
+      <details class="col" open><summary>status:development <span class="count">1</span></summary>
+        <div class="col-body"><div class="ticket due">
+          <div class="title"><span class="badge due">next round</span> <a href="#issue-120">#120</a> Notify once per escalation, not on every tick that sees it</div>
+          <div class="line"><span class="k">in status </span>2 h<span class="k"> · last: </span>developer crash (1 h ago)</div>
+          <div class="actions"><button type="button">↻ Run now</button><button type="button" class="talk small">Talk it through</button></div>
+        </div></div>
+      </details>
+      <details class="col" open><summary>status:idea <span class="count">1</span></summary>
+        <div class="col-body"><div class="ticket you">
+          <div class="title"><span class="badge you">waits for you</span> <a href="#issue-70">#70</a> Weekly digest: group offers by city and drop duplicates</div>
+          <div class="actions"><button type="button" class="talk small">Talk it through</button></div>
+        </div></div>
+      </details>
+    </div>
+  </section>
+
+  <details id="recent-box" class="box"><summary><h2>Recent runs</h2> <span id="recent-sum" class="muted">40, newest first</span></summary><div id="recent" class="runs"></div></details>
+
+  <details id="logs-box" class="box logs" open>
+    <summary><h2>Logs</h2> <span class="muted">events and tick.log, newest first</span></summary>
+    <div class="logbar">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab" data-tab="events" role="tab" aria-selected="false">Events</button>
+        <button type="button" class="tab active" data-tab="tick" role="tab" aria-selected="true">tick.log</button>
+      </div>
+      <label>issue <select id="issue-filter"><option value="">all</option></select></label>
+    </div>
+    <div id="log" class="log">
+      <div class="tl">09:10:02 tick: budget spent ($20.30 of $20.00), no stage starts until midnight UTC</div>
+      <div class="tl bad">08:58:41 developer #120 crash: /home/factory/work/job-radar-120/src/Digest/NotifyOncePerEscalationAndNeverOnEveryTickThatSeesTheSameEscalationAgainAfterItWasAlreadySentToThePhoneOverNtfy.cs(41,7): error CS0103</div>
+      <div class="tl">08:40:00 tick: 2 products, 3 open issues, 1 waits for a human</div>
+    </div>
+  </details>
+
+  <div class="pair">
+    <details id="friction-box" class="box" open>
+      <summary><h2>The factory's own friction</h2> <span id="friction-sum" class="muted">2 this week</span></summary>
+      <div id="friction" class="runs">
+        <div class="run"><span class="kind">friction</span> <span class="title"><a href="#issue-128">#128</a></span> The spec critic asks for the same isolated test setup three rounds in a row</div>
+        <div class="run"><span class="kind">PR</span> <span class="title"><a href="#pr-129">#129</a></span> Raise the developer's restore timeout from 5 to 8 minutes</div>
+      </div>
+    </details>
+    <details id="health-box" class="box" open>
+      <summary><h2>Health and spend</h2> <span id="health-sum" class="muted">$20.30 today</span></summary>
+      <div id="health" class="health">
+        <div class="stat"><div class="k">spent today</div><div class="v bad">$20.30</div><div class="bar"><i class="full"></i></div></div>
+        <div class="stat"><div class="k">this month</div><div class="v">$214</div></div>
+        <div class="stat"><div class="k">crashes, 24 h</div><div class="v bad">3</div></div>
+        <div class="stat"><div class="k">median run</div><div class="v">6 min</div></div>
+      </div>
+    </details>
+  </div>
+</main>
+</body>
+</html>

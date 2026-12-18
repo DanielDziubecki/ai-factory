@@ -2,25 +2,29 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="color-scheme" content="dark light">
 <meta name="factory-token" content="{{TOKEN}}">
 <title>factory</title>
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
 <header class="top">
-  <div class="brand">factory <span id="repo"></span></div>
-  <span id="pill" class="pill">…</span>
-  <span id="conn" class="conn" title="connecting">●</span>
-  <label class="products"><span class="sr">product</span> <select id="product-filter" hidden aria-label="Show one product or all of them"></select></label>
-  <div class="spacer"></div>
-  <button id="idea-open" type="button" class="big draft-open" hidden title="shape a new idea with an agent that knows the product">💡 New idea</button>
-  <button id="pause-product" type="button" class="big" hidden></button>
-  <button id="pause" type="button" class="big" hidden></button>
+  <div class="top-id">
+    <div class="brand"><span class="mark" aria-hidden="true"></span>factory <span id="repo"></span></div>
+    <span id="pill" class="pill">…</span>
+    <span id="conn" class="conn" title="connecting">●</span>
+  </div>
+  <div class="top-do">
+    <label class="products"><span class="sr">product</span> <select id="product-filter" hidden aria-label="Show one product or all of them"></select></label>
+    <button id="idea-open" type="button" class="big draft-open" hidden title="shape a new idea with an agent that knows the product">New idea</button>
+    <button id="pause-product" type="button" class="big" hidden></button>
+    <button id="pause" type="button" class="big" hidden></button>
+  </div>
 </header>
 <main>
-  <section id="status" class="status card" aria-live="polite">
+  <section id="status" class="status" aria-live="polite">
+    <div class="kicker">factory status</div>
     <div id="headline" class="headline">connecting…</div>
     <ul id="holds" class="notes bad"></ul>
     <ul id="idle-why" class="notes idle-why"></ul>
@@ -44,67 +48,58 @@
   </section>
 
   <div class="duo">
-  <section>
-    <div class="you-head">
-      <h2>Waits for you <span id="you-count" class="count"></span></h2>
-      <button id="inbox-open" type="button" class="inbox-open" hidden title="talk every wait through in one conversation and decide several at once">📥 Inbox</button>
-    </div>
-    <div id="inbox-brief" class="card inbox-brief" hidden aria-live="polite"></div>
-    <div id="you" class="cards"></div>
-  </section>
+    <section class="you-tray quiet" aria-labelledby="you-h">
+      <div class="sec-head">
+        <h2 id="you-h">Waits for you <span id="you-count" class="count"></span></h2>
+        <button id="inbox-open" type="button" class="inbox-open" hidden title="talk every wait through in one conversation and decide several at once">📥 Inbox</button>
+      </div>
+      <div id="inbox-brief" class="card inbox-brief" hidden aria-live="polite"></div>
+      <div id="you" class="cards"></div>
+    </section>
 
-  <section>
-    <h2>Agents now <span id="agents-count" class="count"></span></h2>
-    <div id="agents" class="cards"></div>
-  </section>
+    <section class="agents-col" aria-labelledby="agents-h">
+      <div class="sec-head"><h2 id="agents-h">Agents now <span id="agents-count" class="count"></span></h2></div>
+      <div id="agents" class="cards"></div>
+    </section>
   </div>
 
-  <section>
-    <h2>Tickets by stage <span id="tickets-count" class="count"></span></h2>
+  <section aria-labelledby="board-h">
+    <div class="sec-head"><h2 id="board-h">Tickets by stage <span id="tickets-count" class="count"></span></h2></div>
     <div id="board" class="board"></div>
   </section>
 
-  <section>
-    <details id="recent-box" class="card">
-      <summary><h2>Recent runs</h2> <span id="recent-sum" class="muted"></span></summary>
-      <div id="recent" class="runs"></div>
-    </details>
-  </section>
+  <details id="recent-box" class="box">
+    <summary><h2>Recent runs</h2> <span id="recent-sum" class="muted"></span></summary>
+    <div id="recent" class="runs"></div>
+  </details>
 
-  <section>
-    <details id="logs-box" class="card logs">
-      <summary><h2>Logs</h2> <span class="muted">events and tick.log, newest first</span></summary>
-      <div class="logbar">
-        <div class="tabs" role="tablist">
-          <button type="button" class="tab" data-tab="events" role="tab">Events</button>
-          <button type="button" class="tab" data-tab="tick" role="tab">tick.log</button>
-        </div>
-        <label>issue <select id="issue-filter"><option value="">all</option></select></label>
+  <details id="logs-box" class="box logs">
+    <summary><h2>Logs</h2> <span class="muted">events and tick.log, newest first</span></summary>
+    <div class="logbar">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab" data-tab="events" role="tab">Events</button>
+        <button type="button" class="tab" data-tab="tick" role="tab">tick.log</button>
       </div>
-      <div id="log" class="log"></div>
-    </details>
-  </section>
+      <label>issue <select id="issue-filter"><option value="">all</option></select></label>
+    </div>
+    <div id="log" class="log"></div>
+  </details>
 
-  <section>
-    <details id="friction-box" class="card">
+  <details id="metrics-box" class="box">
+    <summary><h2>How well it works</h2> <span id="metrics-sum" class="muted">last 7 days, and the 7 before</span></summary>
+    <div id="metrics" class="runs"></div>
+  </details>
+
+  <div class="pair">
+    <details id="friction-box" class="box">
       <summary><h2>The factory's own friction</h2> <span id="friction-sum" class="muted"></span></summary>
       <div id="friction" class="runs"></div>
     </details>
-  </section>
-
-  <section>
-    <details id="metrics-box" class="card">
-      <summary><h2>How well it works</h2> <span id="metrics-sum" class="muted">last 7 days, and the 7 before</span></summary>
-      <div id="metrics" class="runs"></div>
-    </details>
-  </section>
-
-  <section>
-    <details id="health-box" class="card">
+    <details id="health-box" class="box">
       <summary><h2>Health and spend</h2> <span id="health-sum" class="muted"></span></summary>
       <div id="health" class="health"></div>
     </details>
-  </section>
+  </div>
 </main>
 <aside id="chat" class="chat" hidden aria-label="Talk an issue through">
   <header class="chat-top">
@@ -115,8 +110,8 @@
   <div id="chat-facts" class="chat-facts"></div>
   <div id="chat-log" class="chat-log" aria-live="polite"></div>
   <form id="chat-form" class="chat-form">
-    <textarea id="chat-input" rows="2" maxlength="4000" placeholder="Ask about this issue, or say what you decide…" aria-label="Your message"></textarea>
-    <button id="chat-send" type="submit" class="primary big">Send</button>
+    <textarea id="chat-input" rows="1" maxlength="4000" placeholder="Ask about this issue, or say what you decide…" aria-label="Your message"></textarea>
+    <button id="chat-send" type="submit" class="primary">Send</button>
   </form>
 </aside>
 <aside id="inbox" class="chat" hidden aria-label="Talk every wait through">
@@ -128,8 +123,8 @@
   <div id="inbox-facts" class="chat-facts"></div>
   <div id="inbox-log" class="chat-log" aria-live="polite"></div>
   <form id="inbox-form" class="chat-form">
-    <textarea id="inbox-input" rows="2" maxlength="4000" placeholder="Ask what needs you, or say what you decide about several issues…" aria-label="Your message"></textarea>
-    <button id="inbox-send" type="submit" class="primary big">Send</button>
+    <textarea id="inbox-input" rows="1" maxlength="4000" placeholder="Ask what needs you, or say what you decide about several issues…" aria-label="Your message"></textarea>
+    <button id="inbox-send" type="submit" class="primary">Send</button>
   </form>
 </aside>
 <aside id="draft" class="chat" hidden aria-label="Draft a new idea with AI">
@@ -143,8 +138,8 @@
   <div id="draft-facts" class="chat-facts"></div>
   <div id="draft-log" class="chat-log" aria-live="polite"></div>
   <form id="draft-form" class="chat-form">
-    <textarea id="draft-input" rows="2" maxlength="4000" placeholder="Describe the idea, or answer the agent…" aria-label="Your message"></textarea>
-    <button id="draft-send" type="submit" class="primary big">Send</button>
+    <textarea id="draft-input" rows="1" maxlength="4000" placeholder="Describe the idea, or answer the agent…" aria-label="Your message"></textarea>
+    <button id="draft-send" type="submit" class="primary">Send</button>
   </form>
 </aside>
 <script src="/app.js"></script>
