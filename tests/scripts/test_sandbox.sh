@@ -196,3 +196,65 @@ t_zabbly_sources() {
 check "apt source: Zabbly's 6.0 LTS line, signed by the pinned key only" t_zabbly_sources
 t_install_upgrades() { sed -n '/^cmd_install()/,/^}/p' "$ROOT/scripts/sandbox.sh" | grep -q 'nesting_fixed "$after" || fail'; }
 check "install fails when the installed Incus still lacks the fix" t_install_upgrades
+
+# ---------- provision on a locked network (ADR-068) ----------
+
+printf 'github.com\napi.nuget.org\n' > "$FIX/allowlist.txt"
+printf '# installers\nget.docker.com\ngithub.com\n' > "$FIX/provision.txt"
+t_read_hosts_merges() { [ "$(sb read_hosts "$FIX/allowlist.txt" "$FIX/provision.txt" | tr '\n' ' ')" = "api.nuget.org get.docker.com github.com " ]; }
+check "read_hosts: several files give each host once, sorted" t_read_hosts_merges
+printf 'get.docker.com/x\n' > "$FIX/bad-provision.txt"
+refuses "a provision allowlist line that isn't a plain host is refused" sb read_hosts "$FIX/bad-provision.txt"
+t_real_provision_list() {
+    local hosts
+    hosts="$(sb read_hosts "$ROOT/factory/sandbox/provision-allowlist.txt")" || return 1
+    for h in get.docker.com download.docker.com deb.nodesource.com dot.net builds.dotnet.microsoft.com downloads.claude.ai releases.herdr.dev; do
+        grep -qx "$h" <<<"$hosts" || return 1
+    done
+}
+check "the installers' hosts in provision-allowlist.txt are plain hosts, every installer's included" t_real_provision_list
+t_installers_not_for_agents() { ! sb eval "BASE_ALLOWLIST=\"$ROOT/factory/sandbox/allowlist.txt\"; allowlist" | grep -qxE 'get\.docker\.com|deb\.nodesource\.com|releases\.herdr\.dev'; }
+check "the installers' hosts are not on the agents' allowlist" t_installers_not_for_agents
+t_write_filter() { sb eval "PROXY_FILTER=\"$FIX/filter\"; write_filter \$'get.docker.com\ngithub.com'" && [ "$(tr '\n' ' ' < "$FIX/filter")" = '^get\.docker\.com$ ^github\.com$ ' ]; }
+check "write_filter: each host becomes one exact, escaped pattern" t_write_filter
+
+# a fake VPS: Incus says the network is locked, and the calls go to $FIX/calls in order
+fake_locked='
+    PROXY_FILTER="$FIX/filter"; PROVISION_ALLOWLIST="$FIX/provision.txt"
+    incus() { echo "incus $*" >> "$FIX/calls"; case "$*" in "network get incusbr0 security.acls") echo sandbox-egress ;; "network get incusbr0 ipv4.address") echo 10.0.0.1/24 ;; "config get shop user.factory.product") echo shop ;; "info shop") return 0 ;; esac; }
+    systemctl() { echo "systemctl $* [$(tr "\n" " " < "$FIX/filter")]" >> "$FIX/calls"; }
+    inside() { echo "inside $*" >> "$FIX/calls"; case "$*" in "id -nG"*) return 1 ;; esac; }
+    proxy_inside() { echo "proxy_inside $*" >> "$FIX/calls"; }
+    push_factory_files() { echo "push_factory_files" >> "$FIX/calls"; }
+    selftest() { echo "selftest $*" >> "$FIX/calls"; }
+    exists() { return 0; }
+    NAME=shop'
+t_provision_locked() {
+    : > "$FIX/calls"
+    sb eval "$fake_locked; cmd_provision" >/dev/null || return 1
+    local c="$FIX/calls" open close test
+    # the installers join the filter first, the proxy settings go in, the sandbox waits for the proxy
+    open="$(grep -n 'systemctl restart tinyproxy \[.*get\\.docker\\.com' "$c" | head -n 1 | cut -d: -f1)"
+    close="$(grep -n 'systemctl restart tinyproxy \[' "$c" | grep -v 'get\\.docker' | head -n 1 | cut -d: -f1)"
+    test="$(grep -n '^selftest http://10.0.0.1:8888' "$c" | cut -d: -f1)"
+    [ -n "$open" ] && [ -n "$close" ] && [ -n "$test" ] \
+        && [ "$open" -lt "$(grep -n '^proxy_inside' "$c" | head -n 1 | cut -d: -f1)" ] \
+        && grep -q '/dev/tcp/10.0.0.1/8888' "$c" && ! grep -q '/dev/tcp/github.com' "$c" \
+        && [ "$(grep -c '^proxy_inside http://10.0.0.1:8888' "$c")" = "2" ] \
+        && [ "$close" -gt "$(grep -n '^push_factory_files' "$c" | cut -d: -f1)" ] && [ "$close" -lt "$test" ]
+}
+check "provision on a locked network: through the proxy, installers allowed only until its self-test" t_provision_locked
+t_provision_fail_closes() {
+    : > "$FIX/calls"
+    # a step fails (fail exits, as every failure in the script does): the exit still restores the filter
+    sb eval "$fake_locked; push_factory_files() { fail boom; }; cmd_provision" >/dev/null 2>&1 && return 1
+    [ "$(tr '\n' ' ' < "$FIX/filter")" = '^api\.nuget\.org$ ^github\.com$ ' ] \
+        && [ "$(tail -n 1 "$FIX/calls")" = 'systemctl restart tinyproxy [^api\.nuget\.org$ ^github\.com$ ]' ]
+}
+check "provision on a locked network that fails still takes the installers out of the proxy" t_provision_fail_closes
+t_provision_unlocked() {
+    : > "$FIX/calls"
+    sb eval "$fake_locked; incus() { echo \"incus \$*\" >> \"\$FIX/calls\"; case \"\$*\" in \"config get shop user.factory.product\") echo shop ;; esac; }; cmd_provision" >/dev/null || return 1
+    grep -q '/dev/tcp/github.com/443' "$FIX/calls" && ! grep -qE '^(systemctl|proxy_inside|selftest)' "$FIX/calls"
+}
+check "provision on an open network connects directly and leaves the proxy alone" t_provision_unlocked
