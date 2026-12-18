@@ -66,6 +66,14 @@ const many = (v) => (v.products || []).length > 1;
 const tag = (v, product) => (many(v) && product ? el("span", { class: "prod" }, product) : null);
 
 
+// a card rises in once, when it first shows up; the updates every two seconds rebuild it without moving it
+const seenCards = new Set();
+function entering(key, cls) {
+  if (seenCards.has(key)) return cls;
+  seenCards.add(key);
+  return `${cls} enter`;
+}
+
 function toast(text) {
   const t = el("div", { class: "toast", role: "status" }, text);
   document.body.append(t);
@@ -116,7 +124,7 @@ function renderStatus(v) {
   $("repo").title = shown ? shown.repo : v.repo || (v.products || []).map((p) => p.repo).join(", ");
   $("pill").textContent = o.state;
   $("pill").className = `pill ${o.state}`;
-  $("status").className = `status card ${o.state}`;
+  $("status").className = `status ${o.state}`;
   $("headline").textContent = o.headline;
   $("holds").replaceChildren(...o.holds.map((t) => el("li", {}, t)));
   if (o.breaker_holds) {
@@ -190,7 +198,7 @@ function commands(hint) {
     const cut = text.indexOf(" <");
     const typed = cut < 0 ? text.split(" (")[0] : text.slice(0, cut) + " ";
     const note = cut < 0 ? text.slice(typed.length).trim() : text.slice(cut).trim();
-    return el("span", { class: "cmd" }, typed.trim(), note ? el("span", { class: "hint" }, note) : null,
+    return el("span", { class: "cmd" }, el("span", { class: "typed" }, typed.trim()), note ? el("span", { class: "hint" }, note) : null,
       el("button", { type: "button", title: `copy ${typed.trim()}`, onclick: () => copy(typed) }, "Copy"));
   });
 }
@@ -199,9 +207,10 @@ function renderYou(v) {
   const items = v.waits_for_you;
   $("you-count").textContent = String(items.length);
   $("you-count").className = items.length ? "count hot" : "count";
+  $("you").closest(".you-tray").classList.toggle("quiet", !items.length);   // amber only while something waits
   const cards = items.map((w) => {
     const typed = w.hint.includes("/");
-    return el("div", { class: "card wait" },
+    return el("div", { class: entering(`wait:${w.product}#${w.issue}:${w.kind}`, "card wait") },
       el("div", { class: "title" }, el("span", { class: "kind" }, w.kind), tag(v, w.product), link(w.issue_url, `#${w.issue}`), " ", w.title),
       // the crux in two or three sentences, why it stopped and what you decide (ADR-052); text, never HTML
       w.summary ? el("p", { class: "brief" }, w.summary) : el("div", { class: "why" }, w.why),
@@ -245,7 +254,7 @@ function stream(tail, key) {
 
 function agentCard(v, a, live) {
   const key = `${a.product}|${a.issue}|${a.role}|${a.started}`;
-  return el("div", { class: live ? "card agent live" : "card agent" },
+  return el("div", { class: live ? entering(`agent:${key}`, "card agent live") : "card agent" },
     el("div", { class: "head" },
       live ? el("span", { class: "dot", "aria-hidden": "true" }) : null,
       el("strong", {}, tag(v, a.product), a.issue ? link(issueUrl(v, a.product, a.issue), `#${a.issue}`) : null, " ", a.role),
