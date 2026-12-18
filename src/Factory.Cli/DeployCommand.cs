@@ -92,7 +92,7 @@ public static class DeployCommand
         var gh = new GhCli(tokens);
         var run = new DeployRun(gh, railwayTokens is null ? new NoRailway() : new RailwayClient(http, railwayTokens), new SandboxSmokeRunner(new IncusSandbox(), product, config),
             new HttpHealthProbe(http), config, TransitionRules.Load(paths), new EventLog(FactoryState.EventsPath()).For(EventLog.NewJobId(), EventLog.ByTick),
-            FactoryState.Notifier(http, Console.Error), Console.Out);
+            FactoryState.Notifier(http, Console.Error, paths), Console.Out);
         return await run.RunAsync(product.MainRepo, apply, retry, cancellationToken);
     }
 
