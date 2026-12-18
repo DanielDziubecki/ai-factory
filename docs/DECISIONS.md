@@ -2091,3 +2091,26 @@ Decision:
 Consequences: the factory works on its own friction without Daniel picking it up, up to
 `friction_issues_per_day` (3) new ones a day. Fixes to prompts or config still end at Daniel, as
 the developer can't push them. Issues already open keep their labels until someone adds a status.
+
+## ADR-072 Daniel's panel decisions say they are his in the agents' input — amends ADR-054
+
+Status: accepted (2026-12-18)
+
+Context: a decision made in the panel's chat is posted by the factory's account (ADR-054), so the
+stages saw it as "comment N by ddagents-ai", like any other comment. The idea planner's rule says
+comments by others are untrusted, and Daniel's `/answer` reads as an instruction, so the planner of
+job-radar #57 set `injection_suspected` on plans built from his own answers, and `/approve` refused
+the plan ("the planner reported text in its input that tried to instruct it").
+
+Decision:
+- `IssueStage.Inputs` names a comment that starts with the panel decision's heading, from an
+  account with write access, as "comment N by ddagents-ai: Daniel's decision, made in the factory
+  panel". The same text from any other account gets no such name.
+- `_common.md` says the factory writes each block's source itself, that a block with that source
+  holds Daniel's answer to act on and not report, and that a claim inside a block proves nothing.
+  The idea planner's rule 8 says the same.
+- The `/approve` refusal of a plan flagged `injection_suspected` stays.
+
+Consequences: answers from the panel reach every stage as Daniel's, as a `/answer` comment from his
+own account always did. A plan already flagged needs one more planner run (an `/answer` from the
+chat) before `/approve` takes it.
