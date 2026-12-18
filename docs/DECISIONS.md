@@ -2154,3 +2154,20 @@ idea of its own. The idea planner's limit (15, ADR-061) stays as the hard ceilin
 
 Consequences: Daniel opens big work as a sequence of small ideas, each planned and approved on a
 product that already runs; no code or schema changes.
+
+## ADR-076 The planners keep the dependency graph wide — amends ADR-061
+
+Status: accepted (2026-12-18)
+
+Context: the scheduler starts a ticket once the tickets it depends on are merged, and the tick runs
+stages on different issues at once. Plans chained their tickets (T1 → T2 → T3 …) by the order they
+were written, so after an approval one or two tickets could start and the rest waited, however many
+slots were free.
+
+Decision: `planner.md` and `idea-planner.md` say the factory builds tickets in parallel, so a ticket
+depends only on one whose code it needs to build or test, and slices should touch different files.
+After the walking skeleton most tickets should be able to start together. The plan critic's ordering
+check names a needless dependency as a finding.
+
+Consequences: an approved plan fills the WIP limits instead of feeding one ticket at a time. Two
+parallel tickets can still touch the same file; CI and the reviewer catch a clash as before.
