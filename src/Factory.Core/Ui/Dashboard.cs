@@ -457,7 +457,7 @@ public static class Dashboard
             var rate = Spend.LastHour(all, now);
             if (rate.Runs >= Math.Max(1, limits.MinRuns1h) && rate.Rate > limits.FailureRate1h)
             {
-                holds.Add($"{Num(rate.Failures)} of the last hour's {Num(rate.Runs)} stage runs failed or crashed: the breaker starts nothing until the rate drops");
+                holds.Add($"runs on {Num(rate.Failures)} issue(s) failed or crashed in the last hour's {Num(rate.Runs)} stage runs: the breaker starts nothing until the rate drops");
             }
         }
 

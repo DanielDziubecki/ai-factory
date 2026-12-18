@@ -2045,3 +2045,26 @@ Decision:
 
 Consequences: a retry sees every field that broke the schema, not only the first. No schema
 changes; an output that only fails a container rule (none today) still reports it.
+
+## ADR-070 The failure breaker counts one issue's failures once, on at least 10 runs — amends ADR-040
+
+Status: accepted (2026-12-18)
+
+Context: the breaker (ADR-040) paused every product whenever more than 20% of the last hour's stage
+runs failed, judged from 5 runs. The tick log shows 48 pauses, 35 of them "2 of the last hour's 5".
+Nearly every one was a single issue failing again and again: job-radar #9 throttled 7 times, the
+refiner or planner of #10, #14 and #57 missing its schema two or three times each. Each of those
+issues had already gone to Daniel (`needs-human`), so stopping the other products bought nothing.
+The breaker is for what breaks many issues at once: a provider down, a broken prompt or config.
+
+Decision:
+- **One issue's failures count once.** `Spend.LastHour` counts the failed or crashed runs by
+  issue (repo and number); a failure that names no issue counts alone. Every run still counts in
+  the total, so the share is "issues that failed" over "runs".
+- **`min_runs_1h` is 10** (was 5). The rate (`stage_failure_rate_1h`, 20%) stays.
+- The tick, the panel and `factory judge` read the same function, so they agree.
+
+Consequences: one stubborn issue no longer stops the factory; it waits for Daniel as before. Two
+failing issues in an hour of at least ten runs still pause it, and a systemic fault (every stage
+failing) still trips it within the hour. A quiet hour with fewer than ten runs is never judged, so a
+fault there shows as escalations, the panel's recent runs and pushes instead.
