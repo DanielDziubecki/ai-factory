@@ -90,10 +90,35 @@ public sealed partial class PlanApproval(IGh gh, PlanStore store)
         sb.AppendLine(CultureInfo.InvariantCulture, $"**Acceptance:** {ticket.AcceptanceHint}").AppendLine();
         sb.AppendLine(CultureInfo.InvariantCulture, $"**Depends on:** {(deps.Count == 0 ? "nothing" : string.Join(", ", deps))}");
         sb.AppendLine(CultureInfo.InvariantCulture, $"**Size:** {ticket.Size}").AppendLine();
+        var notes = NotesFor(record.ReviewNotes, ticket.Key);
+        if (notes.Count > 0)
+        {
+            sb.AppendLine("**From the plan review** (settle these in the spec):");
+            foreach (var note in notes)
+            {
+                sb.Append("- ").AppendLine(note);
+            }
+
+            sb.AppendLine();
+        }
+
         sb.AppendLine(CultureInfo.InvariantCulture,
             $"<sub>Ticket {ticket.Key} of milestone {milestone.Key}, from plan #{record.Issue.ToString(CultureInfo.InvariantCulture)}; created by the factory on /approve.</sub>");
         return sb.ToString();
     }
+
+    /// <summary>
+    /// The plan review's notes for one ticket (ADR-075): those that name its key (`M1-T2`), and those
+    /// that name no ticket at all, which concern every ticket.
+    /// </summary>
+    public static IReadOnlyList<string> NotesFor(IReadOnlyList<string> notes, string key)
+    {
+        ArgumentNullException.ThrowIfNull(notes);
+        return [.. notes.Where(n => TicketKey().Matches(n) is var keys && (keys.Count == 0 || keys.Any(k => k.Value == key)))];
+    }
+
+    [GeneratedRegex(@"\bM\d+-T\d+\b", RegexOptions.CultureInvariant)]
+    private static partial Regex TicketKey();
 
     /// <summary>The issue number at the end of the URL `gh issue create` prints, or null.</summary>
     public static int? IssueNumber(string stdout)

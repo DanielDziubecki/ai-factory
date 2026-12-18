@@ -662,6 +662,13 @@ public static class StageCommand
             Console.Error.WriteLine($"plan recorded: once the critic approves, /approve on #{request.Issue} creates its tickets");
         }
 
+        // ADR-075: the critic's findings on its approval go into the tickets they name, for the refiner
+        if (request.Role == IdeaPlan.CriticRole && IdeaPlan.ReviewNotes(result.Output) is { Count: > 0 } notes
+            && new PlanStore(FactoryState.PlansPath()).SetReviewNotes(repo, request.Issue, notes))
+        {
+            Console.Error.WriteLine($"plan review: {notes.Count} finding(s) go into the tickets they name on /approve");
+        }
+
         await stage.ApplyAsync(repo, request.Issue, request.Role, from, decision, body, cancellationToken);
         Console.Error.WriteLine($"{repo}#{request.Issue}: commented, status:{from} → status:{to}{flags} ({decision.Reason})");
         if (to == TransitionRules.NeedsHuman)
