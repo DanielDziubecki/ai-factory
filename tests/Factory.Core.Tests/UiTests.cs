@@ -1193,7 +1193,7 @@ public sealed class UiPageTests
 
         foreach (var text in new[] { html, css })
         {
-            foreach (var outside in new[] { "http://", "https://", "@import", "@font-face" })
+            foreach (var outside in new[] { "http://", "https://", "@import", "@font-face", "url(" })
             {
                 Assert.DoesNotContain(outside, text, StringComparison.OrdinalIgnoreCase);
             }
@@ -1231,6 +1231,346 @@ public sealed class UiPageTests
                 Assert.All(rule.Selectors, s => Assert.True(stopsTransition.Contains(s), $"reduced motion should stop the transition on {s}"));
             }
         }
+    }
+
+    // #168: the violet Railway-style look. These read app.css as text, the same way the checks above do.
+    private static string Css() =>
+        System.Text.RegularExpressions.Regex.Replace(Ui("app.css"), "/\\*.*?\\*/", "", System.Text.RegularExpressions.RegexOptions.Singleline);
+
+    private static List<CssRule> CssRules(string css) => Rules(css, "", []).ToList();
+
+    private static Dictionary<string, string> Custom(CssRule rule) =>
+        Declarations(rule.Body).Where(d => d.Name.StartsWith("--", StringComparison.Ordinal)).GroupBy(d => d.Name).ToDictionary(g => g.Key, g => g.Last().Value);
+
+    private static Dictionary<string, string> Tokens(List<CssRule> rules) =>
+        Custom(rules.Single(r => r.Media.Length == 0 && r.Selectors.SequenceEqual([":root"]) && r.Body.Contains("--color-bg:", StringComparison.Ordinal)));
+
+    private static Dictionary<string, string> DarkAliases(List<CssRule> rules) =>
+        Custom(rules.Single(r => r.Media.Length == 0 && r.Selectors.SequenceEqual([":root"]) && r.Body.Contains("--bg:", StringComparison.Ordinal)));
+
+    private static Dictionary<string, string> LightAliases(List<CssRule> rules) =>
+        Custom(rules.Single(r => r.Media.Contains("prefers-color-scheme: light", StringComparison.Ordinal) && r.Selectors.SequenceEqual([":root"])));
+
+    private static (double R, double G, double B) Rgb(string hex)
+    {
+        Assert.Matches("^#[0-9a-fA-F]{6}$", hex);
+        return (Convert.ToInt32(hex[1..3], 16), Convert.ToInt32(hex[3..5], 16), Convert.ToInt32(hex[5..7], 16));
+    }
+
+    private static double Luminance(string hex)
+    {
+        static double Channel(double c)
+        {
+            c /= 255;
+            return c <= 0.04045 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+        }
+
+        var (r, g, b) = Rgb(hex);
+        return 0.2126 * Channel(r) + 0.7152 * Channel(g) + 0.0722 * Channel(b);
+    }
+
+    private static double Contrast(string a, string b)
+    {
+        var (la, lb) = (Luminance(a), Luminance(b));
+        return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
+    }
+
+    private static double Hue(string hex)
+    {
+        var (r, g, b) = Rgb(hex);
+        var max = Math.Max(r, Math.Max(g, b));
+        var min = Math.Min(r, Math.Min(g, b));
+        if (max == min)
+        {
+            return 0;
+        }
+
+        var h = max == r ? (g - b) / (max - min) % 6 : max == g ? (b - r) / (max - min) + 2 : (r - g) / (max - min) + 4;
+        return (h * 60 + 360) % 360;
+    }
+
+    private static bool VioletTinted(string hex)
+    {
+        var (r, g, b) = Rgb(hex);
+        return b > r && b > g;
+    }
+
+    [Fact]
+    public void The_grounds_are_violet_tinted_near_black_and_near_white_and_the_run_colour_is_violet()
+    {
+        var tokens = Tokens(CssRules(Css()));
+
+        Assert.NotEqual("#0e1013", tokens["--color-bg"], StringComparer.OrdinalIgnoreCase);
+        Assert.True(VioletTinted(tokens["--color-bg"]), $"--color-bg {tokens["--color-bg"]} should be violet-tinted");
+        Assert.True(Luminance(tokens["--color-bg"]) < 0.02, "--color-bg should be a near-black");
+        Assert.True(VioletTinted(tokens["--color-panel"]), "--color-panel should carry the same tint");
+        Assert.True(Luminance(tokens["--color-panel"]) > Luminance(tokens["--color-bg"]), "--color-panel should be lifted above --color-bg");
+        Assert.True(VioletTinted(tokens["--color-light-bg"]), $"--color-light-bg {tokens["--color-light-bg"]} should be violet-tinted");
+        foreach (var run in new[] { "--color-run", "--color-light-run" })
+        {
+            var hue = Hue(tokens[run]);
+            Assert.True(hue is >= 250 and <= 290, $"{run} {tokens[run]} has hue {hue:0}, not a violet between 250 and 290");
+        }
+    }
+
+    [Fact]
+    public void The_light_theme_declares_every_alias_again_from_its_light_token()
+    {
+        var rules = CssRules(Css());
+        var dark = DarkAliases(rules);
+        var light = LightAliases(rules);
+        var special = new Dictionary<string, string>
+        {
+            ["--on-fill"] = "var(--color-light-panel)",
+            ["--well"] = "var(--color-light-bg)",
+            ["--glow"] = "var(--shadow-light-raised)",
+        };
+
+        Assert.Contains("--grid", dark.Keys);
+        foreach (var alias in dark.Keys.Where(a => a != "--ease"))
+        {
+            var expected = special.TryGetValue(alias, out var s) ? s : $"var(--color-light-{alias[2..]})";
+            Assert.True(light.TryGetValue(alias, out var got) && got == expected, $"the light block should map {alias} to {expected}, not {got ?? "nothing"}");
+        }
+    }
+
+    private static Dictionary<string, string> Resolved(Dictionary<string, string> tokens, Dictionary<string, string> aliases) =>
+        aliases.Where(a => a.Value.StartsWith("var(--color-", StringComparison.Ordinal))
+            .ToDictionary(a => a.Key[2..], a => tokens[a.Value[4..^1]]);
+
+    [Fact]
+    public void Every_text_pair_reaches_4_5_to_1_in_both_themes()
+    {
+        var rules = CssRules(Css());
+        var tokens = Tokens(rules);
+        var dark = DarkAliases(rules);
+        var light = new Dictionary<string, string>(dark);
+        foreach (var (name, value) in LightAliases(rules))
+        {
+            light[name] = value;
+        }
+
+        var pairs = new List<(string Fore, string Back, double Least)>();
+        string[] grounds = ["bg", "grid", "panel"];
+        foreach (var fore in new[] { "ink", "muted", "run", "ok", "bad", "accent" })
+        {
+            pairs.AddRange(grounds.Select(back => (fore, back, 4.5)));
+        }
+
+        pairs.AddRange([("muted", "well", 4.5), ("ink", "well", 4.5), ("run", "run-bg", 4.5), ("accent", "accent-bg", 4.5),
+            ("on-fill", "run", 4.5), ("on-fill", "accent", 4.5), ("bg", "ink", 4.5), ("edge", "bg", 3), ("edge", "panel", 3)]);
+
+        var problems = new List<string>();
+        foreach (var (theme, aliases) in new[] { ("dark", dark), ("light", light) })
+        {
+            var colour = Resolved(tokens, aliases);
+            foreach (var (fore, back, least) in pairs)
+            {
+                var ratio = Contrast(colour[fore], colour[back]);
+                if (ratio < least)
+                {
+                    problems.Add($"{theme}: {fore} on {back} is {ratio.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)}:1, below {least}:1");
+                }
+            }
+        }
+
+        Assert.True(problems.Count == 0, string.Join("\n", problems));
+    }
+
+    [Fact]
+    public void Placeholders_are_muted_at_full_opacity_on_the_fields_bg()
+    {
+        var rules = CssRules(Css()).Where(r => r.Media.Length == 0).ToList();
+        string[] placeholders = [".idea-form input::placeholder", ".idea-form textarea::placeholder", ".chat-form textarea::placeholder"];
+
+        Assert.Contains(rules, r => placeholders.All(r.Selectors.Contains) && Has(r.Body, "color", "var(--muted)") && Has(r.Body, "opacity", "1"));
+        Assert.Contains(rules, r => r.Selectors.Contains(".idea-form input") && r.Selectors.Contains(".idea-form textarea") && Has(r.Body, "background", "var(--bg)"));
+        Assert.Contains(rules, r => r.Selectors.SequenceEqual([".chat-form textarea"]) && Has(r.Body, "background", "var(--bg)"));
+    }
+
+    [Fact]
+    public void Links_primary_buttons_the_selected_tab_and_live_runs_use_the_violet_accent()
+    {
+        var raw = Ui("app.css");
+        var rules = CssRules(Css());
+        string[] violet = [".tab.active", "a", ":focus-visible", "button.primary", ".linkbtn", ".agent.live", ".dot", ".badge.running", ".pill.working",
+            ".status.working::before", ".msg.live", ".stream .call", ".m-link", ".m-now", ".bar i"];
+
+        foreach (var selector in violet)
+        {
+            Assert.True(rules.Any(r => r.Selectors.Contains(selector) && (r.Body.Contains("var(--run)", StringComparison.Ordinal) || r.Body.Contains("var(--run-bg)", StringComparison.Ordinal))),
+                $"{selector} should take its accent from var(--run)");
+        }
+
+        Assert.True(rules.Any(r => r.Selectors.Contains(".tab.active") && (Has(r.Body, "color", "var(--run)") || Has(r.Body, "border-color", "var(--run)"))),
+            ".tab.active should set its text or border to var(--run)");
+        foreach (var blue in new[] { "#6ea8ff", "#14233a", "#1d5fd1", "#e7effd" })
+        {
+            Assert.DoesNotContain(blue, raw, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    private static readonly HashSet<string> AmberAllowed =
+    [
+        ".you-tray", ".you-tray h2", ".wait", ".kind", ".count.hot", ".inbox-open", ".inbox-brief", ".inbox-brief .k", ".wait .talk",
+        ".ticket.you", ".ticket.you .talk", ".badge.you", ".proposal:not(.done):has(> .actions)", ".proposal:not(.done):has(> .actions) .k",
+    ];
+
+    private static readonly System.Text.RegularExpressions.Regex Amber = new("var\\(--(accent|accent-bg|glow)\\)");
+
+    private static List<string> AmberOutsideWaits(string css) =>
+        CssRules(css).Where(r => Amber.IsMatch(r.Body)).SelectMany(r => r.Selectors).Where(s => !AmberAllowed.Contains(s)).Distinct().ToList();
+
+    [Fact]
+    public void Amber_is_used_only_on_what_waits_for_Daniel()
+    {
+        var css = Css();
+        var outside = AmberOutsideWaits(css);
+        Assert.True(outside.Count == 0, "amber outside the waits on: " + string.Join(", ", outside));
+
+        foreach (var selector in new[] { ".mark::after", ".talk", ".proposal", ".proposal .k" })
+        {
+            Assert.DoesNotContain(CssRules(css), r => r.Selectors.Contains(selector) && Amber.IsMatch(r.Body));
+        }
+    }
+
+    [Fact]
+    public void The_amber_check_rejects_amber_on_an_agent_card() =>
+        Assert.Equal([".agent"], AmberOutsideWaits(Css() + "\n.agent { color: var(--accent) }\n"));
+
+    private static List<(string Name, string Value)> Decls(List<CssRule> rules, string selector, Func<string, bool> media) =>
+        rules.Where(r => media(r.Media) && r.Selectors.Contains(selector)).SelectMany(r => Declarations(r.Body)).ToList();
+
+    private static string? Last(List<(string Name, string Value)> decls, string name) =>
+        decls.LastOrDefault(d => d.Name == name).Value;
+
+    [Fact]
+    public void Cards_have_a_thin_border_larger_corners_and_a_soft_shadow()
+    {
+        var rules = CssRules(Css());
+        var tokens = Tokens(rules);
+        bool Base(string m) => m.Length == 0;
+        bool Wide(string m) => m.Contains("min-width: 760px", StringComparison.Ordinal);
+
+        Assert.True(int.Parse(tokens["--radius-lg"].TrimEnd('p', 'x'), System.Globalization.CultureInfo.InvariantCulture) > 14, "--radius-lg should be above 14px");
+        Assert.True(int.Parse(tokens["--radius-md"].TrimEnd('p', 'x'), System.Globalization.CultureInfo.InvariantCulture) > 10, "--radius-md should be above 10px");
+        Assert.NotEqual("0 1px 2px #00000066", tokens["--shadow-card"]);
+        Assert.True(tokens["--shadow-card"].Split(',').Length >= 2, "--shadow-card should have at least two layers");
+
+        foreach (var (selector, media, radii) in new (string, Func<string, bool>, string[])[]
+        {
+            (".card", Base, ["var(--radius-lg)", "var(--radius-xl)"]),
+            (".col", Base, ["var(--radius-lg)", "var(--radius-xl)"]),
+            (".proposal", Base, ["var(--radius-lg)", "var(--radius-xl)"]),
+            (".box", Wide, ["var(--radius-lg)", "var(--radius-xl)"]),
+            (".ticket", Base, ["var(--radius-md)", "var(--radius-lg)", "var(--radius-xl)"]),
+        })
+        {
+            var decls = Decls(rules, selector, media);
+            Assert.Contains(Last(decls, "border-radius"), radii);
+            Assert.StartsWith("1px ", Last(decls, "border") ?? "", StringComparison.Ordinal);
+            Assert.Equal("var(--shadow-card)", Last(decls, "box-shadow"));
+        }
+
+        Assert.Equal("var(--glow)", Last(Decls(rules, ".wait", Base), "box-shadow"));
+        Assert.Equal("var(--glow)", Last(Decls(rules, ".proposal:not(.done):has(> .actions)", Base), "box-shadow"));
+        Assert.Equal("none", Last(Decls(rules, ".proposal.done", Base), "box-shadow"));
+    }
+
+    [Fact]
+    public void Informational_sections_stay_flat_and_neutral()
+    {
+        var rules = CssRules(Css());
+        foreach (var selector in new[] { ".status", ".stat", ".m-tile", ".stream", ".tool", ".notes li", ".cmd" })
+        {
+            var decls = Decls(rules, selector, _ => true);
+            Assert.DoesNotContain(decls, d => d.Name == "box-shadow");
+            Assert.DoesNotContain(decls, d => d.Name.StartsWith("background", StringComparison.Ordinal)
+                && System.Text.RegularExpressions.Regex.IsMatch(d.Value, "var\\(--(accent|accent-bg|run|run-bg)\\)"));
+        }
+    }
+
+    [Fact]
+    public void Desktop_panes_round_their_left_corners_and_the_phone_pane_stays_square()
+    {
+        var rules = CssRules(Css());
+        var wide = Decls(rules, ".chat", m => m.Contains("min-width: 900px", StringComparison.Ordinal));
+        var phone = Decls(rules, ".chat", m => m.Length == 0);
+        string[] radii = ["var(--radius-lg)", "var(--radius-xl)"];
+
+        Assert.Equal("auto", Last(wide, "left"));
+        Assert.Equal("min(560px, 46vw)", Last(wide, "width"));
+        Assert.NotNull(Last(wide, "border-left"));
+        Assert.Equal("var(--shadow-pane)", Last(wide, "box-shadow"));
+        Assert.Equal("hidden", Last(wide, "overflow"));
+        Assert.True(radii.Contains(Last(wide, "border-radius"))
+            || (radii.Contains(Last(wide, "border-top-left-radius")) && radii.Contains(Last(wide, "border-bottom-left-radius"))),
+            "the desktop pane should round its top-left and bottom-left corners");
+
+        Assert.Equal("0", Last(phone, "inset"));
+        Assert.Equal("100dvh", Last(phone, "height"));
+        Assert.DoesNotContain(phone, d => d.Name.Contains("radius", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_page_ground_is_a_dot_grid_drawn_with_a_gradient()
+    {
+        var image = Last(Decls(CssRules(Css()), "body", m => m.Length == 0), "background-image") ?? "";
+
+        Assert.Contains("radial-gradient(", image, StringComparison.Ordinal);
+        Assert.Contains("var(--grid)", image, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Run_and_ticket_states_show_a_small_round_dot_before_their_label()
+    {
+        var rules = CssRules(Css()).Where(r => r.Media.Length == 0).ToList();
+        var dots = new (string Selector, string Colour)[]
+        {
+            (".badge.running::before", "var(--run)"), (".pill.working::before", "var(--run)"), (".dot", "var(--run)"), (".msg.live .meta::before", "var(--run)"),
+            (".run > summary .meta::before", "var(--ok)"), (".pill.idle::before", "var(--ok)"),
+            (".run > summary .meta.warn::before", "var(--bad)"), (".pill.blocked::before", "var(--bad)"),
+            (".pill.paused::before", "var(--muted)"), (".badge.due::before", "var(--muted)"), (".badge.waiting::before", "var(--muted)"),
+        };
+
+        foreach (var (selector, colour) in dots)
+        {
+            var decls = Decls(rules, selector, _ => true);
+            Assert.True(Last(decls, "border-radius") == "var(--radius-pill)", $"{selector} should be round");
+            Assert.True(Last(decls, "background") == colour, $"{selector} should be {colour}, not {Last(decls, "background")}");
+            Assert.True(Last(decls, "width") is "var(--space-sm)" or "var(--space-xs)" or "var(--space-xxs)", $"{selector} should be at most var(--space-sm) wide");
+        }
+
+        Assert.DoesNotContain(CssRules(Css()), r => r.Selectors.Contains(".pill::before"));
+        var js = Ui("app.js");
+        Assert.Contains("const stateLabel = { running: \"running\", due: \"next round\", you: \"waits for you\", waiting: \"waiting\" };", js, StringComparison.Ordinal);
+        Assert.Contains("el(\"span\", { class: a.ended ? \"meta\" : \"meta warn\" }, `${a.ended ? \"done\" : \"cut off\"}", js, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Phone_tap_targets_stay_44px_and_desktop_controls_only_shrink_from_760px()
+    {
+        var css = Css();
+        var rules = CssRules(css);
+        var phone = rules.Where(r => r.Media.Length == 0).ToList();
+
+        Assert.Equal("44px", Tokens(rules)["--space-tap"]);
+        foreach (var group in new[]
+        {
+            new[] { "button", "select", ".linkbtn" },
+            [".title a", ".links a", ".run .meta a", ".ev .detail a", ".chat-title a", ".agent .head a", "#friction .run a", ".proposal .k a"],
+            ["details > summary"],
+            [".idea-form input", ".idea-form textarea"],
+            [".chat-form textarea"],
+        })
+        {
+            Assert.True(phone.Any(r => group.All(r.Selectors.Contains) && Has(r.Body, "min-height", "var(--space-tap)")),
+                $"{string.Join(", ", group)} should keep min-height var(--space-tap) on a phone");
+        }
+
+        Assert.Contains(phone, r => r.Selectors.Contains(".mic") && Has(r.Body, "width", "var(--space-tap)"));
+        Assert.All(rules.Where(r => r.Body.Contains("var(--space-control)", StringComparison.Ordinal)),
+            r => Assert.Contains("min-width: 760px", r.Media, StringComparison.Ordinal));
     }
 
     private sealed record CssRule(string Media, IReadOnlyList<string> Selectors, string Body);
