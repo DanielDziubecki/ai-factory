@@ -2811,3 +2811,24 @@ Decision:
 Consequences: the light roles answer faster and spare the Claude limit. A role goes back to Opus by
 deleting its `model`. The refiner moves only after the spec critic's evals show no more rounds on
 Sonnet.
+
+## ADR-102 A rejected issue is closed as not planned
+
+Status: accepted (2026-12-19)
+
+Context: a rejection, whether by Daniel's /reject or by triage's `duplicate`, only moved the label
+to `status:rejected`. The issue stayed open. On 2026-12-19 seven rejected issues sat open in
+job-radar and ai-factory, mixed in with the work that is really open.
+
+Decision:
+- **What closes:** each tick round, after the status repair (ADR-037), the tick closes every open
+  issue in the product's repo whose only status label is `rejected`. It closes with reason "not
+  planned" and records an event (stage `rejected_close`, outcome `closed_not_planned`, no model).
+- **Every path:** it reads labels, not how the issue got there, so it covers each way to
+  `rejected`, past and future.
+- **What stays open:** an issue with two status labels is left for the repair.
+- **Failures:** a failed close is a line in the log, not a stopped tick.
+
+Consequences: the open-issue list shows only open work. A rejected issue comes back by reopening it
+and moving its label. The tick's dry run lists what it would close. The event is no stage run, so
+the daily limit, the spend and the failure-rate breaker don't count it.
