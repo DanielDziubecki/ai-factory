@@ -594,6 +594,30 @@ public sealed class ReviewRunTests : IDisposable
     }
 
     [Fact]
+    public async Task For_an_mvp_a_last_round_without_a_blocker_goes_to_the_merge_gate_as_an_approval()
+    {
+        // ADR-097: not held for Daniel; the follow-up still keeps what the review found
+        Moved("in-review", "in-dev");
+        Moved("in-review", "in-dev");
+        var gh = new Gh(title: "Health endpoint");
+        var run = new ReviewRun(new IssueStage(Rules, IssueStageTests.Loops, gh, Events, stage: ProductStage.Mvp), gh, Events, "ddagents-ai");
+
+        var third = run.Decide("o/shop", 7, "in-review", "reviewer", Changes);
+        Assert.Equal((IssueStage.RoundsOutOutcome, "ready-to-merge"), (third.On, third.To));
+        Assert.Empty(third.Flags);
+        Assert.Contains("merge gate as if approved", third.Note, StringComparison.Ordinal);
+        Assert.Null(third.Summary);
+
+        await run.FinishAsync(Request, Changes, "in-review", Pr, post: true, CancellationToken.None);
+
+        Assert.DoesNotContain(IssueStage.AttentionLabel, gh.Writes.Single(a => a[1] == "edit"));
+        Assert.Contains(gh.Calls, c => c.Args[0] == "issue" && c.Args[1] == "create");   // the follow-up
+        var approval = Factory.Core.Attention.MergeGate.ApprovalOf([.. File.ReadAllLines(Events.Path).Select(l => JsonNode.Parse(l)!.AsObject())], "o/shop", 7);
+        Assert.NotNull(approval);
+        Assert.Equal(Pr.HeadSha, approval.HeadSha);
+    }
+
+    [Fact]
     public async Task A_follow_up_never_opens_another()
     {
         Moved("in-review", "in-dev");

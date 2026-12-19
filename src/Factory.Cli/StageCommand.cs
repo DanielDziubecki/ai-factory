@@ -101,7 +101,7 @@ public static class StageCommand
                     throw new ArgumentException($"the {role} works on an issue: give --issue N");
                 }
 
-                issueStage = new IssueStage(TransitionRules.Load(paths), budgets.Loops, gh!, events, factoryLogin: tokens!.Login);
+                issueStage = new IssueStage(TransitionRules.Load(paths), budgets.Loops, gh!, events, factoryLogin: tokens!.Login, stage: product.Stage);
                 var snapshot = await issueStage.ReadAsync(product.MainRepo, issue, cancellationToken);
                 status = o.TryGetValue("as-status", out var trial)
                     ? issueStage.TrialStatus(role, trial, o.ContainsKey("post"))
@@ -131,6 +131,11 @@ public static class StageCommand
                 }
 
                 inputs.Add(await sources.FileListAsync(product, cancellationToken));
+                if (product.StageBrief() is { } stageBrief)
+                {
+                    inputs.Add(stageBrief);   // ADR-097: an MVP's judges keep a round for what breaks the main path, security or data
+                }
+
                 if (reviews)
                 {
                     // ADR-030: the one open PR the factory opened for the issue, its diff and its comments

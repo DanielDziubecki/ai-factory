@@ -9,6 +9,26 @@ namespace Factory.Core.Stages;
 /// </summary>
 public sealed partial record ProductRegistration(string Name, IReadOnlyList<string> Repos)
 {
+    /// <summary>How strictly the factory judges the product's work (ADR-097): sandbox.env STAGE, production when unset.</summary>
+    public ProductStage Stage { get; init; } = ProductStage.Production;
+
+    /// <summary>
+    /// What an issue stage reads about the product's stage (ADR-097): for an MVP, which findings may cost a round and
+    /// which wait for the beta; nothing for a product in production, whose work is judged as before.
+    /// </summary>
+    public StageInput? StageBrief() => Stage == ProductStage.Mvp
+        ? new StageInput($"the product's stage (products/{Name}/sandbox.env STAGE=mvp)", MvpBrief, Trusted: true)
+        : null;
+
+    public const string MvpBrief =
+        "This product is an MVP, a proof of concept on staging with one user, not production. Edge cases, hardening and polish are found and "
+        + "fixed after it starts (a beta), from real use, not up front.\n"
+        + "- Critics and the reviewer: `blocker` or `major` only for an acceptance criterion not met, wrong behaviour on the main path, a "
+        + "security hole or a secret that leaks, lost or corrupted data, or a weakened brake. Everything else (a rare edge case, hardening, "
+        + "a refactor, naming, tests beyond the acceptance, speed that doesn't matter yet) is `minor` or `nit` and never costs a round.\n"
+        + "- Authors (refiner, planner, developer): the simplest thing that meets the acceptance; no machinery or hardening it doesn't ask for.\n"
+        + "- A review loop that runs out of rounds with no blocker goes to the merge gate like an approval; Daniel is not asked.";
+
     public string Sandbox => Name;
     public string MainRepo => Repos.Count > 0 ? Repos[0] : throw new FormatException($"products/{Name}/sandbox.env lists no REPOS");
     public string RepoFolder => MainRepo[(MainRepo.IndexOf('/', StringComparison.Ordinal) + 1)..];
@@ -30,6 +50,7 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
         }
 
         var repos = new List<string>();
+        var stage = ProductStage.Production;
         foreach (var raw in File.ReadAllLines(file))
         {
             var line = raw.Trim();
@@ -57,12 +78,20 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
                     break;
                 case "MEMORY" or "DISK":
                     break;
+                case "STAGE":
+                    stage = value switch
+                    {
+                        "mvp" => ProductStage.Mvp,
+                        "production" => ProductStage.Production,
+                        _ => throw new FormatException($"{file}: STAGE is mvp or production, not {value}"),
+                    };
+                    break;
                 default:
                     throw new FormatException($"{file}: unknown key {key}");
             }
         }
 
-        return new ProductRegistration(name, repos);
+        return new ProductRegistration(name, repos) { Stage = stage };
     }
 
     /// <summary>
@@ -118,4 +147,14 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
 
     [GeneratedRegex("^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9_.][A-Za-z0-9_.-]*$")]
     private static partial Regex RepoName();
+}
+
+/// <summary>How strictly the factory judges a product's work (ADR-097).</summary>
+public enum ProductStage
+{
+    /// <summary>Live for real users: every finding the prompts call major costs a round, and a loop that runs out waits for Daniel.</summary>
+    Production,
+
+    /// <summary>A proof of concept on staging: only what breaks the main path, security or data costs a round; the rest waits for the beta.</summary>
+    Mvp,
 }
