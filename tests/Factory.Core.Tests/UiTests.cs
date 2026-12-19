@@ -1434,6 +1434,66 @@ public sealed class UiPageTests
         }
     }
 
+    // The other half of AC5: what waits must still be amber, and the states around it stay neutral or green.
+    private static List<string> WaitStateProblems(string css)
+    {
+        var rules = CssRules(css);
+        bool Base(string m) => m.Length == 0;
+        var problems = new List<string>();
+        void Expect(string selector, string name, string value)
+        {
+            var actual = Last(Decls(rules, selector, Base), name);
+            if (actual != value)
+            {
+                problems.Add($"{selector} {name} should be {value}, not {actual ?? "unset"}");
+            }
+        }
+
+        Expect(".you-tray", "background", "var(--accent-bg)");
+        Expect(".you-tray h2", "color", "var(--accent)");
+        Expect(".you-tray.quiet", "background", "var(--bg)");
+        Expect(".you-tray.quiet", "border-color", "var(--line)");
+        Expect(".you-tray.quiet h2", "color", "var(--ink)");
+        Expect(".wait", "border", "1px solid var(--accent)");
+        Expect(".kind", "background", "var(--accent)");
+        Expect(".wait .talk", "background", "var(--accent)");
+        Expect(".ticket.you .talk", "color", "var(--accent)");
+        Expect(".count.hot", "background", "var(--accent)");
+        Expect(".inbox-open", "color", "var(--accent)");
+        Expect(".talk", "color", "var(--ink)");
+        Expect(".proposal", "border", "1px solid var(--line)");
+        Expect(".proposal .k", "color", "var(--muted)");
+        Expect(".proposal:not(.done):has(> .actions)", "border-color", "var(--accent)");
+        Expect(".proposal:not(.done):has(> .actions) .k", "color", "var(--accent)");
+        Expect(".proposal.done", "border-color", "var(--ok)");
+        Expect(".proposal.done .k", "color", "var(--ok)");
+        Expect(".inbox-brief .k", "color", "var(--muted)");
+        return problems;
+    }
+
+    [Fact]
+    public void What_waits_stays_amber_and_quiet_earlier_and_applied_states_do_not()
+    {
+        var problems = WaitStateProblems(Css());
+        Assert.True(problems.Count == 0, string.Join("\n", problems));
+
+        // the markup these rules rely on: open proposals and the draft card carry a direct .actions child, applied ones are .proposal.done
+        var js = Ui("app.js");
+        Assert.Contains("class: applied ? \"proposal done\" : \"proposal\"", js, StringComparison.Ordinal);
+        Assert.Contains("el(\"div\", { class: \"proposal draft-card\" },", js, StringComparison.Ordinal);
+        Assert.Contains("toggle(\"quiet\", !items.length)", js, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(".proposal:not(.done):has(> .actions) { border-color: var(--line); }")]
+    [InlineData(".proposal:not(.done):has(> .actions) .k { color: var(--muted); }")]
+    [InlineData(".wait { border: 1px solid var(--line); }")]
+    [InlineData(".count.hot { background: var(--well); }")]
+    [InlineData(".you-tray.quiet { background: var(--accent-bg); }")]
+    [InlineData(".proposal.done { border-color: var(--accent); }")]
+    public void The_wait_state_check_rejects_lost_amber_and_amber_on_a_settled_state(string rule) =>
+        Assert.NotEmpty(WaitStateProblems(Css() + "\n" + rule + "\n"));
+
     [Fact]
     public void The_amber_check_rejects_amber_on_an_agent_card() =>
         Assert.Equal([".agent"], AmberOutsideWaits(Css() + "\n.agent { color: var(--accent) }\n"));
@@ -1566,12 +1626,14 @@ public sealed class UiPageTests
         Assert.NotEmpty(GridProblems(css.Replace(declaration, replacement, StringComparison.Ordinal)));
     }
 
-    private static readonly (string Selector, string Colour)[] StatusDots =
+    // Each dot with the rule that lays out its host: a ::before is inline (so its width and height do nothing) unless its host is a flex box.
+    private static readonly (string Selector, string Colour, string Host)[] StatusDots =
     [
-        (".badge.running::before", "var(--run)"), (".pill.working::before", "var(--run)"), (".dot", "var(--run)"), (".msg.live .meta::before", "var(--run)"),
-        (".run > summary .meta::before", "var(--ok)"), (".pill.idle::before", "var(--ok)"),
-        (".run > summary .meta.warn::before", "var(--bad)"), (".pill.blocked::before", "var(--bad)"),
-        (".pill.paused::before", "var(--muted)"), (".badge.due::before", "var(--muted)"), (".badge.waiting::before", "var(--muted)"),
+        (".badge.running::before", "var(--run)", ".badge"), (".pill.working::before", "var(--run)", ".pill"), (".dot", "var(--run)", ""),
+        (".msg.live .meta::before", "var(--run)", ".msg.live .meta"),
+        (".run > summary .meta::before", "var(--ok)", ".run > summary .meta"), (".pill.idle::before", "var(--ok)", ".pill"),
+        (".run > summary .meta.warn::before", "var(--bad)", ".run > summary .meta"), (".pill.blocked::before", "var(--bad)", ".pill"),
+        (".pill.paused::before", "var(--muted)", ".pill"), (".badge.due::before", "var(--muted)", ".badge"), (".badge.waiting::before", "var(--muted)", ".badge"),
     ];
 
     // A dot shows only when it is generated (a pseudo-element needs content), has a box (an element .dot needs a non-inline display)
@@ -1581,7 +1643,9 @@ public sealed class UiPageTests
         var rules = CssRules(css);
         string[] small = ["var(--space-sm)", "var(--space-xs)", "var(--space-xxs)"];
         var problems = new List<string>();
-        foreach (var (selector, colour) in StatusDots)
+        string[] flex = ["flex", "inline-flex"];
+        string[] boxed = ["inline-block", "block", "flex", "inline-flex"];
+        foreach (var (selector, colour, host) in StatusDots)
         {
             var decls = Decls(rules, selector, _ => true);
             var width = Last(decls, "width");
@@ -1604,6 +1668,15 @@ public sealed class UiPageTests
             if (selector.EndsWith("::before", StringComparison.Ordinal) ? Last(decls, "content") != "\"\"" : Last(decls, "display") is null or "none" or "inline" or "contents")
             {
                 problems.Add($"{selector} should generate its dot box");
+            }
+
+            if (host.Length > 0 && !boxed.Contains(Last(decls, "display")))
+            {
+                var hostDisplays = Decls(rules, host, _ => true).Where(d => d.Name == "display").Select(d => d.Value).ToList();
+                if (hostDisplays.Count == 0 || !hostDisplays.All(flex.Contains))
+                {
+                    problems.Add($"{selector} needs its host {host} laid out as a flex box (in every media block), or the dot has no size; host display is {string.Join(", ", hostDisplays.DefaultIfEmpty("unset"))}");
+                }
             }
 
             if (Last(decls, "display") == "none" || Last(decls, "visibility") == "hidden" || Last(decls, "opacity") == "0")
@@ -1635,6 +1708,22 @@ public sealed class UiPageTests
     [InlineData(".dot { height: 0; }")]
     [InlineData("@media (min-width: 760px) { .pill.paused::before { display: none; } }")]
     public void The_dot_check_rejects_a_dot_that_is_not_generated_or_has_no_size(string rule) =>
+        Assert.NotEmpty(DotProblems(Css() + "\n" + rule + "\n"));
+
+    [Theory]
+    [InlineData(".run > summary .meta { display: inline-flex; align-items: center; gap: var(--space-sm); }", ".run > summary .meta { align-items: center; gap: var(--space-sm); }")]
+    [InlineData(".msg.live .meta { display: flex;", ".msg.live .meta {")]
+    public void The_dot_check_rejects_a_dot_whose_label_loses_its_flex_layout(string rule, string withoutLayout)
+    {
+        var css = Css();
+        Assert.Contains(rule, css, StringComparison.Ordinal);
+        Assert.NotEmpty(DotProblems(css.Replace(rule, withoutLayout, StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData(".badge { display: inline; }")]
+    [InlineData("@media (min-width: 760px) { .pill { display: block; } }")]
+    public void The_dot_check_rejects_a_dot_whose_host_is_not_a_flex_box(string rule) =>
         Assert.NotEmpty(DotProblems(Css() + "\n" + rule + "\n"));
 
     [Fact]
