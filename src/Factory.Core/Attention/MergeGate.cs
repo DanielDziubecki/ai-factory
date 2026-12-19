@@ -222,6 +222,12 @@ public static class MergeGate
             return new(GateKind.Skip, $"the review hasn't approved PR #{Num(pr.Number)} at its head {ShortSha(pr.HeadSha)}");
         }
 
+        if (approval.FallbackFrom is { } from)
+        {
+            // ADR-094: the author's family judged it; the tick reviews it again on the configured judge
+            return new(GateKind.Wait, $"the review ran on the fallback model after {from} hit its usage limit; it is reviewed again on {from}");
+        }
+
         return Checks(pr, jev, out var why) switch
         {
             CheckState.Failed => new(GateKind.Escalate, why, OnChecksFailed),

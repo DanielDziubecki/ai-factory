@@ -2617,3 +2617,23 @@ and didn't fail; a new or gone wait, or another kind, still writes a new one at 
 Consequences: the figure and the warning agree, and the limit the factory brakes on is the one the
 page shows. The brief runs about half as often. For up to 30 minutes it may use a wait's earlier
 sentence, while its issue list is always current.
+
+## ADR-094 A review the fallback model approved is done again on the configured judge — amends ADR-085
+
+Status: accepted (2026-12-19)
+
+Context: ADR-085 lets a judge whose subscription hit its usage limit go on with a fallback, and
+holds the PR for Daniel when the fallback is the author's own family, since Claude would then judge
+Claude's code. When openai-codex hit its limit in the afternoon, three job-radar PRs went to
+Daniel at once to read and merge, though the only thing they lacked was a review from the
+configured judge, which would be back within hours.
+
+Decision: the merge gate keeps an issue whose approving review ran on the fallback model in
+in-review (`GateKind.Wait`), so it never reaches ready-to-merge. The tick runs the reviewer again
+once the retry pause has passed since that approval (budgets.yml retry_after_minutes, doubling with
+each fallback approval in a row, as throttles do in ADR-078). An approval by the configured judge
+is an ordinary approval, and the gate takes it from there. The ready-to-merge brake for a fallback
+approval stays as a second line.
+
+Consequences: a usage limit costs time, not Daniel's attention. While the judge stays limited, each
+re-review runs on the fallback again (a Claude run), at most once per growing pause.
