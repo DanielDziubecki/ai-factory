@@ -141,6 +141,7 @@ public class TransitionResolveTests
     [InlineData("in-review", "answer", "in-dev")]
     [InlineData("proposed", "approve", "planned")]
     [InlineData("ready-to-merge", "approve", "merged")]
+    [InlineData("ready-to-merge", "answer", "in-dev")]   // a held PR goes back to development (ADR-099)
     [InlineData("merged", "approve", "merged")]
     [InlineData("refining", "reject", "rejected")]
     [InlineData(null, "reject", "rejected")]
@@ -155,7 +156,6 @@ public class TransitionResolveTests
     [InlineData("in-dev", "approve")]
     [InlineData("proposed", "answer")]
     [InlineData("in-review", "approve")]  // a reviewer's question can't approve the spec or merge
-    [InlineData("ready-to-merge", "answer")]
     [InlineData(null, "approve")]          // unknown origin: only reject
     [InlineData(null, "answer")]
     [InlineData("ready", "answer")]        // no escalation comes from ready

@@ -2737,3 +2737,24 @@ prompt says to keep the newest approved tokens for an MVP unless the spec asks f
 Consequences: a new screen in the established style reaches development without a wait; a new
 look still needs Daniel. Daniel sees the screenshots in the issue comment and can ask for changes
 on the PR. The first design of a product, and every design in production, is unchanged.
+
+## ADR-099 A PR that conflicts with main goes back to the developer, not to Daniel
+
+Status: accepted (2026-12-19)
+
+Context: two PRs often change the same files, so an approved PR can conflict with main by the
+time the merge gate reads it. The gate sent every conflict to Daniel (`not_mergeable` →
+needs-human), and he resolved them by hand. Yet a developer round always starts from today's main
+and replaces the PR's branch (ADR-026), so another round resolves a conflict by construction.
+
+Decision: when the PR of an issue in-review (whose review approved the PR's head) or in
+ready-to-merge conflicts with main, the merge gate moves the issue to in-dev by system on
+`conflicts_with_main` (two new transitions.yml rows). It comments that the PR is built again on main
+and sends no push. The developer's next round builds on main, and the new head is reviewed again.
+These moves are no rounds of the review loop (`MovesSinceHuman` skips them). After two of them since
+Daniel last decided (`MergeGate.ConflictRebuilds`), a conflict waits for him as before. An issue that
+carries `attention:needs-human` stays Daniel's. A side effect of the new row: `/answer` on an
+escalation from ready-to-merge now sends the issue back to development.
+
+Consequences: conflicts cost a developer and a review round instead of Daniel's time. A conflict
+that comes back twice (two PRs racing on the same files) still reaches him.

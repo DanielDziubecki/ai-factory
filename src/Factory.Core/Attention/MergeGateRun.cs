@@ -75,6 +75,18 @@ public sealed class MergeGateRun(IGh gh, IJev jev, AttentionConfig attention, Ri
         var snapshot = await Stages.PullRequests.FindAsync(gh, repo, issue, factoryLogin, cancellationToken);
         var pr = await FactsAsync(repo, snapshot, cancellationToken);
         var steps = new List<MergeGateStep>();
+        var rebuilds = new EventReader(events.Path).OutcomesSinceHuman(repo, issue, MergeGate.EventStage, MergeGate.OnConflict);
+        if (MergeGate.Rebuild(status, pr, approval, rebuilds) is { } rebuild)
+        {
+            if (apply)
+            {
+                await MoveAsync(repo, issue, pr, status, MergeGate.InDev, rebuild, null, null, cancellationToken);
+            }
+
+            steps.Add(new(issue, pr.Number, GateKind.Rebuild, rebuild.Reason, status, MergeGate.InDev));
+            return steps;
+        }
+
         if (status == MergeGate.InReview)
         {
             var review = MergeGate.FromReview(pr, approval, attention.Jev);
@@ -206,6 +218,12 @@ public sealed class MergeGateRun(IGh gh, IJev jev, AttentionConfig attention, Ri
             await CommentAsync(repo, issue, Comment("Merge gate: needs new work",
                 $"PR #{Num(pr.Number)} at {MergeGate.ShortSha(pr.HeadSha)} can't merge.", decision.Reason,
                 "`/answer` sends it back to development with your answer."), cancellationToken);
+        }
+        else if (to == MergeGate.InDev)
+        {
+            await CommentAsync(repo, issue, Comment("Merge gate: built again on main",
+                $"PR #{Num(pr.Number)} at {MergeGate.ShortSha(pr.HeadSha)} conflicts with main.", decision.Reason,
+                "Nothing for you to do: the developer's next round starts from main and replaces the PR's branch, then it is reviewed again."), cancellationToken);
         }
     }
 
