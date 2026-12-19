@@ -20,6 +20,9 @@ public sealed record StageResult(StageOutcome Outcome, JsonObject? Output, int A
     /// <summary>The provider whose usage limit sent the run to its fallback (ADR-085).</summary>
     public string? FallbackFrom { get; init; }
 
+    /// <summary>The models.yml provider the run went on with (ADR-100): a review on another family than its author's counts.</summary>
+    public string? FallbackTo { get; init; }
+
     public bool InjectionSuspected => Output?["injection_suspected"]?.GetValue<bool>() == true;
 
     /// <summary>The one-line summary for the terminal; Pi's model and tokens only when Pi ran.</summary>
@@ -51,6 +54,8 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
     public async Task<StageResult> RunAsync(StageRequest request, CancellationToken cancellationToken)
     {
         var (role, provider, model) = models.Resolve(request.Role);
+        var configured = provider;   // its fallbacks, in order (ADR-100)
+        var tried = new HashSet<string>(StringComparer.Ordinal);
         var timeout = budgets.Timeout(role.Budget);
         var common = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, "_common.md"), cancellationToken);
         var rolePrompt = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, role.Prompt), cancellationToken);
@@ -150,21 +155,38 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
             if (pi.ProviderFailed)
             {
                 var reason = $"pi's provider stopped with {pi.StopReason}: {Tail(SecretMasker.Mask(pi.ErrorMessage ?? "no error message"))}";
-                // ADR-085: its usage limit, and a fallback in models.yml: the same attempt again on the fallback
-                if (Tick.IsThrottledError(reason) && provider.Fallback is { } fallback && record.FallbackFrom is null)
+                // ADR-085, ADR-100: its usage limit, and fallbacks in models.yml: the same attempt again on the next one
+                // the sandbox lists (one without a login isn't), each tried once
+                if (Tick.IsThrottledError(reason) && configured.Fallback.FirstOrDefault(f => !tried.Contains(f)) is not null)
                 {
-                    var from = provider.Provider;
-                    provider = models.Providers[fallback];
-                    model = $"{provider.Provider}/{provider.Model}";
-                    record = record with { FallbackFrom = from };
-                    generation?.SetTag("fallback_from", from);
-                    Console.Error.WriteLine($"{request.Role}: {from} hit its limit; this run goes on with {model} (ADR-085)");
-                    if (!PiArguments.Listed(await runner.ListModelsAsync(request.Product.Sandbox, PiArguments.ListModels(models.Harness, provider), cancellationToken), model))
+                    var from = record.FallbackFrom ?? configured.Provider;
+                    string? next = null;
+                    foreach (var name in configured.Fallback.Where(f => !tried.Contains(f)))
                     {
-                        return Finish(request, record, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId,
-                            $"{from} hit its limit and the fallback {model} isn't listed in sandbox {request.Product.Sandbox}: {reason}");
+                        tried.Add(name);
+                        var candidate = models.Providers[name];
+                        var candidateModel = $"{candidate.Provider}/{candidate.Model}";
+                        if (PiArguments.Listed(await runner.ListModelsAsync(request.Product.Sandbox, PiArguments.ListModels(models.Harness, candidate), cancellationToken), candidateModel))
+                        {
+                            next = name;
+                            break;
+                        }
+
+                        Console.Error.WriteLine($"{request.Role}: the fallback {candidateModel} isn't listed in sandbox {request.Product.Sandbox}; skipped");
                     }
 
+                    if (next is null)
+                    {
+                        return Finish(request, record, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId,
+                            $"{provider.Provider} hit its limit and no fallback in models.yml is listed in sandbox {request.Product.Sandbox}: {reason}");
+                    }
+
+                    var hit = provider.Provider;
+                    provider = models.Providers[next];
+                    model = $"{provider.Provider}/{provider.Model}";
+                    record = record with { FallbackFrom = from, FallbackTo = next };
+                    generation?.SetTag("fallback_from", from);
+                    Console.Error.WriteLine($"{request.Role}: {hit} hit its limit; this run goes on with {model} (ADR-085)");
                     attempt--;
                     continue;
                 }
@@ -196,7 +218,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
     private StageResult Finish(StageRequest request, RunRecord record, ProviderConfig provider, string model, int attempts, PiOutput? pi,
         StageOutcome outcome, JsonObject? output, Activity? stage, string? traceId, string? error)
     {
-        var result = new StageResult(outcome, output, attempts, pi, error, traceId) { FallbackFrom = record.FallbackFrom };
+        var result = new StageResult(outcome, output, attempts, pi, error, traceId) { FallbackFrom = record.FallbackFrom, FallbackTo = record.FallbackTo };
         stage?.SetTag("langfuse.trace.metadata.outcome", Label(outcome));
         if (outcome == StageOutcome.NeedsHuman)
         {

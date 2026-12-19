@@ -2758,3 +2758,32 @@ escalation from ready-to-merge now sends the issue back to development.
 
 Consequences: conflicts cost a developer and a review round instead of Daniel's time. A conflict
 that comes back twice (two PRs racing on the same files) still reaches him.
+
+## ADR-100 The judges fall back to Qwen first, and a review approved on another family than the author's counts
+
+Status: accepted (2026-12-19)
+
+Context: GPT (openai-codex) judges the work Claude writes: the critics and the reviewer (ADR-004).
+When ChatGPT hits its usage limit, the run goes on with Claude (ADR-085). That approval comes from
+the author's own family, so the merge gate waits for GPT to review again (ADR-094). On 2026-12-19
+GPT was out for most of the day, and approved PRs waited for hours. Pi 1.10.0 has the Qwen Token
+Plan provider: a monthly plan, used through its own key, with Qwen and DeepSeek models.
+
+Decision:
+- **Fallback list:** a provider's `fallback` in models.yml is now a list, tried in order. A
+  fallback the sandbox doesn't list (no login) is skipped, and one that hits its limit too hands on
+  to the next. codex falls back to `[qwen, claude]`; qwen is `qwen-token-plan-individual` /
+  `qwen4-max`.
+- **Recording:** the run records `fallback_from` as before, and the stage result also carries
+  which provider it went on with.
+- **Which approvals count:** a review approval keeps `fallback_from`, and so waits under ADR-094,
+  only when the fallback is the developer's own provider. An approval on Qwen counts at once; every
+  other brake still applies.
+- **Installation:** `scripts/logins.sh qwen` saves the plan key with Pi's hidden prompt. The
+  sandbox allowlist adds `token-plan.maas.qwencloudapi.com`. Pi is pinned to 1.10.0 in
+  `vps-setup.sh`, and a sandbox on another version moves to it when provisioned.
+
+Consequences: with the plan, a GPT limit no longer stalls merges. Without it, nothing changes.
+Qwen sees the product's code and the factory's prompts, so a product whose code must not leave
+Claude and GPT keeps qwen out of its fallbacks. The plan key is entered by Daniel and never read
+by the factory.
