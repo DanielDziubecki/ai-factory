@@ -385,8 +385,8 @@ details[open] > summary::before { transform: rotate(45deg); }
 .m-time { fill: var(--run); }
 .m-tok { fill: var(--edge); }
 .m-loops { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--space-sm); margin: var(--space-sm) 0; }
-.m-loop.m-hot { border-color: var(--accent); }
-.m-loop.m-hot .m-big { color: var(--accent); }
+.m-loop.m-hot { border-color: var(--bad); }
+.m-loop.m-hot .m-big { color: var(--bad); }
 .m-meter-row { display: grid; grid-template-columns: 9rem 1fr 2.5rem; align-items: center; gap: var(--space-sm); }
 .m-meter-row b { text-align: right; font-variant-numeric: tabular-nums; }
 .m-meter { width: 100%; height: 6px; }
