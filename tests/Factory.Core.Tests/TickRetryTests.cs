@@ -51,6 +51,43 @@ public sealed class TickRetryTests : IDisposable
         Outcome = outcome,
     });
 
+    private void Approval(DateTimeOffset at, string? fallbackFrom) => new EventLog(EventsPath).Append(new StageEvent
+    {
+        Ts = at,
+        Repo = "o/shop",
+        Issue = 12,
+        Stage = "reviewer",
+        Actor = "reviewer",
+        Outcome = Tick.Approved,
+        HeadSha = new string('a', 40),
+        FallbackFrom = fallbackFrom,
+    });
+
+    private TickStep ReviewStepAt(DateTimeOffset now) =>
+        Assert.Single(Tick.Plan("o/shop", [new OpenIssue(12, ["status:in-review"])], Rules, Models, new EventReader(EventsPath),
+            TickState.Idle with { Now = now, RetryAfter = TimeSpan.FromMinutes(30) }));
+
+    [Fact]
+    public void A_fallback_approval_is_reviewed_again_on_the_configured_judge_after_a_doubling_pause()
+    {
+        // ADR-094: openai-codex hit its limit, Claude reviewed Claude's code; that approval isn't the gate's
+        Approval(T0, "openai-codex");
+
+        var waiting = ReviewStepAt(T0 + TimeSpan.FromMinutes(29));
+        Assert.Null(waiting.Role);
+        Assert.Contains("reviews again on openai-codex after", waiting.Reason, StringComparison.Ordinal);
+        var again = ReviewStepAt(T0 + TimeSpan.FromMinutes(30));
+        Assert.Equal("reviewer", again.Role);
+        Assert.Contains("(ADR-094)", again.Reason, StringComparison.Ordinal);
+
+        Approval(T0 + TimeSpan.FromMinutes(31), "openai-codex");   // still limited: the fallback approved again
+        Assert.Null(ReviewStepAt(T0 + TimeSpan.FromMinutes(31 + 59)).Role);   // the pause doubles
+        Assert.Equal("reviewer", ReviewStepAt(T0 + TimeSpan.FromMinutes(31 + 60)).Role);
+
+        Approval(T0 + TimeSpan.FromMinutes(100), null);   // openai-codex approved: an ordinary approval, the gate's
+        Assert.Null(ReviewStepAt(T0 + TimeSpan.FromHours(10)).Role);
+    }
+
     private const string Throttle = "pi's provider stopped with error: Incomplete Claude Code upstream response (status 429, upstream said: This request would exceed your account's rate limit)";
 
     /// <summary>N runs of [clean gate, throttled developer run], 32 minutes apart; returns the newest run's time.</summary>
