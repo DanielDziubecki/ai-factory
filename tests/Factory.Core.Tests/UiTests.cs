@@ -964,29 +964,174 @@ public sealed class UiPageTests
 
     private static string Ui(string file) => File.ReadAllText(Path.Combine(Paths.Root, "src", "Factory.Cli", "ui", file)).ReplaceLineEndings("\n");
 
+    // Every id the page script looks up, as on main (#146): each must be on exactly one live element.
+    private static readonly string[] PageIds =
+    [
+        "repo", "pill", "conn", "product-filter", "idea-open", "pause-product", "pause", "status", "headline", "holds", "idle-why", "warnings", "stats",
+        "idea", "idea-form", "idea-product-row", "idea-product", "idea-title", "idea-description", "idea-note", "idea-send", "idea-draft", "idea-cancel",
+        "you-h", "you-count", "inbox-open", "inbox-brief", "you", "agents-h", "agents-count", "agents", "board-h", "tickets-count", "board",
+        "recent-box", "recent-sum", "recent", "logs-box", "issue-filter", "log", "metrics-box", "metrics-sum", "metrics",
+        "friction-box", "friction-sum", "friction", "health-box", "health-sum", "health",
+        "chat", "chat-issue", "chat-name", "chat-new", "chat-close", "chat-facts", "chat-log", "chat-form", "chat-input", "chat-send",
+        "inbox", "inbox-name", "inbox-new", "inbox-close", "inbox-facts", "inbox-log", "inbox-form", "inbox-input", "inbox-send",
+        "draft", "draft-repo", "draft-product-row", "draft-product", "draft-manual", "draft-discard", "draft-close", "draft-facts", "draft-log",
+        "draft-form", "draft-input", "draft-send",
+    ];
+
     [Fact]
     public void The_page_keeps_every_element_id_exactly_once()
     {
         var html = Ui("index.html");
-        string[] ids =
-        [
-            "repo", "pill", "conn", "product-filter", "idea-open", "pause-product", "pause", "status", "headline", "holds", "warnings", "stats",
-            "idea", "idea-form", "idea-product-row", "idea-product", "idea-title", "idea-description", "idea-note", "idea-send", "idea-draft", "idea-cancel",
-            "you-count", "you", "agents-count", "agents", "tickets-count", "board", "recent-box", "recent-sum", "recent", "logs-box", "issue-filter", "log",
-            "friction-box", "friction-sum", "friction", "health-box", "health-sum", "health",
-            "chat", "chat-issue", "chat-name", "chat-new", "chat-close", "chat-facts", "chat-log", "chat-form", "chat-input", "chat-send",
-            "draft", "draft-repo", "draft-product-row", "draft-product", "draft-manual", "draft-discard", "draft-close", "draft-facts", "draft-log",
-            "draft-form", "draft-input", "draft-send",
-        ];
-
-        foreach (var id in ids)
-        {
-            Assert.True(html.Split($"id=\"{id}\"").Length - 1 == 1, $"id=\"{id}\" should appear exactly once");
-        }
 
         Assert.DoesNotContain("id=\"draft-open\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-tab=\"events\"", html, StringComparison.Ordinal);
-        Assert.Contains("data-tab=\"tick\"", html, StringComparison.Ordinal);
+        var problems = PageContractProblems(html);
+        Assert.True(problems.Count == 0, string.Join("\n", problems));
+    }
+
+    [Theory]
+    [InlineData("<ul id=\"idle-why\" class=\"notes idle-why\"></ul>", "", "idle-why")]
+    [InlineData("<details id=\"metrics-box\" class=\"box\">", "<details class=\"box\">", "metrics-box")]
+    [InlineData("</body>", "<span id=\"inbox-send\"></span></body>", "inbox-send")]
+    [InlineData("</body>", "<span id='idle-why'></span></body>", "idle-why")]
+    [InlineData("</body>", "<span id=idle-why></span></body>", "idle-why")]
+    [InlineData("</body>", "<i id = \"extra-one\"></i><b ID=\t'extra-one'></b></body>", "extra-one")]
+    [InlineData("<ul id=\"idle-why\" class=\"notes idle-why\"></ul>", "<template><ul id=\"idle-why\" class=\"notes idle-why\"></ul></template>", "idle-why")]
+    [InlineData("<ul id=\"idle-why\" class=\"notes idle-why\"></ul>", "<textarea><ul id=\"idle-why\"></ul></textarea>", "idle-why")]
+    [InlineData("<ul id=\"idle-why\" class=\"notes idle-why\"></ul>", "<!-- <ul id=\"idle-why\"></ul> -->", "idle-why")]
+    [InlineData("</body>", "<button id=\"draft-open\" type=\"button\"></button></body>", "draft-open")]
+    [InlineData("<button type=\"button\" class=\"tab\" data-tab=\"events\" role=\"tab\">Events</button>", "<span class=\"tab\" data-tab=\"events\" role=\"tab\">Events</span>", "events")]
+    [InlineData("<button type=\"button\" class=\"tab\" data-tab=\"tick\" role=\"tab\">tick.log</button>", "<button type=\"button\" class=\"tabs\" data-tab=\"tick\" role=\"tab\">tick.log</button>", "tick")]
+    [InlineData("<button type=\"button\" class=\"tab\" data-tab=\"tick\" role=\"tab\">tick.log</button>", "<button type=\"button\" class=\"x\u00A0tab\" data-tab=\"tick\" role=\"tab\">tick.log</button>", "tick")]
+    [InlineData("<button type=\"button\" class=\"tab\" data-tab=\"events\" role=\"tab\">Events</button>", "<template><button type=\"button\" class=\"tab\" data-tab=\"events\" role=\"tab\">Events</button></template>", "events")]
+    [InlineData("</body>", "<button class=\"tab\" data-tab='tick'>again</button></body>", "tick")]
+    public void The_id_and_tab_check_rejects_a_broken_page(string find, string replace, string named)
+    {
+        var html = Ui("index.html");
+        Assert.Contains(find, html, StringComparison.Ordinal);
+        var broken = html.Replace(find, replace, StringComparison.Ordinal);
+
+        var problems = PageContractProblems(broken);
+
+        Assert.Contains(problems, p => p.Contains($"\"{named}\"", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_id_check_ignores_a_data_id_attribute()
+    {
+        var html = Ui("index.html").Replace("</body>", "<span data-id=\"idle-why\" aria-id=\"idle-why\"></span></body>", StringComparison.Ordinal);
+
+        var problems = PageContractProblems(html);
+
+        Assert.True(problems.Count == 0, string.Join("\n", problems));
+    }
+
+    // Reads the page the way a browser builds its live tree: comments, raw-text bodies (script, style, textarea, title)
+    // and template contents hold no live elements, so their ids and markers do not count.
+    private static List<string> PageContractProblems(string html)
+    {
+        var tags = LiveOpeningTags(html);
+        var problems = new List<string>();
+        var ids = tags.SelectMany(t => t.Attributes.Where(a => a.Name == "id").Select(a => a.Value)).ToList();
+
+        foreach (var id in PageIds)
+        {
+            var n = ids.Count(i => i == id);
+            if (n != 1)
+            {
+                problems.Add($"id \"{id}\" should be on exactly one element, found {n}");
+            }
+        }
+
+        foreach (var repeated in ids.GroupBy(i => i, StringComparer.Ordinal).Where(g => g.Count() > 1 && !PageIds.Contains(g.Key)))
+        {
+            problems.Add($"id \"{repeated.Key}\" appears {repeated.Count()} times");
+        }
+
+        if (ids.Contains("draft-open"))
+        {
+            problems.Add("id \"draft-open\" should be gone from the page");
+        }
+
+        foreach (var tab in new[] { "events", "tick" })
+        {
+            var marked = tags.Where(t => t.Attributes.Any(a => a.Name == "data-tab" && a.Value == tab)).ToList();
+            var onTabButtons = marked.Count(t => t.Name == "button"
+                && t.Attributes.Where(a => a.Name == "class").Any(a => a.Value.Split([' ', '\t', '\n', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries).Contains("tab")));
+            if (marked.Count != 1 || onTabButtons != 1)
+            {
+                problems.Add($"data-tab \"{tab}\" should be on exactly one <button class=\"tab\">, found {marked.Count} marker(s), {onTabButtons} on a tab button");
+            }
+        }
+
+        return problems;
+    }
+
+    private sealed record HtmlTag(string Name, IReadOnlyList<(string Name, string Value)> Attributes);
+
+    private static readonly System.Text.RegularExpressions.Regex TagPattern = new(
+        "<!--.*?-->|<(?<close>/)?(?<name>[a-zA-Z][^\\s/>]*)(?<attrs>(?:[^>\"']|\"[^\"]*\"|'[^']*')*)>",
+        System.Text.RegularExpressions.RegexOptions.Singleline);
+
+    private static readonly System.Text.RegularExpressions.Regex AttributePattern = new(
+        "(?<name>[^\\s\"'>/=]+)(?:\\s*=\\s*(?:\"(?<v>[^\"]*)\"|'(?<v>[^']*)'|(?<v>[^\\s\"'=<>`]+)))?");
+
+    private static List<HtmlTag> LiveOpeningTags(string html)
+    {
+        var tags = new List<HtmlTag>();
+        var templateDepth = 0;
+        var at = 0;
+        while (TagPattern.Match(html, at) is { Success: true } m)
+        {
+            at = m.Index + m.Length;
+            if (!m.Groups["name"].Success)
+            {
+                continue;
+            }
+
+            var name = m.Groups["name"].Value.ToLowerInvariant();
+            if (m.Groups["close"].Success)
+            {
+                if (name == "template" && templateDepth > 0)
+                {
+                    templateDepth--;
+                }
+
+                continue;
+            }
+
+            if (templateDepth == 0)
+            {
+                var attributes = AttributePattern.Matches(m.Groups["attrs"].Value)
+                    .Select(a => (a.Groups["name"].Value.ToLowerInvariant(), a.Groups["v"].Value)).ToList();
+                tags.Add(new HtmlTag(name, attributes));
+            }
+
+            if (name == "template")
+            {
+                templateDepth++;
+            }
+            else if (name is "script" or "style" or "textarea" or "title")
+            {
+                var end = System.Text.RegularExpressions.Regex.Match(html[at..], $"</{name}[\\s>/]", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                at = end.Success ? at + end.Index : html.Length;
+            }
+        }
+
+        return tags;
+    }
+
+    [Fact]
+    public void The_log_filter_shrinks_inside_its_bar_and_status_notes_wrap_long_words()
+    {
+        var css = System.Text.RegularExpressions.Regex.Replace(Ui("app.css"), "/\\*.*?\\*/", "", System.Text.RegularExpressions.RegexOptions.Singleline);
+        var rules = Rules(css, "", []).Where(r => r.Media.Length == 0).ToList();
+
+        bool Declares(string[] selectors, params (string Name, string Value)[] wanted) =>
+            rules.Any(r => r.Selectors.Any(selectors.Contains) && wanted.All(w => Has(r.Body, w.Name, w.Value)));
+
+        Assert.True(Declares([".logbar label"], ("min-width", "0"), ("max-width", "100%")), ".logbar label should shrink inside the log bar");
+        Assert.True(Declares([".logbar select", "#issue-filter"], ("min-width", "0"), ("max-width", "100%")), "the issue filter should shrink inside its label");
+        Assert.True(Declares([".notes li"], ("overflow-wrap", "anywhere")), "status notes should wrap long unbroken text");
     }
 
     [Fact]
