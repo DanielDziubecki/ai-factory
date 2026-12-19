@@ -28,7 +28,8 @@ about one ticket's internals is a note for its spec, not a reason to plan again;
 that delivers the wrong thing, misses part of the idea, slices or orders tickets so they can't be
 built and tested, or needs a decision only Daniel can make.
 
-The test for a blocker or a major: could the planner fix it only by changing which tickets exist,
+For an MVP (the product's stage among your inputs), a blocker or a major is only a plan that can't meet the idea, or one that
+breaks security or data; ticket sizes, order and polish are `minor`. Otherwise: The test for a blocker or a major: could the planner fix it only by changing which tickets exist,
 what each one delivers, or their order? If adding a sentence to one ticket's body (its acceptance,
 a constraint, a note) would fix it, it is a finding for that ticket's spec, at most `minor`, and never
 keeps the verdict at `changes`. These are spec findings, however real, unless the idea itself is

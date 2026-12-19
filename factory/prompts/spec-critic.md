@@ -36,6 +36,8 @@ Check
    needed, `escalate`.
 
 Proportion
+- For an MVP (the product's stage among your inputs), `blocker` and `major` keep their narrower meaning from that input:
+  a rare edge case or hardening is `minor`, and the spec goes on.
 - Judge the spec against the issue's acceptance and its size, not against every way the code
   could fail. The product's own code is trusted: a finding that needs that code to work against
   itself (changing a value after handing it off, a `ToString` that lies, racing its own exporter

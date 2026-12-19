@@ -681,6 +681,42 @@ public sealed class StageTests : IDisposable
         Assert.Throws<ArgumentException>(() => ProductRegistration.Load(FactoryPaths.Discover(root), "../x"));
     }
 
+    [Fact]
+    public void A_products_stage_is_production_unless_its_registration_says_mvp()
+    {
+        // ADR-097
+        var root = Path.Combine(_tmp, "stage");
+        Directory.CreateDirectory(Path.Combine(root, "factory", "config"));
+        File.WriteAllText(Path.Combine(root, "factory", "config", "models.yml"), "");
+        Directory.CreateDirectory(Path.Combine(root, "products", "shop"));
+        var env = Path.Combine(root, "products", "shop", "sandbox.env");
+        ProductRegistration Load() => ProductRegistration.Load(FactoryPaths.Discover(root), "shop");
+
+        File.WriteAllText(env, "REPOS=\"me/shop\"\n");
+        Assert.Equal(ProductStage.Production, Load().Stage);
+        Assert.Null(Load().StageBrief());   // production: the prompts judge as before
+
+        File.WriteAllText(env, "REPOS=\"me/shop\"\nSTAGE=\"mvp\"\n");
+        var mvp = Load();
+        Assert.Equal(ProductStage.Mvp, mvp.Stage);
+        var brief = mvp.StageBrief()!;
+        Assert.True(brief.Trusted);
+        Assert.Contains("STAGE=mvp", brief.Source, StringComparison.Ordinal);
+        Assert.Contains("beta", brief.Text, StringComparison.Ordinal);
+
+        File.WriteAllText(env, "REPOS=\"me/shop\"\nSTAGE=production\n");
+        Assert.Equal(ProductStage.Production, Load().Stage);
+        File.WriteAllText(env, "REPOS=\"me/shop\"\nSTAGE=beta\n");
+        Assert.Throws<FormatException>(Load);
+    }
+
+    [Fact]
+    public void Job_radar_is_an_mvp()
+    {
+        Assert.Equal(ProductStage.Mvp, ProductRegistration.Load(Paths, "job-radar").Stage);
+        Assert.Equal(ProductStage.Production, ProductRegistration.Load(Paths, "factory-self").Stage);
+    }
+
     // ---------- the fallback provider (ADR-085) ----------
 
     private static string UsageLimit() => JsonSerializer.Serialize(new

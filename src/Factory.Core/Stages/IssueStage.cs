@@ -81,8 +81,12 @@ public sealed record IssueSnapshot(string Title, string Body, bool Open, IReadOn
 /// With the factory's login, a retried stage edits the comment it already posted in this turn
 /// instead of posting a second one (<see cref="PostedComment"/>, ADR-040).
 /// </summary>
-public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh, EventLog events, TimeProvider? clock = null, string? factoryLogin = null)
+public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh, EventLog events, TimeProvider? clock = null, string? factoryLogin = null,
+    ProductStage stage = ProductStage.Production)
 {
+    /// <summary>The product is an MVP (ADR-097): a review loop that runs out with no blocker goes to the merge gate, not to Daniel.</summary>
+    public bool Mvp => stage == ProductStage.Mvp;
+
     public const string InjectionLabel = "flag:injection-suspected";
     public const string BudgetLabel = "flag:budget-exceeded";
 
@@ -344,14 +348,15 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
         {
             var left = $"round {Number(round)} of {Number(limit)} (budgets.yml loops.{bound}) still asked for {on}, but nothing it found is a blocker";
             var pr = next == "ready-to-merge";
-            return new(RoundsOutOutcome, next, $"{left}, so it goes on", pr ? [AttentionLabel] : [],
+            var held = pr && !Mvp;   // ADR-097: an MVP's PR goes to the merge gate as if approved
+            return new(RoundsOutOutcome, next, $"{left}, so it goes on", held ? [AttentionLabel] : [],
                 $"The factory ended this loop: {left}. "
-                + (pr ? "The PR waits for your merge; the merge gate never merges it by itself. " : "The spec goes on to development. ")
+                + (held ? "The PR waits for your merge; the merge gate never merges it by itself. " : pr ? "The product is an MVP, so the PR goes to the merge gate as if approved (ADR-097). " : "The spec goes on to development. ")
                 + "What it still found is in a follow-up issue.")
             {
                 Actor = TransitionRules.SystemActor,
                 FollowUp = FollowUpBody(role, round, result.Output),
-                Summary = pr
+                Summary = held
                     ? $"The reviewer's last round (budgets.yml loops.{bound}) found no blocker, so the factory stopped asking for changes. Merge the PR if you are fine with it; what it still found is in a follow-up issue."
                     : null,
             };
