@@ -609,6 +609,34 @@ public sealed class DashboardTests
         Assert.Equal(TimeSpan.FromMinutes(30), limits.RetryAfter);
     }
 
+    [Fact]
+    public void A_stage_with_a_growing_run_file_counts_as_running_though_the_ticks_list_leaves_it_out()
+    {
+        // ADR-089: the tick before a pull finishes #63 and #70 but no longer lists them; the panel said 1/4 with 3 agents at work
+        LiveRun Run(int issue, int quietMinutes, bool ended = false) => new()
+        {
+            Issue = issue, Role = "developer", Model = "m", Started = Now.AddMinutes(-20), LastWrite = Now.AddMinutes(-quietMinutes), Ended = ended, Product = "shop",
+        };
+        var view = Dashboard.Build(new DashboardInput
+        {
+            Repo = Repo,
+            Product = "shop",
+            Now = Now,
+            Issues = [I(62, "in-review"), I(63, "in-dev"), I(70, "in-dev"), I(71, "in-dev"), I(72, "in-dev")],
+            Events = [],
+            Plan = [],
+            Running = [new RunningStage(62, "reviewer", Now.AddMinutes(-1), "shop")],
+            Runs = [Run(63, 0), Run(70, 1), Run(71, 5), Run(72, 0, ended: true)],   // 71 went quiet, 72 ended
+            TickRunning = true,
+            StatusOrder = Order,
+            Limits = Limits,
+            TickLogWritten = Now.AddMinutes(-1),
+        });
+
+        Assert.Equal(3, view.Health.Running);
+        Assert.Equal([62, 63, 70], view.Pipeline.Where(r => r.State == "running").Select(r => r.Issue).Order());
+    }
+
     private static Overall Overall(IReadOnlyList<JsonObject> events, bool paused = false, IReadOnlyList<RunningStage>? running = null,
         IReadOnlyList<StatusIssue>? issues = null, IReadOnlyList<TickStep>? plan = null, DashboardLimits? limits = null,
         DateTimeOffset? tickLog = null, string? githubError = null, bool noTickLog = false) =>
