@@ -39,7 +39,7 @@ monthly_usd: 1000.00       # all products, one UTC month; at 100% the tick start
 monthly_alert_at: 0.8       # one push per month at this share of monthly_usd
 
 rate_limits:
-  stage_runs_per_day: 300   # all stages together; Daniel raised it from 40 on 2026-12-15 (parallel ticks hit 40 by evening)
+  stage_runs_per_day: 1000  # all stages together; Daniel raised it from 40 (2026-12-15), 300 (2026-12-19): subscriptions, not API billing
   auto_merges_per_day: 5    # merges without Daniel (ADR-013); more wait for him
   proposals_per_day: 5
   production_issues_per_hour: 3
@@ -47,7 +47,7 @@ rate_limits:
   wip_refining: 3
   retry_after_minutes: 30   # a throttled (429) or crashed stage runs again after this (ADR-038)
   tick_parallel: 4           # most stages one tick runs at once, all issues and products together (ADR-034); Daniel raised it from 3 on 2026-12-18 (a larger subscription; 16 GB holds 3-4 builds)
-  chat_turns_per_day: 300   # `factory ui`'s issue chat, all issues; each turn also counts in stage_runs_per_day (ADR-054); with the idea chat and the inbox's brief and turns (ADR-064, ADR-080)
+  chat_turns_per_day: 500   # `factory ui`'s issue chat, all issues; each turn also counts in stage_runs_per_day (ADR-054); with the idea chat and the inbox's brief and turns (ADR-064, ADR-080)
   friction_issues_per_day: 3  # new issues `factory judge` opens a day; updating an open one is free (ADR-057)
   ops_runs_per_day: 3       # runs of the factory-ops role a day; each is also a stage run (ADR-057)
 
