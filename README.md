@@ -4,6 +4,8 @@ An autonomous software delivery pipeline running on a single VPS. Tickets are pl
 refined, critiqued, implemented, reviewed, deployed and observed by AI coding agents.
 A human makes only the critical decisions.
 
+New here? [How the factory works](docs/HOW_IT_WORKS.md) explains the stages, ticket statuses, human decisions and brakes in plain English, with diagrams.
+
 ```
 product plan ─► tickets ─► refine ─► critique ─► develop ─► verify ─► cross-review
       ▲                                                                   │
