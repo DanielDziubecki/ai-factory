@@ -286,7 +286,7 @@ public static class Dashboard
         var month = new DateTimeOffset(input.Now.Year, input.Now.Month, 1, 0, 0, 0, TimeSpan.Zero);
         var day = mine.Where(e => Ts(e) is { } t && t >= input.Now.AddDays(-1)).ToList();
         var health = new Health(
-            RunsToday: mine.Count(e => IsRun(e) && Ts(e) is { } t && t >= today),
+            RunsToday: RunsToday(input.Events, input.Now),   // ADR-093: the daily limit counts every product's runs, the inbox brief's too
             RunsPerDay: input.Limits.StageRunsPerDay,
             Running: running.Count,
             Parallel: input.Limits.TickParallel,
@@ -379,7 +379,7 @@ public static class Dashboard
         var hs = views.Select(x => x.View.Health).ToList();
         var health = hs[0] with
         {
-            RunsToday = hs.Sum(h => h.RunsToday),
+            RunsToday = hs[0].RunsToday,   // already every product's (ADR-093)
             Running = hs.Sum(h => h.Running),
             LastEvent = hs.Max(h => h.LastEvent),
             Crashes24h = hs.Sum(h => h.Crashes24h),
@@ -446,7 +446,7 @@ public static class Dashboard
         }
 
         var today = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero);
-        var runsToday = all.Count(e => IsRun(e) && e["stage"]?.ToString() != Spend.TickStage && Ts(e) is { } t && t >= today);
+        var runsToday = RunsToday(all, now);
         if (limits.StageRunsPerDay > 0)
         {
             if (runsToday >= limits.StageRunsPerDay)
@@ -831,6 +831,13 @@ public static class Dashboard
     };
 
     // a stage run names its model; label moves, commands and the UI's own events don't (EventReader.WithinDailyRuns)
+    /// <summary>The model runs since 00:00 UTC across the factory, as the stage_runs_per_day limit counts them (ADR-093).</summary>
+    public static int RunsToday(IEnumerable<JsonObject> events, DateTimeOffset now)
+    {
+        var today = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero);
+        return events.Count(e => IsRun(e) && e["stage"]?.ToString() != Spend.TickStage && Ts(e) is { } t && t >= today);
+    }
+
     private static bool IsRun(JsonObject e) => e["model"] is JsonValue && e["outcome"]?.ToString() != "budget_exceeded";
 
     private static double Cost(JsonObject e) => e["cost_usd"] is JsonValue v && v.TryGetValue<double>(out var c) && c > 0 ? c : 0;
