@@ -41,6 +41,9 @@ Steps
 8. `open_questions`: only questions that block a correct spec AND that the code you can read
    and the product plan cannot answer. If you can make a reasonable, reversible assumption
    instead, make it and state it in `assumptions`; with no open question the list is empty (`[]`).
+   A question you would answer with your recommended option, and that is cheap to reverse, is
+   `non_critical: true`: the spec goes on with that option and Daniel sees it as decided. Only a
+   question with `non_critical: false` stops the work and waits for Daniel (ADR-087).
    Each question has the shape under Output in the common rules (`recommended` counts from 1).
    With open questions, give `brief` (at most 300 characters, two or three sentences for
    Daniel): why the spec can't go on and exactly what they have to decide.

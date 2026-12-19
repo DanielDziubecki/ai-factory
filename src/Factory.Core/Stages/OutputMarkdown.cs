@@ -239,7 +239,21 @@ public static class OutputMarkdown
 
 
         var questions = (output["open_questions"] as JsonArray ?? []).OfType<JsonObject>().ToList();
-        if (questions.Count > 0)
+        if (questions.Count > 0 && questions.All(StageRunner.IsNonCritical))
+        {
+            // ADR-087: nothing here needed Daniel, so the recommended options were taken and the work went on
+            sb.AppendLine("### Decided without you").AppendLine();
+            sb.AppendLine("These choices didn't need to stop the work, so the factory took the recommended option. To change one, say so in a comment before development starts.").AppendLine();
+            foreach (var q in questions)
+            {
+                var options = (q["options"] as JsonArray ?? []).Select(o => o?.ToString() ?? "").ToList();
+                var pick = q["recommended"] is JsonValue rv && rv.TryGetValue<int>(out var n) && n >= 1 && n <= options.Count ? options[n - 1] : "the recommended option";
+                sb.AppendLine(CultureInfo.InvariantCulture, $"- **{S(q, "question")}** Taken: {pick}. {S(q, "why_it_matters")}");
+            }
+
+            sb.AppendLine();
+        }
+        else if (questions.Count > 0)
         {
             sb.AppendLine("### Open questions").AppendLine();
             Brief(sb, output);

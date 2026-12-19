@@ -2470,3 +2470,29 @@ Consequences: plans reach `/approve` with more findings carried into the tickets
 spec critic, the reviewer and CI handle them per ticket. The risk is that a real plan-level problem
 gets filed as a spec finding. The answer key's case from #57's round after "staging only" checks
 the other side: there the critic must approve.
+
+## ADR-087 A spec's non-critical questions take the recommended option; only a critical one stops the work — amends ADR-040, ADR-052
+
+Status: accepted (2026-12-19), Daniel's decision
+
+Context: on 2026-12-19 three of four waits for Daniel (job-radar #61 and #70, ai-factory #149)
+were refiner questions that said "I recommend X; if you don't answer, the spec uses X". Each
+stopped a ticket until Daniel woke up, only so he could agree. The question schema already has
+`non_critical` ("Daniel's silence may mean the recommended option"), but nothing acted on it.
+ADR-040 left `escalations.default_after_hours` unbuilt.
+
+Decision:
+- `StageRunner.AsksAHuman` stops on an `escalation`, or on an `open_questions` entry that isn't
+  `non_critical`. When every open question is non-critical, the spec goes on to the critic with the
+  recommended options.
+- The spec comment shows these under "Decided without you", one line each (the question, the
+  option taken, why it matters). Daniel changes one by saying so in a comment before development.
+  If any question is critical, Daniel sees all of them as open questions, as before.
+- _common.md and refiner.md define `non_critical` by its effect. It is true only when the choice
+  is cheap to reverse and touches none of scope, security, data, money or public contracts, and the
+  author is fine with the factory taking its recommendation.
+- The panel's idle reasons leave out rejected issues, which wait for nothing.
+
+Consequences: fewer stops for Daniel, and more choices made by the refiner that he reads after the
+fact. A wrong pick costs a comment and a round, not a blocked ticket. The escalation path (one
+question that blocks the whole task) is unchanged: it always stops.
