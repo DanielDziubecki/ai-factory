@@ -615,7 +615,13 @@ public sealed class DashboardTests
         // ADR-089: the tick before a pull finishes #63 and #70 but no longer lists them; the panel said 1/4 with 3 agents at work
         LiveRun Run(int issue, int quietMinutes, bool ended = false) => new()
         {
-            Issue = issue, Role = "developer", Model = "m", Started = Now.AddMinutes(-20), LastWrite = Now.AddMinutes(-quietMinutes), Ended = ended, Product = "shop",
+            Issue = issue,
+            Role = "developer",
+            Model = "m",
+            Started = Now.AddMinutes(-20),
+            LastWrite = Now.AddMinutes(-quietMinutes),
+            Ended = ended,
+            Product = "shop",
         };
         var view = Dashboard.Build(new DashboardInput
         {
