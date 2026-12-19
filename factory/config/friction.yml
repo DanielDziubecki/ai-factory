@@ -23,7 +23,7 @@ detectors:
   gate_refused:  {min_count: 2}     # inputs the injection gate stopped, per stage (issue stages and the panel's chat)
   # each product's numbers from `factory metrics` (ADR-083, ADR-084): a share past its limit, on at least
   # min_sample items, is a finding; 0 turns a limit off
-  metrics: {min_sample: 10, spec_first_pass_below: 0.3, pr_first_pass_below: 0.3, redone_cost_above: 0.6, needs_you_above: 0.4, failed_runs_above: 0.15}
+  metrics: {min_sample: 10, spec_first_pass_below: 0.3, pr_first_pass_below: 0.3, redone_cost_above: 0.6, needs_you_above: 0.4, failed_runs_above: 0.15, loop_rounds_at_least: 3, loop_to_you_above: 0.4}
 
 # The factory-ops role (models.yml `factory_ops`): it takes a friction issue and proposes a fix as
 # a draft PR to `repo`, always risk:high, never merged by the factory (ADR-013, ADR-035, ADR-057).

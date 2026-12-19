@@ -270,7 +270,9 @@ public static class Detectors
                      .GroupBy(e => e["repo"]!.ToString()).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
             var events = product.OrderBy(e => Spend.Ts(e)).ToList();
-            var numbers = Ui.Metrics.Window(events, [], from, now).Numbers.ToDictionary(m => m.Key, StringComparer.Ordinal);
+            var window = Ui.Metrics.Window(events, [], from, now);
+            var numbers = window.Numbers.ToDictionary(m => m.Key, StringComparer.Ordinal);
+            findings.AddRange(LoopLimits(product.Key, events, window.Loops, limits, from, now));
             foreach (var (key, limit, below) in limits.Limits())
             {
                 if (limit <= 0 || !numbers.TryGetValue(key, out var m) || m.Share is not { } share || m.Sample < limits.MinSample
@@ -292,6 +294,53 @@ public static class Detectors
                     $"{product.Key}: {m.Label} is {shown} ({(below ? "below" : "above")} {bound})",
                     $"{m.Definition} Over the window it was {m.Value} on {m.Sample.ToString(CultureInfo.InvariantCulture)} items; friction.yml detectors.metrics wants it {(below ? "at least" : "at most")} {bound}. The events below count against it: look for what they share.",
                     1, Ordered(against)));
+            }
+        }
+
+        return findings;
+    }
+
+    /// <summary>
+    /// A product's author–critic loops held to friction.yml's loop limits (ADR-096): median rounds at or past
+    /// loop_rounds_at_least (on any number of issues: one idea in 30 rounds is waste enough), and the share sent
+    /// to Daniel past loop_to_you_above (on min_sample issues). The evidence is the critic's verdicts in the
+    /// window that weren't approvals.
+    /// </summary>
+    public static IReadOnlyList<Finding> LoopLimits(string repo, IReadOnlyList<JsonObject> events, IReadOnlyList<Ui.LoopStat> loops,
+        MetricLimitsConfig limits, DateTimeOffset from, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(events);
+        ArgumentNullException.ThrowIfNull(loops);
+        ArgumentNullException.ThrowIfNull(limits);
+        var findings = new List<Finding>();
+        foreach (var l in loops)
+        {
+            var name = $"{l.Author} and {l.Critic}";
+            var issues = l.Issues.ToString(CultureInfo.InvariantCulture);
+            IReadOnlyList<JsonObject> Verdicts(params string[] outcomes) => [.. events.Where(e =>
+                Stage(e) == l.Critic && e["model"] is null && outcomes.Contains(Outcome(e))
+                && Spend.Ts(e) is { } t && t >= from && t < now)];
+
+            if (limits.LoopRoundsAtLeast > 0 && l.MedianRounds is { } rounds && rounds >= limits.LoopRoundsAtLeast
+                && Verdicts("changes", "escalate", IssueStage.RoundsOutOutcome) is { Count: > 0 } against)
+            {
+                var shown = rounds.ToString("0.#", CultureInfo.InvariantCulture);
+                findings.Add(new Finding(
+                    $"metric:loop_rounds:{l.Critic}:{repo}", Metric,
+                    $"{repo}: {name} take {shown} rounds per issue",
+                    $"The {l.Critic} gave a median of {shown} verdicts per issue (p90 {l.P90Rounds?.ToString("0.#", CultureInfo.InvariantCulture)}) on the {issues} issues it judged in the window; friction.yml detectors.metrics wants fewer than {limits.LoopRoundsAtLeast.ToString("0.#", CultureInfo.InvariantCulture)}. Each round reruns the {l.Author}. The verdicts below asked for more: look for what the {l.Author} keeps missing, or what the {l.Critic} asks for that it can't see.",
+                    1, Ordered(against)));
+            }
+
+            if (limits.LoopToYouAbove > 0 && l.EndedWithYou is { } you && you > limits.LoopToYouAbove && l.Issues >= limits.MinSample
+                && Verdicts("escalate", IssueStage.RoundsOutOutcome) is { Count: > 0 } sent)
+            {
+                var shown = you.ToString("0%", CultureInfo.InvariantCulture);
+                findings.Add(new Finding(
+                    $"metric:loop_to_you:{l.Critic}:{repo}", Metric,
+                    $"{repo}: {name} send {shown} of issues to Daniel",
+                    $"Of the {issues} issues the {l.Critic} judged in the window, {shown} went to Daniel (escalate, or out of rounds); friction.yml detectors.metrics wants at most {limits.LoopToYouAbove.ToString("0%", CultureInfo.InvariantCulture)}. The escalations below are the evidence: look for what they share.",
+                    1, Ordered(sent)));
             }
         }
 
