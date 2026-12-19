@@ -172,6 +172,10 @@ checkout after `git fetch`. They go into a new private directory from `mktemp -d
 never a fixed name in shared `/tmp`), and the replay runs only if the lists were built: the
 subshell stops at the first error, and only its last line writes the `lists-ok` marker. Each sha is
 taken from the log only if it is 40 hex digits, so nothing else from the log reaches `git`.
+The checkout must have full history: in a shallow clone `git merge-base --is-ancestor` can answer
+"no" (exit 1) because its walk stopped at the shallow boundary, even when the sha does contain
+ADR-086, which would label an *after* run *before*. So the subshell stops when
+`git rev-parse --is-shallow-repository` isn't `false` (run `git fetch --unshallow` first).
 
 ```bash
 A=7f284c08d2f391a62320af1bde8c646e4c87f0c7
@@ -189,7 +193,7 @@ with open(sys.argv[1], "r", encoding="utf-8", errors="replace") as f:
     for line in f:
         try:
             e = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         v = e.get("factory_sha") if isinstance(e, dict) else None
         v = v.strip().lower() if isinstance(v, str) else ""
@@ -199,6 +203,8 @@ print("\n".join(sorted(seen)))
 PY
   : > "$D/after.txt"
   : > "$D/before.txt"
+  # a shallow checkout can't prove that a sha lacks ADR-086: stop rather than call it before
+  test "$(git rev-parse --is-shallow-repository)" = false
   git cat-file -e "$A^{commit}"
   while read -r sha; do
     [ -n "$sha" ] || continue
@@ -355,7 +361,7 @@ with open(a.log, "r", encoding="utf-8", errors="replace") as f:
             continue
         try:
             e = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):   # RecursionError: nested past the decoder's limit
             skipped += 1
             continue
         if not isinstance(e, dict) or ts(e) is None:
@@ -447,8 +453,13 @@ print("totals by kind: " + ", ".join(f"{k} {by_kind[k]}" for k in KINDS))
 print("totals by provenance: " + ", ".join(f"{w} {by_side[w]}" for w in PROVENANCE))
 
 # 5. did loop-ran-out plan_critic escalations come back after ADR-086?
-pc_after = sum(1 for e in mine if inw(e) and is_run(e) and s(e, "stage") == "plan_critic" and side(sha_of(e)) == "after")
-print(f"plan_critic runs in the window with post-ADR-086 provenance: {pc_after}; loop-ran-out plan_critic moves after ADR-086: {loop_after}; "
+#    Only a run that gave the critic's answer counts as ADR-086 having run: StageRunner logs
+#    model and factory_sha with outcome needs_human when the model isn't listed, pi never
+#    started, timed out, failed or gave no valid output; those never reached a verdict.
+ANSWERED = ("done", "escalate")
+pc_after = sum(1 for e in mine if inw(e) and is_run(e) and s(e, "stage") == "plan_critic" and s(e, "outcome") in ANSWERED
+               and side(sha_of(e)) == "after")
+print(f"plan_critic runs in the window that answered with post-ADR-086 provenance: {pc_after}; loop-ran-out plan_critic moves after ADR-086: {loop_after}; "
       f"plan_critic escalations that could be either: {maybe_after}")
 if not verified:
     print("recurrence after ADR-086: undetermined (the window is not #149's)")
@@ -457,9 +468,9 @@ elif loop_after:
 elif maybe_after:
     print(f"recurrence after ADR-086: undetermined ({maybe_after} plan_critic escalation(s) could be a post-ADR-086 loop: provenance or summary missing)")
 elif pc_after == 0:
-    print("recurrence after ADR-086: undetermined (no plan_critic run in the window ran with ADR-086)")
+    print("recurrence after ADR-086: undetermined (no plan_critic run in the window answered with ADR-086)")
 else:
-    print(f"recurrence after ADR-086: none in this window ({pc_after} plan_critic run(s) ran with ADR-086)")
+    print(f"recurrence after ADR-086: none in this window ({pc_after} plan_critic run(s) answered with ADR-086)")
 PY
 ```
 
@@ -486,16 +497,23 @@ What it does, in order:
 6. **One row per `Against` move**: `ts`, issue, stage, outcome, kind, `job_id`, `factory_sha` (or
    `not tied to a run`, or `several: …`), and before/after/unknown. Then totals per kind and per
    before/after/unknown.
-7. **Recurrence after ADR-086.** It counts the window's plan_critic runs with *after* provenance,
+7. **Recurrence after ADR-086.** It counts the window's plan_critic runs with *after* provenance
+   that **answered** (run outcome `done` or `escalate`). A run whose model wasn't listed, whose pi
+   never started, timed out or failed, or that gave no valid output is still logged by
+   `StageRunner` with `model` and `factory_sha` (outcome `needs_human`) and still counts as a run
+   for the four historical counts, but it never reached a verdict, so it is no evidence that the
+   revised critic ran. It also counts
    the loop-ran-out plan_critic moves with *after* provenance, and the plan_critic escalations
    that could still be one: not *before*, and either a loop ran out with *unknown* provenance, or
    no summary (`undecided`), or a pair outside the table (`unclassified`). It says **yes** when a
    confirmed one exists. It says **undetermined** when the window is not verified, when any
-   escalation could still be one, or when no plan_critic run in it has *after* provenance. It
-   says **none** only when the window is verified, plan_critic did run with ADR-086, and every
+   escalation could still be one, or when no plan_critic run in it answered with *after*
+   provenance. It says **none** only when the window is verified, plan_critic answered at least
+   once with ADR-086, and every
    plan_critic escalation in the window is either *before* or a stage's own question.
 
-Unparsable lines, lines that aren't a JSON object, and events without a parsable `ts` are skipped
+Unparsable lines (including a line nested past the JSON decoder's limit, which raises
+`RecursionError`, caught at both decode sites), lines that aren't a JSON object, and events without a parsable `ts` are skipped
 and counted in the printed `skipped lines` total. Events without an `issue` are left out, as
 `MetricLimits` leaves them out. A move whose (stage, actor, outcome) is not in the table above is
 printed as `unclassified`, never guessed.
@@ -504,68 +522,91 @@ To see one event in full: `grep -F '01a28aeb-b438-718c-91f0-d11e53c977ce' ~/.loc
 
 ### How the command was checked
 
-With Python 3.12, against hand-written `events.jsonl` files in a temp dir (for the replay, sha
-files written by hand holding one made-up sha each: `a…a` as after, `b…b` as before; `c…c` is in
-neither; the list builder was checked separately, below). The judge line in every
-log: `id` `judge-149`, `ts` `2026-12-19T05:17:12.3456784Z`, the repo, issue, outcome
-`friction_updated` and reason above. So the window is
-`[2026-12-12T05:17:12.3456784Z, 2026-12-19T05:17:12.3456784Z)`.
+With Python 3.12 and git 2.43, against hand-written `events.jsonl` files in a temp dir. For the
+replay, the sha files were written by hand with one made-up sha each: `a…a` (40 × `a`) as after
+and `b…b` as before; `c…c` is in neither. The list builder was checked separately (below). Every
+log has the same judge line: `id` `judge-149`, `ts` `2026-12-19T05:17:12.3456784Z`, `stage`
+`judge`, `actor` `system`, the repo, issue 149, outcome `friction_updated` and the reason above. So
+the window is `[2026-12-12T05:17:12.3456784Z, 2026-12-19T05:17:12.3456784Z)`. Every other event
+has `repo` `DanielDziubecki/job-radar`. A "run" below is an event with `model` `m`, the stage as
+`stage` and `actor`, the given outcome (`done` if none is given), `factory_sha` and `job_id`. A
+"move" has `to_status` `needs-human`, the same `job_id` as its run, and a `ts` 10 s after it.
 
-**A log shaped like #149** (`baseline`): 19 more active issues (101 … 119, one `refiner` run each,
-sha `b…b`); 30 older `refiner` escalations with summary "It asks: which option?" on 101 … 113,
-each with its run; and #149's 12 evidence events at their minutes (`:30` seconds), each with a run
-in its job (sha `b…b` before 20:50, `a…a` for the two approves), the ten plan_critic escalations
-with a `RoundsOut` summary, the idea_planner one with its own brief, the approves with the
-"asked a question it can't settle alone" sentence.
+**A log shaped like #149** (`baseline`):
+- 19 more active issues: 101 … 119, one `refiner` run each at `2026-12-15T10:00:00Z`, sha `b…b`.
+- 30 older moves: for i = 0 … 29, on issue `101 + i mod 13`, a `refiner` run (outcome `escalate`,
+  sha `b…b`, job `q<i>`) at `2026-12-16T<i mod 24>:00:<i>Z`, and its `refiner`/`escalate` move
+  (id `old<i>`, 0.5 s later) with summary "It asks: which option?".
+- #149's 12 evidence events, with their ids at their minutes and `:30` seconds. Each has a run in
+  its own job at `:20` seconds: sha `b…b` and outcome `escalate` for the ten escalations, sha
+  `a…a` and outcome `done` for the two approves. The nine plan_critic escalations carry the
+  `RoundsOut` summary ("The plan critic still asks for changes after round 2 of 2 (budgets.yml
+  loops.plan_rounds), so the factory stopped the loop. …"). The idea_planner escalation carries
+  its own brief, and the approves carry "The plan critic asked a question it can't settle alone. …".
+
+That gives 21 active issues (101 … 119, 57, 58) and 15 asked ones (101 … 113, 57, 58).
 
 | Log | Printed |
 | --- | --- |
-| `baseline` | active 21, asked 15 (71%), questions 42, count 42, `verified`; the 12 rows classified as in the table above, 9 loop ran out, 1 + 30 stage's own question, 2 required-by-rule; provenance before 40, after 2; "recurrence after ADR-086: none in this window (2 plan_critic run(s) ran with ADR-086)" |
+| `baseline` | active 21, asked 15 (71%), questions 42, count 42, `verified`; the 12 rows classified as in the table above; totals required-by-rule 2, loop ran out 9, stage's own question 31 (30 + 1); provenance before 40, after 2; "plan_critic runs in the window that answered with post-ADR-086 provenance: 2"; "recurrence after ADR-086: none in this window (2 plan_critic run(s) answered with ADR-086)" |
 | the judge line removed | "the judge event could not be found: 0 events match …" |
 | a second judge line at `05:17:59Z` | "… 2 events match …" |
 | a second judge line at `05:18:00Z` (another minute) | as `baseline`: ignored |
-| `partial`: the judge kept, 11 older moves removed | questions 31, count 31, `NOT VERIFIED: questions 31, #149 shows 42; count 31, #149 shows 42`; "recurrence after ADR-086: undetermined (the window is not #149's)" |
-| every `a…a` run rewritten as `b…b` | `verified`, after 0; "recurrence after ADR-086: undetermined (no plan_critic run in the window ran with ADR-086)" |
+| `partial`: the judge kept, moves `old0` … `old10` removed | active 21, asked 15, questions 31, count 31, `NOT VERIFIED: questions 31, #149 shows 42; count 31, #149 shows 42`; "recurrence after ADR-086: undetermined (the window is not #149's)" |
+| every `a…a` run rewritten as `b…b` | `verified`, provenance after 0; "recurrence after ADR-086: undetermined (no plan_critic run in the window answered with ADR-086)" |
+| `failedstart`: as the previous row, plus one plan_critic run on #57 at `2026-12-18T22:00:00Z` with sha `a…a` and outcome `needs_human` (pi never started), no move | `verified`; "… answered with post-ADR-086 provenance: 0"; "recurrence after ADR-086: undetermined (no plan_critic run in the window answered with ADR-086)". The previous revision of this command printed "none in this window (1 plan_critic run(s) ran with ADR-086)" here |
 | `mixed`: the run behind the 20:29 loop-ran-out move removed, every other run kept | still `verified` (same counts, same 12 ids); provenance before 39, after 2, unknown 1; "recurrence after ADR-086: undetermined (1 plan_critic escalation(s) could be a post-ADR-086 loop: provenance or summary missing)", not "none" |
-| `nosummary`: the 20:29 move without a `summary` and with a `job_id` that has no run | `verified`; loop ran out 8, undecided 1; the same "undetermined (1 …)" line |
+| `nosummary`: the 20:29 move without a `summary` and with `job_id` `nojob`, which has no run | `verified`; loop ran out 8, undecided 1; the same "undetermined (1 …)" line |
+| `deep`: `baseline` plus one line of 100 000 `[` then 100 000 `]` | `skipped lines: 1`, otherwise as `baseline`. The previous revision stopped with `RecursionError` |
 
-**The commit lists**, checked in a throwaway git repository with `origin/main` = pre → ADR → post,
-a branch `side` = ADR → off-main-desc, and a branch `old` = pre → off-main-no-ADR, and a log whose
-`factory_sha`s are those five commits, a sha the repository doesn't have, a non-hex string with a
-`$(…)` in it, and a broken line. `after.txt` held ADR, post and off-main-desc (the descendant
-off `main` is *after*); `before.txt` held only pre; off-main-no-ADR, the missing sha and the
-non-hex string were in neither (unknown), and nothing in the non-hex string ran. The directory was
-mode 0700. With `A` set to a commit the repository doesn't have, the subshell stopped at
-`git cat-file`, `lists-ok` was not written, and the replay line didn't run.
+**The commit lists**, checked in throwaway git repositories:
+- **Full history.** `origin/main` = pre → ADR → post, a branch `side` = ADR → off-main-desc, and a
+  branch `old` = pre → off-main-no-ADR. The log's `factory_sha`s were those five commits, a sha the
+  repository doesn't have, a non-hex string with a `$(…)` in it, and a broken line. `after.txt` held
+  ADR, post and off-main-desc (the descendant off `main` is *after*). `before.txt` held only pre.
+  off-main-no-ADR, the missing sha and the non-hex string were in neither (unknown), and nothing in
+  the non-hex string ran. The directory was mode 0700. With `A` set to a commit the repository
+  doesn't have, the subshell stopped at `git cat-file`, `lists-ok` was not written, and the replay
+  line didn't run.
+- **Shallow history.** A repository with `main` = pre → ADR → mid → post, cloned with
+  `git clone --depth=1` and then `git fetch --depth=1 origin tag adr`. Both the ADR and post
+  objects are present, but `git merge-base --is-ancestor ADR post` exits 1 because the shallow
+  boundary hides the path. A log with post's sha: the previous revision wrote post into
+  `before.txt` and `lists-ok`. This one stops at the `--is-shallow-repository` test, writes neither
+  list and no `lists-ok`, so the replay doesn't run. A full clone of the same repository puts post
+  in `after.txt`.
 
-**The coverage log** (one case per line; issues are job-radar's):
+**The coverage log**, one case per row. All issues are job-radar's. "T" is `2026-12-15T10:00:00Z`,
+"lo" is now − 7 days (`2026-12-12T05:17:12.3456784Z`), and "± 1 tick" changes the 7th fractional
+digit. Moves without a stated `job_id` have none.
 
-| Event | Expected row or effect |
+| Events | Expected row or effect |
 | --- | --- |
-| #1: a plan_critic run (`a…a`) and an escalate "It asks: keep or cut?" in its job | stage's own question, after |
-| #1: a plan_critic run (`b…b`) and an escalate with the `RoundsOut` summary, same stage, actor and outcome | loop ran out, before |
-| #2: a refiner run (`c…c`) and an escalate without a summary | undecided, unknown (sha in neither list) |
-| #3: a plan_critic run and an `approve` whose summary is the "asked a question" sentence | required-by-rule |
-| #4: a ux_designer run and a `done` move | required-by-rule |
-| #4: `status_repair`/`system`/`status_restored`, no `job_id` | status repair, `not tied to a run`, unknown |
-| #4: a `merge_gate` `attention` hold, no `to_status` | no row |
-| #5: `deploy`/`system`/`rollback_failed` with a `job_id` that has no run; #5 has no run at all | system stop, `not tied to a run`; counted in `Against`, not in questions |
-| #6: a `crashed` event (no model) and a `developer`/`system`/`checks_failed` without `job_id` | #6 active; system stop, `not tied to a run` |
-| #7: an `issue_chat` turn with a model, then a refiner escalate | #7 not active (a chat is not a run): counted in `Against`, not in questions |
-| #8: run and move at exactly now − 7 days | inside |
-| #9: run and move one tick before now − 7 days | outside |
-| #10: a run one tick after now − 7 days | #10 active, no move |
-| #11: run and move at exactly now | outside |
-| #12: run and a move by actor `human` one tick before now | inside, `unclassified` |
-| #13: two runs in one job with `a…a` and `b…b` | `several: …`, unknown |
-| #16: a run one tick after now | outside |
-| an event without `ts`, the line `not json at all`, the line `[1,2]` | skipped lines: 3 |
-| a move without `issue` | left out |
-| a tick wait with a model | left out (not a run) |
+| #1: a plan_critic run (`a…a`, job `j1a`, outcome `escalate`) at T, and a plan_critic/`escalate` move in `j1a` with summary "It asks: keep or cut?" | stage's own question, after |
+| #1: a plan_critic run (`b…b`, job `j1b`, outcome `escalate`) at T, and a plan_critic/`escalate` move in `j1b` with the `RoundsOut` summary (same stage, actor and outcome) | loop ran out, before |
+| #2: a refiner run (`c…c`, job `j2`, outcome `escalate`) at T, and a refiner/`escalate` move in `j2` without a summary | undecided, unknown (sha in neither list) |
+| #3: a plan_critic run (`a…a`, job `j3`) at T, and a plan_critic/`approve` move in `j3` with summary "The plan critic asked a question it can't settle alone." | required-by-rule, after |
+| #4: a ux_designer run (`a…a`, job `j4`) at T, and a ux_designer/`done` move in `j4` | required-by-rule, after |
+| #4: a `status_repair`/`system`/`status_restored` move at T | status repair, `not tied to a run`, unknown |
+| #4: a `merge_gate`/`system`/`attention` event at T, no `to_status` | no row |
+| #5: a `deploy`/`system`/`rollback_failed` move at T with `job_id` `j5`, which has no run; #5 has no run at all | system stop, `not tied to a run`; counted in `Against`, not in questions |
+| #6: a `developer` event with outcome `crashed` and no model at T, and a `developer`/`system`/`checks_failed` move | #6 active; system stop, `not tied to a run` |
+| #7: an `issue_chat` event with a model at T, and a refiner/`escalate` move with summary "It asks: scope?" | #7 not active (a chat is not a run): stage's own question, counted in `Against`, not in questions |
+| #8: a refiner run (`a…a`, `escalate`) and its move ("It asks: a?"), both at lo | inside: stage's own question, after |
+| #9: a refiner run and move, both at lo − 1 tick | outside |
+| #10: a refiner run (`a…a`) at lo + 1 tick | #10 active, no move |
+| #11: a refiner run and move, both at now | outside |
+| #12: a refiner run (`a…a`, job `j12`) and a refiner/`escalate` move by actor `human` in `j12`, both at now − 1 tick | inside, `unclassified`, after |
+| #13: two plan_critic runs in job `j13` at T, shas `a…a` and `b…b`, and a plan_critic/`escalate` move in `j13` with summary "It asks: order?" | stage's own question, `several: a…a,b…b`, unknown |
+| #16: a refiner run at now + 1 tick | outside |
+| a move on #14 without `ts`; the line `not json at all`; the line `[1,2]`; a line of 100 000 `[` then 100 000 `]` | skipped lines: 4 |
+| a refiner/`escalate` move at T without `issue` | left out |
+| #15: a `tick`/`waits` event with a model at T | left out (not a run) |
 
-It printed: active 9 (#1, 2, 3, 4, 6, 8, 10, 12, 13), asked 8 (89%), questions 10, count 12, the
-`NOT VERIFIED` line, and the totals "required-by-rule 2, loop ran out 1, stage's own question 4,
-system stop 2, status repair 1, undecided 1, unclassified 1" and "before 1, after 5, unknown 6".
+It printed: active 9 (#1, 2, 3, 4, 6, 8, 10, 12, 13), asked 8 (all but #10: 89%), questions 10,
+count 12 (the extra two are #5 and #7), the `NOT VERIFIED` line, `skipped lines: 4`, and the
+totals "required-by-rule 2, loop ran out 1, stage's own question 4, system stop 2, status repair 1,
+undecided 1, unclassified 1" and "before 1, after 5, unknown 6".
 
 ## Findings
 
