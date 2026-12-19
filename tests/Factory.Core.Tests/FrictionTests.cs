@@ -941,6 +941,32 @@ public sealed class FrictionReportTests
     }
 
     [Fact]
+    public void A_loop_with_many_rounds_or_many_hand_offs_is_a_finding_with_the_critics_verdicts()
+    {
+        // ADR-096: three PRs, reviewed 3, 3 and 2 times; one ended with Daniel
+        var events = new List<JsonObject>
+        {
+            M(30, 1, "reviewer", "changes"), M(29, 1, "reviewer", "changes"), M(28, 1, "reviewer", "approve"),
+            M(27, 2, "reviewer", "changes"), M(26, 2, "reviewer", "changes"), M(25, 2, "reviewer", "escalate", to: "needs-human"),
+            M(24, 3, "reviewer", "changes"), M(23, 3, "reviewer", "approve"),
+        };
+        var limits = new MetricLimitsConfig { MinSample = 3, LoopRoundsAtLeast = 3, LoopToYouAbove = 0.3 };
+
+        var findings = Detectors.MetricLimits(events, limits, MetricNow - TimeSpan.FromDays(7), MetricNow);
+
+        var rounds = Assert.Single(findings, f => f.Fingerprint == "metric:loop_rounds:reviewer:o/shop");
+        Assert.Equal("o/shop: developer and reviewer take 3 rounds per issue", rounds.Title);
+        Assert.Equal(6, rounds.Evidence.Count);   // every verdict that wasn't an approval
+        var you = Assert.Single(findings, f => f.Fingerprint == "metric:loop_to_you:reviewer:o/shop");
+        Assert.Equal("o/shop: developer and reviewer send 33% of issues to Daniel", you.Title);
+        Assert.Equal("escalate", Assert.Single(you.Evidence).Outcome);
+
+        Assert.Empty(Detectors.MetricLimits(events, limits, MetricNow - TimeSpan.FromDays(7), MetricNow - TimeSpan.FromDays(6)));   // nothing in that window
+        Assert.DoesNotContain(Detectors.MetricLimits(events, new MetricLimitsConfig { MinSample = 4, LoopToYouAbove = 0.3 }, MetricNow - TimeSpan.FromDays(7), MetricNow),
+            f => f.Fingerprint.StartsWith("metric:loop", StringComparison.Ordinal));   // rounds off, and too few issues for the share
+    }
+
+    [Fact]
     public void Too_few_items_or_a_limit_of_zero_is_no_finding()
     {
         Assert.Empty(Detectors.MetricLimits(MetricStory(), Limits(minSample: 4), MetricNow - TimeSpan.FromDays(7), MetricNow));

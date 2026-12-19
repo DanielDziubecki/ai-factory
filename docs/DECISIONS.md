@@ -2664,3 +2664,26 @@ Consequences: the loop to fix first is the one with the most rounds and the most
 Daniel. On the first week of data, that was idea_planner and plan_critic (30 rounds on one idea)
 and developer and reviewer (median 3, 64% ended with Daniel). Chats count in the role split but
 not in the loops.
+
+## ADR-096 The judge holds each author–critic loop to a limit — amends ADR-084
+
+Status: accepted (2026-12-19)
+
+Context: ADR-095 shows each author–critic loop's rounds and hand-offs to Daniel on the panel, but
+the daily judge (ADR-084) checks only the older shares, so a loop that goes round and round is
+caught only if Daniel reads the charts.
+
+Decision: friction.yml `detectors.metrics` gains `loop_rounds_at_least` (3) and
+`loop_to_you_above` (0.4). For each product and loop (`Metrics.Pairs`), the judge files a finding:
+- when the critic's median verdicts per issue in the window reach `loop_rounds_at_least`, on any
+  number of issues, since one idea planned 30 times is waste enough; the evidence is every verdict
+  that asked for more;
+- when the share of the loop's issues that went to Daniel (escalate, or out of rounds) is above
+  `loop_to_you_above`, on at least `min_sample` issues; the evidence is those escalations.
+
+Fingerprints are `metric:loop_rounds:<critic>:<repo>` and `metric:loop_to_you:<critic>:<repo>`. As
+with the other findings, factory-ops proposes a fix as a draft PR. A limit of 0 turns its check off.
+
+Consequences: on the week of data behind ADR-095, the judge would flag developer and reviewer for
+both limits and idea_planner and plan_critic for rounds. The rounds check has no minimum sample, so
+a single long loop is reported.
