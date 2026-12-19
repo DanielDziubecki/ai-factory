@@ -144,6 +144,24 @@ public sealed class InboxTests : IDisposable
         Assert.False(InboxBriefWriter.Fresh(failed, key, Now + InboxBriefWriter.RetryAfter));
     }
 
+    [Fact]
+    public void A_brief_serves_the_same_issues_while_their_sentences_settle()
+    {
+        // ADR-093: a new wait's summary arrives moments after the wait; 74 briefs a day came from that alone
+        var issues = InboxWaits.Issues(Two);
+        var settled = new[] { Wait("shop", 7, summary: "Now the reviewer asks."), Two[1] };
+        var stored = new InboxBriefRecord { Key = InboxWaits.Key(Two), Issues = issues, Ts = Now.AddMinutes(-10) };
+
+        Assert.Equal(issues, InboxWaits.Issues(settled));                                   // the sentences aren't part of it
+        Assert.NotEqual(issues, InboxWaits.Issues([.. Two, Wait("shop", 8)]));              // a new wait is
+        Assert.NotEqual(issues, InboxWaits.Issues([Wait("shop", 7, "merge"), Two[1]]));     // and another kind
+        Assert.True(InboxBriefWriter.Fresh(stored, InboxWaits.Key(settled), Now, InboxWaits.Issues(settled)));
+        Assert.False(InboxBriefWriter.Fresh(stored, InboxWaits.Key(settled), Now + InboxBriefWriter.Settle, InboxWaits.Issues(settled)));
+        Assert.False(InboxBriefWriter.Fresh(stored with { Error = "pi exited 1" }, InboxWaits.Key(settled), Now, InboxWaits.Issues(settled)));
+        Assert.False(InboxBriefWriter.Fresh(stored with { Issues = null }, InboxWaits.Key(settled), Now, InboxWaits.Issues(settled)));   // an older file
+        Assert.True(InboxBriefView.Of(stored, InboxWaits.Key(settled), 2, writing: false, current: true)!.Current);
+    }
+
     // ---- the brief's answer
 
     [Fact]

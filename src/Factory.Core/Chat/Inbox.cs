@@ -96,6 +96,17 @@ public static class InboxWaits
     /// The brief's cache key: a hash over every wait's product, issue, kind, title, summary and commands, in a
     /// fixed order. The page's order and its refreshes don't change it; a new, gone or changed wait does.
     /// </summary>
+    /// <summary>
+    /// Which issues wait and for what, without their sentences: a brief written for the same issues still serves while
+    /// their summaries settle (<see cref="InboxBriefWriter.Settle"/>, ADR-093).
+    /// </summary>
+    public static string Issues(IEnumerable<InboxWait> waits)
+    {
+        ArgumentNullException.ThrowIfNull(waits);
+        var all = waits.OrderBy(w => w.Product, StringComparer.Ordinal).ThenBy(w => w.Issue).Select(w => $"{w.Product}\0{Inbox.Num(w.Issue)}\0{w.Kind}");
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', all))));
+    }
+
     public static string Key(IEnumerable<InboxWait> waits)
     {
         ArgumentNullException.ThrowIfNull(waits);

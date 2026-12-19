@@ -285,7 +285,7 @@ public sealed class MultiProductTests : IDisposable
 
         Assert.Equal([("shop", "refiner"), ("", Tick.Ui), ("job-radar", "refiner")], view.Events.Select(e => (e.Product, e.Stage)));
         Assert.Equal("you paused the factory (UI)", view.Events[1].Text);
-        Assert.Equal(2, view.Health.RunsToday);
+        Assert.Equal(3, view.Health.RunsToday);   // ADR-093: every run counts toward the daily limit, an unregistered repo's too
         Assert.Equal(0.75, view.Health.CostToday, 6);
     }
 

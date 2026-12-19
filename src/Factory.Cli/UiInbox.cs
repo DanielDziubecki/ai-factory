@@ -103,16 +103,18 @@ internal sealed class UiInbox
     public InboxBriefView? Brief(IReadOnlyList<InboxWait> waits)
     {
         var key = InboxWaits.Key(waits);
+        var issues = InboxWaits.Issues(waits);
         lock (_briefLock)
         {
             var writing = _writing is { IsCompleted: false };
-            if (!writing && !InboxBriefWriter.Fresh(_brief, key, DateTimeOffset.UtcNow))
+            var fresh = InboxBriefWriter.Fresh(_brief, key, DateTimeOffset.UtcNow, issues);
+            if (!writing && !fresh)
             {
                 _writing = Task.Run(() => WriteBriefAsync(waits));
                 writing = true;
             }
 
-            return InboxBriefView.Of(_brief, key, waits.Count, writing);
+            return InboxBriefView.Of(_brief, key, waits.Count, writing, current: fresh && _brief?.Error is null);
         }
     }
 
@@ -139,7 +141,7 @@ internal sealed class UiInbox
             // the page keeps the last brief; the next view tries again after the retry pause
             lock (_briefLock)
             {
-                _brief = new InboxBriefRecord { Key = InboxWaits.Key(waits), Ts = DateTimeOffset.UtcNow, Waits = waits.Count, Error = "the brief stopped: " + ChatTurnCut(ex.Message) };
+                _brief = new InboxBriefRecord { Key = InboxWaits.Key(waits), Issues = InboxWaits.Issues(waits), Ts = DateTimeOffset.UtcNow, Waits = waits.Count, Error = "the brief stopped: " + ChatTurnCut(ex.Message) };
             }
         }
     }
