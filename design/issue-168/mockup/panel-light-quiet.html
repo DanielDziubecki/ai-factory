@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>factory · panel, light, paused, nothing waits, new idea</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="panel.css">
+</head>
+<body class="theme-light">
+<header class="top">
+  <div class="top-id">
+    <div class="brand"><span class="mark" aria-hidden="true"></span>factory <span id="repo"></span></div>
+    <span id="pill" class="pill paused">paused</span>
+    <span id="conn" class="conn" title="updated 09:14:40">● live</span>
+  </div>
+  <div class="top-do">
+    <label class="products"><span class="sr">product</span> <select id="product-filter" aria-label="Show one product or all of them"><option>all products (2)</option></select></label>
+    <button id="idea-open" type="button" class="big draft-open">New idea</button>
+    <button id="pause" type="button" class="big">Resume factory</button>
+  </div>
+</header>
+<main>
+  <section id="status" class="status paused" aria-live="polite">
+    <div class="kicker">Sat 19 Dec · 09:14</div>
+    <div id="headline" class="headline">Paused. Nothing waits for you.</div>
+    <ul id="idle-why" class="notes idle-why"><li class="lead">The factory is paused since 08:02, so the three free slots stay free.</li></ul>
+    <div id="stats" class="stats">
+      <span>runs today <b>4/40</b></span>
+      <span>spent today <b>$1.12</b></span>
+      <span>open PRs <b>0</b></span>
+      <span>GitHub read <b>40 s ago</b></span>
+    </div>
+  </section>
+
+  <section id="idea" class="card idea" aria-label="A new idea">
+    <form id="idea-form" class="idea-form">
+      <h2>New idea</h2>
+      <label id="idea-product-row">product <select id="idea-product"><option>job-radar</option><option>factory-self</option></select></label>
+      <label>title <input id="idea-title" type="text" maxlength="120" autocomplete="off" placeholder="What should the product do?"></label>
+      <label>description <textarea id="idea-description" rows="4" maxlength="8000" placeholder="Why, for whom, what done looks like. The planner reads exactly this."></textarea></label>
+      <div class="idea-do">
+        <button id="idea-send" type="submit" class="primary big">Open the idea</button>
+        <button id="idea-draft" type="button" class="big draft-open">💬 Back to the AI draft</button>
+        <button id="idea-cancel" type="button" class="big">Cancel</button>
+      </div>
+    </form>
+  </section>
+
+  <div class="duo">
+    <section class="you-tray quiet" aria-labelledby="you-h">
+      <div class="sec-head">
+        <h2 id="you-h">Waits for you <span id="you-count" class="count">0</span></h2>
+        <button id="inbox-open" type="button" class="inbox-open" hidden>📥 Inbox</button>
+      </div>
+      <div id="you" class="cards"><div class="empty">Nothing waits for you. The factory tells you when something does.</div></div>
+    </section>
+    <section class="agents-col" aria-labelledby="agents-h">
+      <div class="sec-head"><h2 id="agents-h">Agents now <span id="agents-count" class="count">0</span></h2></div>
+      <div id="agents" class="cards"><div class="empty">No agent is running.</div></div>
+    </section>
+  </div>
+
+  <section aria-labelledby="board-h">
+    <div class="sec-head"><h2 id="board-h">Tickets by stage <span id="tickets-count" class="count">2</span></h2></div>
+    <div id="board" class="board">
+      <details class="col" open><summary>status:planned <span class="count">2</span></summary>
+        <div class="col-body">
+          <div class="ticket due">
+            <div class="title"><span class="badge due">next round</span> <a href="#issue-71">#71</a> Group offers from the same company under one heading in the digest</div>
+            <div class="line k">the refiner takes it when the factory resumes</div>
+            <div class="actions"><button type="button">↻ Run now</button><button type="button" class="talk small">Talk it through</button></div>
+          </div>
+          <div class="ticket waiting">
+            <div class="title"><span class="badge waiting">waiting</span> <a href="#issue-140">#140</a> Show the provider's name next to each stage's cost</div>
+            <div class="line k">waits for a free slot</div>
+            <div class="actions"><button type="button" class="talk small">Talk it through</button></div>
+          </div>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <details id="recent-box" class="box" open>
+    <summary><h2>Recent runs</h2> <span id="recent-sum" class="muted">2, newest first</span></summary>
+    <div id="recent" class="runs">
+      <details class="run"><summary><span class="ts">07:58</span><strong>#71 planner</strong><span class="meta">done · 3 min · $0.21</span></summary></details>
+      <details class="run"><summary><span class="ts">07:40</span><strong>#140 refiner</strong><span class="meta warn">cut off · 12 min · $0.64</span></summary></details>
+    </div>
+  </details>
+
+  <details id="logs-box" class="box logs" open>
+    <summary><h2>Logs</h2> <span class="muted">events and tick.log, newest first</span></summary>
+    <div class="logbar">
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab" data-tab="events" role="tab" aria-selected="false">Events</button>
+        <button type="button" class="tab active" data-tab="tick" role="tab" aria-selected="true">tick.log</button>
+      </div>
+      <label>issue <select id="issue-filter"><option value="">all</option></select></label>
+    </div>
+    <div id="log" class="log">
+      <div class="ev"><span class="ts">08:02</span><span class="what">factory paused from the panel</span></div>
+    </div>
+  </details>
+
+  <div class="pair">
+    <details id="friction-box" class="box"><summary><h2>The factory's own friction</h2> <span id="friction-sum" class="muted">none this week</span></summary><div id="friction" class="runs"></div></details>
+    <details id="health-box" class="box"><summary><h2>Health and spend</h2> <span id="health-sum" class="muted">0 crashes · 0 failed runs in 24h</span></summary><div id="health" class="health"></div></details>
+  </div>
+</main>
+</body>
+</html>
