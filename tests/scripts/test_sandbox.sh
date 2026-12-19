@@ -260,3 +260,12 @@ t_provision_unlocked() {
     grep -q '/dev/tcp/github.com/443' "$FIX/calls" && ! grep -qE '^(systemctl|proxy_inside|selftest)' "$FIX/calls"
 }
 check "provision on an open network connects directly and leaves the proxy alone" t_provision_unlocked
+
+# Docker's start limit is cleared before each restart, and a Docker that stays down fails loudly
+t_docker_restart() {
+    local up down
+    up="$(sb eval 'systemctl() { echo "$*"; }; eval "$DOCKER_RESTART"; echo "rc=$?"' | tr '\n' '|')"
+    down="$(sb eval 'systemctl() { echo "$*"; [ "$1" != is-active ]; }; eval "$DOCKER_RESTART"; echo "rc=$?"' | tail -n 1)"
+    [ "$up" = "reset-failed docker.service docker.socket|restart docker|is-active --quiet docker|rc=0|" ] && [ "$down" = "rc=1" ]
+}
+check "Docker's start limit is cleared before a restart, and one that stays down fails" t_docker_restart
