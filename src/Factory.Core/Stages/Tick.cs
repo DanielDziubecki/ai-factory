@@ -101,6 +101,13 @@ public sealed record TickState(IReadOnlyDictionary<int, string> Running, IReadOn
     /// </summary>
     public IReadOnlyList<string> Others { get; init; } = [];
 
+    /// <summary>
+    /// Stages that run outside this tick, on any product: another process holds their issue lock, such
+    /// as the tick before a pull, which finishes its stages after letting this one start (ADR-089).
+    /// They take slots of <c>tick_parallel</c> like this tick's own.
+    /// </summary>
+    public int ElsewhereRunning { get; init; }
+
     /// <summary>A tick that runs nothing yet, with no cap but the roles' own <c>tick_max</c>.</summary>
     public static TickState Idle { get; } = new(new Dictionary<int, string>(), new Dictionary<int, string>(), int.MaxValue);
 }
@@ -422,7 +429,7 @@ public static class Tick
     {
         int? MaxOf(string? role) => role is null ? null : models.Roles[role].TickMax;
         var perRole = state.Running.Values.Concat(state.Others).GroupBy(r => r, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
-        var free = Math.Max(0, state.Parallel - state.Running.Count - state.Others.Count);
+        var free = Math.Max(0, state.Parallel - state.Running.Count - state.Others.Count - state.ElsewhereRunning);
         var ordered = steps.Where(s => s.Role is not null && MaxOf(s.Role) is null)
             .Concat(steps.Where(s => MaxOf(s.Role) is not null))
             .ToList();
@@ -494,6 +501,33 @@ public static class IssueLock
 
     /// <summary>The held lock, or null when another run holds it.</summary>
     public static IDisposable? TryTake(string dir, string repo, int issue) => TickLock.TryAcquire(PathFor(dir, repo, issue));
+
+    /// <summary>How many issue locks, on every repository, someone holds now, leaving out the given lock files (this tick's own runs).</summary>
+    public static int HeldCount(string dir, IReadOnlySet<string> except)
+    {
+        ArgumentNullException.ThrowIfNull(except);
+        if (!Directory.Exists(dir))
+        {
+            return 0;
+        }
+
+        var held = 0;
+        foreach (var file in Directory.EnumerateFiles(dir, "*" + Suffix))
+        {
+            if (except.Contains(Path.GetFullPath(file)))
+            {
+                continue;
+            }
+
+            using var probe = TickLock.TryAcquire(file);
+            if (probe is null)
+            {
+                held++;
+            }
+        }
+
+        return held;
+    }
 
     /// <summary>The issues of a repository whose lock someone holds now, leaving out the given ones.</summary>
     public static IReadOnlySet<int> Held(string dir, string repo, IReadOnlySet<int> except)
