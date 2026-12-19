@@ -231,7 +231,13 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
         {
             if (only?.Contains(i) != false)
             {
-                inputs.Add(new(CommentSource(repo, issue, i, c.Author, c.Body, Trusted(c.Author)), c.Body, Trusted(c.Author)));
+                var source = CommentSource(repo, issue, i, c.Author, c.Body, Trusted(c.Author));
+                if (Trusted(c.Author) && Applied(c, snapshot.Comments.Skip(i), Trusted))
+                {
+                    source += ": " + AppliedCommandSource;
+                }
+
+                inputs.Add(new(source, c.Body, Trusted(c.Author)));
             }
 
             i++;
@@ -253,6 +259,29 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
         return trusted && body.TrimStart().StartsWith(Commands.PanelDecision.Heading, StringComparison.Ordinal)
             ? source + ": " + PanelDecisionSource
             : source;
+    }
+
+    /// <summary>
+    /// What the source line of a command says once the factory applied it (ADR-090): the command
+    /// handler checked its author against FACTORY_HUMANS and acted on it; the prompts name it.
+    /// </summary>
+    public const string AppliedCommandSource = "Daniel's command, which the factory applied";
+
+    /// <summary>
+    /// Whether a comment is a command (`/answer`, `/pick`, `/approve` …) that the factory applied: a later
+    /// comment by an account with write access says "Applied /name from its author". Only the command
+    /// handler writes that, after checking the author against FACTORY_HUMANS.
+    /// </summary>
+    private static bool Applied(IssueComment comment, IEnumerable<IssueComment> later, Func<string, bool> trusted)
+    {
+        var body = comment.Body.TrimStart();
+        if (!body.StartsWith('/') || body.Split(' ', '\n', '\r')[0] is not { Length: > 1 } name)
+        {
+            return false;
+        }
+
+        var applied = $"Applied {name} from {comment.Author}";
+        return later.Any(c => trusted(c.Author) && c.Body.TrimStart().StartsWith(applied, StringComparison.Ordinal));
     }
 
     /// <summary>What a panel decision's source line says; the prompts name it (factory/prompts/_common.md).</summary>
