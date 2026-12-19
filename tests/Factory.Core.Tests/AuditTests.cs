@@ -378,6 +378,22 @@ public sealed class AuditTests : IDisposable
     }
 
     [Fact]
+    public void An_answer_from_daniel_lets_an_issue_run_again_in_the_same_tick()
+    {
+        // ADR-088: #5 ran the refiner in this tick, escalated, and Daniel's /answer put it back to refining
+        var log = new EventLog(EventsPath);
+        log.Append(Event(issue: 5, stage: "refiner", outcome: "escalate"));
+        log.Append(Event(issue: 5, stage: Tick.CommandStage, outcome: "answer", model: null));
+        log.Append(Event(issue: 6, stage: "refiner", outcome: "escalate"));
+        var state = new TickState(new Dictionary<int, string>(), new Dictionary<int, string> { [5] = "refining", [6] = "refining" }, 4);
+
+        var steps = Plan(state, Issue(5, "status:refining"), Issue(6, "status:refining"));
+
+        Assert.Contains(steps, s => s.Issue == 5 && s.Role == "refiner");   // new input from Daniel: runs now
+        Assert.Contains(steps, s => s.Issue == 6 && s.Role is null && s.Passing);   // its own run left it there: waits for the next tick
+    }
+
+    [Fact]
     public void Each_issue_and_repo_has_its_own_journal()
     {
         var log = new EventLog(EventsPath);
