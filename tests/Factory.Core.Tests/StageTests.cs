@@ -303,6 +303,9 @@ public sealed class StageTests : IDisposable
         /// <summary>Pi's stdout for the first call only, e.g. a provider's usage limit before its fallback answers.</summary>
         public string? FirstStdout { get; init; }
 
+        /// <summary>How many first calls get <see cref="FirstStdout"/>.</summary>
+        public int FirstCalls { get; init; } = 1;
+
         /// <summary>Throws as Process.Start does when Linux refuses the command line (E2BIG).</summary>
         public bool CantStart { get; init; }
 
@@ -328,7 +331,7 @@ public sealed class StageTests : IDisposable
                     stopReason = "stop",
                 },
             });
-            return Task.FromResult(new AgentResult(TimeOut ? 124 : 0, (Calls.Count == 1 ? FirstStdout : null) ?? Stdout ?? line + "\n", "", TimeOut, TimeSpan.FromSeconds(3)));
+            return Task.FromResult(new AgentResult(TimeOut ? 124 : 0, (Calls.Count <= FirstCalls ? FirstStdout : null) ?? Stdout ?? line + "\n", "", TimeOut, TimeSpan.FromSeconds(3)));
         }
 
         public List<IReadOnlyList<string>> ListCalls { get; } = [];
@@ -732,7 +735,7 @@ public sealed class StageTests : IDisposable
             .Replace("  planner:       {provider: claude,", "  planner:       {provider: codex, ", StringComparison.Ordinal);
         if (fallback is null)
         {
-            yaml = yaml.Replace("    fallback: claude ", "    # no fallback ", StringComparison.Ordinal);
+            yaml = yaml.Replace("    fallback: [qwen, claude] ", "    # no fallback ", StringComparison.Ordinal);
         }
 
         return ModelsConfig.Parse(yaml);
@@ -773,6 +776,36 @@ public sealed class StageTests : IDisposable
     }
 
     [Fact]
+    public async Task With_qwen_logged_in_the_limit_goes_to_qwen_and_its_limit_on_to_claude()
+    {
+        // ADR-100
+        const string Listed = "claude-code claude-opus-5-5\nopenai-codex gpt-6.2-sol\nqwen-token-plan-individual qwen4-max";
+        var qwen = new FakeRunner(ValidPlan) { FirstStdout = UsageLimit(), Models = Listed };
+        var result = await Runner(qwen, PlannerOnCodex()).Runner.RunAsync(Planner(), CancellationToken.None);
+        Assert.Equal(StageOutcome.Done, result.Outcome);
+        Assert.Equal(("openai-codex", "qwen"), (result.FallbackFrom, result.FallbackTo));
+        Assert.Contains("qwen-token-plan-individual/qwen4-max", qwen.Calls[1].PiArguments);
+
+        var both = new FakeRunner(ValidPlan) { FirstStdout = UsageLimit(), FirstCalls = 2, Models = Listed };
+        var (runner, events) = Runner(both, PlannerOnCodex());
+        var on = await runner.RunAsync(Planner(), CancellationToken.None);
+        Assert.Equal(StageOutcome.Done, on.Outcome);
+        Assert.Equal(3, both.Calls.Count);
+        Assert.Contains("claude-code/claude-opus-5-5", both.Calls[2].PiArguments);
+        Assert.Equal(("openai-codex", "claude"), (on.FallbackFrom, on.FallbackTo));
+        Assert.Equal("openai-codex", JsonNode.Parse(File.ReadAllLines(events.Path).Last())!["fallback_from"]!.GetValue<string>());   // the limit that started it
+    }
+
+    [Fact]
+    public async Task Without_a_qwen_login_its_fallback_is_skipped_for_claude()
+    {
+        var fake = new FakeRunner(ValidPlan) { FirstStdout = UsageLimit() };   // the sandbox lists no qwen model
+        var result = await Runner(fake, PlannerOnCodex()).Runner.RunAsync(Planner(), CancellationToken.None);
+        Assert.Equal(("openai-codex", "claude"), (result.FallbackFrom, result.FallbackTo));
+        Assert.Equal(2, fake.Calls.Count);
+    }
+
+    [Fact]
     public async Task The_fallback_hitting_its_limit_too_stops_the_run()
     {
         var fake = new FakeRunner(ValidPlan) { Stdout = UsageLimit() };
@@ -793,10 +826,10 @@ public sealed class StageTests : IDisposable
     public void A_fallback_must_be_another_provider_without_one_of_its_own(string fallback, string why)
     {
         var yaml = File.ReadAllText(Path.Combine(Paths.Config, "models.yml")).Replace("\r\n", "\n", StringComparison.Ordinal)
-            .Replace("    fallback: claude ", $"    fallback: {fallback} ", StringComparison.Ordinal);
+            .Replace("    fallback: [qwen, claude] ", $"    fallback: [{fallback}] ", StringComparison.Ordinal);
         if (why == "chain")
         {
-            yaml = yaml.Replace("    model: claude-opus-5-5 ", "    fallback: codex\n    model: claude-opus-5-5 ", StringComparison.Ordinal);
+            yaml = yaml.Replace("    model: claude-opus-5-5 ", "    fallback: [codex]\n    model: claude-opus-5-5 ", StringComparison.Ordinal);
         }
 
         var ex = Assert.Throws<FormatException>(() => ModelsConfig.Parse(yaml));
@@ -807,7 +840,9 @@ public sealed class StageTests : IDisposable
     public void The_shipped_judges_fall_back_to_claude_and_the_authors_to_nothing()
     {
         var models = ModelsConfig.Load(Path.Combine(Paths.Config, "models.yml"));
-        Assert.Equal("claude", models.Providers["codex"].Fallback);
-        Assert.Null(models.Providers["claude"].Fallback);
+        Assert.Equal(["qwen", "claude"], models.Providers["codex"].Fallback);   // ADR-100: another family first
+        Assert.Empty(models.Providers["claude"].Fallback);
+        Assert.Empty(models.Providers["qwen"].Fallback);
+        Assert.Equal(("qwen-token-plan-individual", "qwen4-max"), (models.Providers["qwen"].Provider, models.Providers["qwen"].Model));
     }
 }

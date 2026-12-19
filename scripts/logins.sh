@@ -37,6 +37,15 @@ else
     printf '  skip     GitHub: no login needed (ADR-022)\n'
 fi
 login "ChatGPT in Pi" "pi auth check --provider openai-codex" pi auth login openai-codex --no-browser
+# Optional (ADR-100): the Qwen Token Plan key, the judges' fallback when ChatGPT hits its limit. `bash logins.sh qwen`
+# asks for it: paste the plan's own key (sk-sp-...) into Pi's hidden prompt; without it the fallback is skipped.
+if [ "${1:-}" = qwen ]; then
+    login "Qwen Token Plan in Pi" "pi auth check --provider qwen-token-plan-individual" pi auth login qwen-token-plan-individual --api-key
+elif pi auth check --provider qwen-token-plan-individual >/dev/null 2>&1; then
+    printf '  done     Qwen Token Plan in Pi\n'
+else
+    printf '  skip     Qwen Token Plan: optional, bash logins.sh qwen once you have the plan (ADR-100)\n'
+fi
 
 # dev needs a password for sudo; agent in a sandbox has no sudo, so no password
 if id -nG 2>/dev/null | grep -qw sudo; then

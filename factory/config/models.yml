@@ -30,7 +30,11 @@ providers:
   codex:
     provider: openai-codex       # ChatGPT login, ChatGPT subscription
     model: gpt-6.2-sol           # seen in the Pi trial
-    fallback: claude             # its usage limit hit: the run goes on with Claude, recorded as fallback_from; an approval on it never merges by itself (ADR-085)
+    fallback: [qwen, claude]     # its usage limit hit: the run goes on with the first listed in the sandbox, recorded as fallback_from (ADR-085, ADR-100);
+                                 # a review approval on the developer's family (claude) never merges by itself, one on qwen does
+  qwen:
+    provider: qwen-token-plan-individual   # Qwen Token Plan Personal (QwenCloud), its plan key saved with `pi auth login --api-key` (scripts/logins.sh qwen)
+    model: qwen4-max             # Pi 1.10.0 lists it once the key is saved; without one the fallback is skipped (ADR-100)
 
 # Per role: the provider, the prompt in factory/prompts, the output schema in factory/schemas,
 # the key of its timeout in budgets.yml, and its input: `plan` (the product repo's
