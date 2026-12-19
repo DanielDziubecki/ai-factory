@@ -468,7 +468,7 @@ details[open] > summary::before { transform: rotate(45deg); }
   .headline { font-size: var(--font-size-display); }
   .duo { display: grid; grid-template-columns: 3fr 2fr; gap: var(--space-xl); align-items: start; padding: 0 var(--space-xl); margin-top: var(--space-xl); }
   .duo > .you-tray { margin: 0; }
-  .duo > section { padding: 0; margin-top: 0; }
+  .duo > .agents-col { padding: 0; margin-top: 0; }   /* the tray keeps its own padding inside its border */
   .duo .cards { grid-template-columns: 1fr; }
   .agents-col { padding-top: var(--space-xl); }
   .board { grid-auto-flow: column; grid-auto-columns: minmax(17rem, 1fr); grid-template-columns: none; overflow-x: auto; align-items: start; padding-bottom: var(--space-sm); }
