@@ -33,6 +33,9 @@ Steps
    one goes in next to its kind. Prefer unit and integration tests that run in CI.
 6. `non_goals`: what this ticket explicitly does not do. Work another ticket of the
    milestone covers is a non-goal here (name that ticket), never a proposal.
+   A ticket this one depends on may still be in development (ADR-091), so its code may not be in
+   the repository yet. Write against what the milestone says that ticket delivers, under the
+   names it gives, and say in `assumptions` which of its parts you rely on.
 7. `proposed_risk`: your honest estimate; the deterministic classifier will still run.
    `touches_ui`: true when the ticket adds or changes something a user sees: a page, an email, a
    screen or its look. A UX designer then drafts the screens for Daniel to approve before
