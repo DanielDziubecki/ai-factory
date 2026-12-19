@@ -12,8 +12,24 @@ public sealed record Metric(string Key, string Label, string Value, int Sample, 
 /// <summary>Why a stage ran again, how often, and what those runs cost (ADR-083).</summary>
 public sealed record RerunCause(string Cause, int Runs, double CostUsd, double Hours);
 
+/// <summary>Where one role's model runs went in a window (ADR-095): its time, tokens and cost, and its share of the window's.</summary>
+public sealed record RoleSpend(string Role, int Runs, double Hours, long Tokens, double CostUsd, double TimeShare, double TokenShare);
+
+/// <summary>
+/// One author and its critic in a window (ADR-095): the issues the critic judged, how many verdicts each took
+/// (median and p90), the share approved at the first verdict, and the share that ended with Daniel.
+/// </summary>
+public sealed record LoopStat(string Author, string Critic, int Issues, double? MedianRounds, double? P90Rounds, double? FirstPass, double? EndedWithYou);
+
 /// <summary>One scope's numbers (a product, or the whole factory) over one window.</summary>
-public sealed record MetricsWindow(DateTimeOffset From, DateTimeOffset To, IReadOnlyList<Metric> Numbers, IReadOnlyList<RerunCause> Reruns);
+public sealed record MetricsWindow(DateTimeOffset From, DateTimeOffset To, IReadOnlyList<Metric> Numbers, IReadOnlyList<RerunCause> Reruns)
+{
+    /// <summary>Every role's runs in the window, the longest first (ADR-095).</summary>
+    public IReadOnlyList<RoleSpend> Roles { get; init; } = [];
+
+    /// <summary>The author–critic loops (ADR-095).</summary>
+    public IReadOnlyList<LoopStat> Loops { get; init; } = [];
+}
 
 /// <summary>A scope's numbers for this window and the one before it, so a change shows as before and after.</summary>
 public sealed record MetricsScope(string Product, string Repo, MetricsWindow Now, MetricsWindow Before);
@@ -142,7 +158,7 @@ public static class Metrics
         numbers.Add(new("failed_runs", "Failed runs", Percent(failed, runs.Count), runs.Count,
             "Of the window's stage runs, the share that crashed, failed or gave no valid output.", Share(failed, runs.Count)));
 
-        return new MetricsWindow(from, to, numbers, reruns);
+        return new MetricsWindow(from, to, numbers, reruns) { Roles = Roles(events, In), Loops = Loops(byIssue, In, to) };
     }
 
     /// <summary>
@@ -215,6 +231,70 @@ public static class Metrics
             _ => [],
         };
     }
+
+    /// <summary>The author–critic pairs whose rounds the metrics count (ADR-095).</summary>
+    public static readonly IReadOnlyList<(string Author, string Critic)> Pairs =
+    [
+        ("refiner", "spec_critic"),
+        ("developer", "reviewer"),
+        ("idea_planner", "plan_critic"),
+    ];
+
+    /// <summary>
+    /// Every model run in the window by role, chats among them (they spend tokens too), the longest first:
+    /// runs, hours, tokens in and out, cost, and the role's share of the window's time and tokens (ADR-095).
+    /// </summary>
+    public static IReadOnlyList<RoleSpend> Roles(IReadOnlyList<JsonObject> events, Func<JsonObject, bool> inWindow)
+    {
+        ArgumentNullException.ThrowIfNull(events);
+        ArgumentNullException.ThrowIfNull(inWindow);
+        var runs = events.Where(e => inWindow(e) && e["model"] is JsonValue && e["stage"]?.ToString() is { Length: > 0 }).ToList();
+        var hours = runs.Sum(e => Ms(e)) / 3_600_000d;
+        var tokens = runs.Sum(Tokens);
+        return [.. runs.GroupBy(e => e["stage"]!.ToString())
+            .Select(g =>
+            {
+                var h = g.Sum(e => Ms(e)) / 3_600_000d;
+                var t = g.Sum(Tokens);
+                return new RoleSpend(g.Key, g.Count(), Math.Round(h, 2), t, Math.Round(g.Sum(Cost), 4),
+                    hours <= 0 ? 0 : Math.Round(h / hours, 4), tokens <= 0 ? 0 : Math.Round((double)t / tokens, 4));
+            })
+            .OrderByDescending(r => r.Hours).ThenByDescending(r => r.Tokens).ThenBy(r => r.Role, StringComparer.Ordinal)];
+    }
+
+    /// <summary>
+    /// For each author–critic pair (<see cref="Pairs"/>), the issues the critic judged in the window: the
+    /// critic's verdicts on each up to the window's end (its rounds), whether the first one approved, and
+    /// whether one sent it to Daniel (escalate, or rounds out). Pairs with no such issue are left out.
+    /// </summary>
+    public static IReadOnlyList<LoopStat> Loops(IReadOnlyDictionary<string, List<JsonObject>> byIssue, Func<JsonObject, bool> inWindow, DateTimeOffset to)
+    {
+        ArgumentNullException.ThrowIfNull(byIssue);
+        ArgumentNullException.ThrowIfNull(inWindow);
+        var loops = new List<LoopStat>();
+        foreach (var (author, critic) in Pairs)
+        {
+            var judged = byIssue.Values
+                .Select(list => list.Where(e => Decision(e, critic) && Spend.Ts(e) < to).ToList())
+                .Where(verdicts => verdicts.Any(inWindow))
+                .ToList();
+            if (judged.Count == 0)
+            {
+                continue;
+            }
+
+            var rounds = judged.Select(v => (double)v.Count).ToList();
+            var first = judged.Count(v => v[0]["outcome"]?.ToString() == Tick.Approved);
+            var you = judged.Count(v => v.Any(e => e["outcome"]?.ToString() is "escalate" or IssueStage.RoundsOutOutcome));
+            loops.Add(new LoopStat(author, critic, judged.Count, Median(rounds), P90(rounds), Share(first, judged.Count), Share(you, judged.Count)));
+        }
+
+        return loops;
+    }
+
+    private static long Tokens(JsonObject e) => Long(e["tokens_in"]) + Long(e["tokens_out"]);
+
+    private static long Long(JsonNode? n) => n is JsonValue v ? v.TryGetValue<long>(out var x) ? x : v.TryGetValue<int>(out var i) ? i : 0 : 0;
 
     private static string? CauseOf(JsonObject e)
     {
@@ -291,6 +371,20 @@ public static class Metrics
                 {
                     s.Append(CultureInfo.InvariantCulture, $"    {r.Cause}: {r.Runs} runs, ${r.CostUsd:0.00}, {r.Hours:0.0} h\n");
                 }
+            }
+
+            if (scope.Now.Roles.Count > 0)
+            {
+                s.Append("  Where the time and tokens went:\n");
+                foreach (var r in scope.Now.Roles)
+                {
+                    s.Append(CultureInfo.InvariantCulture, $"    {r.Role}: {r.Runs} runs, {r.Hours:0.0} h ({r.TimeShare:0%} of time), {r.Tokens / 1e6:0.0}M tokens ({r.TokenShare:0%}), ${r.CostUsd:0.00}\n");
+                }
+            }
+
+            foreach (var l in scope.Now.Loops)
+            {
+                s.Append(CultureInfo.InvariantCulture, $"  Loop {l.Author} -> {l.Critic}: {l.Issues} issues, rounds median {l.MedianRounds:0.#}, p90 {l.P90Rounds:0.#}; approved first time {Percent(l.FirstPass ?? 0, 1)}, ended with you {Percent(l.EndedWithYou ?? 0, 1)}\n");
             }
 
             s.Append('\n');
