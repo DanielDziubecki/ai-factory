@@ -202,6 +202,12 @@ public static class Tick
     private static JsonObject? LastWord(IReadOnlyList<JsonObject> events, int issue) =>
         events.LastOrDefault(e => IssueOf(e) == issue && IsLastWord(e));
 
+    /// <summary>The stage of the event a human command records (CommandHandler).</summary>
+    public const string CommandStage = "command";
+
+    /// <summary>An event of Daniel's: a command he gave on the issue or in the panel, or a run he asked for from `factory ui`.</summary>
+    private static bool IsDaniels(JsonObject? e) => e?["stage"]?.ToString() is CommandStage or Ui;
+
     /// <summary>The most a throttle's pause grows to, as a multiple of <see cref="TickState.RetryAfter"/> (ADR-078).</summary>
     public const int MaxBackoff = 8;
 
@@ -345,15 +351,17 @@ public static class Tick
                 continue;
             }
 
-            // a run that didn't move the issue doesn't run again in the same tick: no loop on a stuck stage
-            if (state.RanAt.TryGetValue(issue.Number, out var ranAt) && ranAt == statuses[0])
+            // a status repair (ADR-037) only puts back a label, and a wait the tick journaled (ADR-041) did nothing: the last word stays the stage's
+            var last = LastWord(events, issue.Number);
+
+            // a run that didn't move the issue doesn't run again in the same tick: no loop on a stuck stage.
+            // Daniel's answer since then (a command or the UI) is new input, so it runs now (ADR-088): a tick
+            // lasts as long as its longest stage, and the next tick can't start while this one runs
+            if (state.RanAt.TryGetValue(issue.Number, out var ranAt) && ranAt == statuses[0] && !IsDaniels(last))
             {
                 steps.Add(new(issue.Number, null, $"its run in this tick left it in status:{ranAt}; the next tick looks again", Passing: true));
                 continue;
             }
-
-            // a status repair (ADR-037) only puts back a label, and a wait the tick journaled (ADR-041) did nothing: the last word stays the stage's
-            var last = LastWord(events, issue.Number);
             // Daniel asked for this run from `factory ui` (ADR-043): no pause or failure holds it back
             if (last is not null && last["stage"]?.ToString() == Ui)
             {
