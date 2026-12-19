@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>factory · Inbox pane, two open decisions, stale brief behind</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-id">
+    <div class="brand"><span class="mark" aria-hidden="true"></span>factory <span id="repo"></span></div>
+    <span id="pill" class="pill blocked">blocked</span>
+  </div>
+</header>
+<main>
+  <section id="status" class="status blocked">
+    <div class="kicker">Sat 19 Dec · 16:10</div>
+    <div id="headline" class="headline">Blocked: today's budget is spent. 3 wait for you.</div>
+  </section>
+  <div class="duo">
+    <section class="you-tray" aria-labelledby="you-h">
+      <div class="sec-head">
+        <h2 id="you-h">Waits for you <span id="you-count" class="count hot">3</span></h2>
+        <button id="inbox-open" type="button" class="inbox-open">📥 Inbox: decide 3 together</button>
+      </div>
+      <div id="inbox-brief" class="card inbox-brief">
+        <div class="k">What needs you</div>
+        <ol><li>#131 needs a choice between retrying inside the stage and handing back to the tick.</li></ol>
+        <div class="meta">brief of 15:02 · written for earlier waits · writing a new one…</div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<aside id="inbox" class="chat" aria-label="Talk every wait through">
+  <header class="chat-top">
+    <div class="chat-title"><strong>Inbox</strong> <span id="inbox-name">3 waits across 2 products</span></div>
+    <button id="inbox-new" type="button" class="small">New chat</button>
+    <button id="inbox-close" type="button" class="small" aria-label="Close the inbox">✕ Close</button>
+  </header>
+  <div id="inbox-facts" class="chat-facts">3 waits: factory-self #131 (escalation), job-radar #58 (merge), job-radar #66 (plan)</div>
+  <div id="inbox-log" class="chat-log" aria-live="polite">
+    <div class="msg daniel">Which of these can I settle without opening anything?<span class="meta">16:04</span></div>
+    <div class="msg agent">Two: #58 is a clean merge, and #66's plan splits the digest work into three tickets you already described. #131 needs a real choice.<span class="meta">16:05 · $0.05</span></div>
+    <div class="proposal done">
+      <div class="k">Applied · <a href="#issue-120">job-radar #120</a></div>
+      <code>/approve</code>
+    </div>
+    <div class="proposal">
+      <div class="k">Proposed decision · <a href="#issue-58">job-radar #58</a></div>
+      <code>/approve</code>
+      <div class="why">Review passed, CI is green; only the risk:high label holds it.</div>
+      <div class="actions"><button type="button" class="primary">✓ Apply</button><button type="button">Change it</button></div>
+    </div>
+    <div class="proposal">
+      <div class="k">Proposed decision · <a href="#issue-66">job-radar #66</a></div>
+      <code>/approve</code>
+      <div class="why">The plan's three tickets match what you asked for on 12 Dec, in the same order.</div>
+      <div class="actions"><button type="button" class="primary">✓ Apply</button><button type="button">Change it</button></div>
+    </div>
+    <div class="actions apply-all"><button type="button" class="primary big">✓ Apply all 2</button></div>
+  </div>
+  <form id="inbox-form" class="chat-form">
+    <textarea id="inbox-input" rows="1" maxlength="4000" placeholder="Ask what needs you, or say what you decide about several issues…" aria-label="Your message"></textarea>
+    <button id="inbox-send" type="submit" class="primary">Send</button>
+  </form>
+</aside>
+</body>
+</html>
