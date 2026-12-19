@@ -51,11 +51,13 @@ transitions:
   - {from: in-review, to: ready-to-merge, by: system,   on: checks_green_and_approved}   # the merge gate: approved at the head, checks green (ADR-035)
   - {from: in-review, to: needs-human, by: system,      on: checks_failed}   # the merge gate: a check failed after the approval; /answer sends it back
   - {from: in-review, to: needs-human, by: system,      on: not_mergeable}   # the merge gate: a conflict, or GitHub won't merge it
+  - {from: in-review, to: in-dev,      by: system,      on: conflicts_with_main}   # the merge gate: an approved PR that conflicts is built again on main (ADR-099)
   - {from: in-review, to: needs-human, by: reviewer,    on: escalate}
   - {from: in-review, to: ready-to-merge, by: system,   on: rounds_out}   # the last round found no blocker: held for Daniel's merge (attention:needs-human), findings in a follow-up (ADR-053)
 
   # merge and deploy (code decides these; Jev can only keep a merge for Daniel, ADR-035)
   - {from: ready-to-merge, to: merged,      by: system, on: auto_merge}      # every brake holds and Jev says no_attention (ADR-013, ADR-035, attention.yml)
+  - {from: ready-to-merge, to: in-dev,      by: system, on: conflicts_with_main}   # the merge gate: built again on main (ADR-099)
   - {from: in-review,      to: merged,      by: system, on: pr_merged}       # a human merged the factory's PR; the tick records it (ADR-032)
   - {from: ready-to-merge, to: merged,      by: system, on: pr_merged}
   - {from: needs-human,    to: merged,      by: system, on: pr_merged}       # Daniel merged it while it waited for him: his merge is the decision (ADR-044)
