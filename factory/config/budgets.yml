@@ -10,7 +10,7 @@ timeouts_minutes:           # per stage run; the stage executor kills the run an
   plan: 15
   plan_critique: 10
   triage: 5
-  refine: 10
+  refine: 20                # p90 of 80 runs was 8.7 min, the longest hit 10: a big ticket read on main needs more (2026-12-19)
   critique: 10
   develop: 60
   review: 15
