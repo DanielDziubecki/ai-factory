@@ -344,6 +344,13 @@ public static class TickCommand
             lane.Changed = true;
         }
 
+        // ADR-102: a rejected issue is closed as not planned, from whichever path it was rejected
+        if (await CloseRejectedAsync(s.Gh, s.Events, repo, issues, s.Apply, cancellationToken) && s.Apply)
+        {
+            issues = await OpenIssuesAsync(s.Gh, repo, cancellationToken);
+            lane.Changed = true;
+        }
+
         var state = new TickState(mine.ToDictionary(r => r.Key, r => r.Value.Role), lane.RanAt, s.Apply ? s.Parallel : int.MaxValue)
         {
             RetryAfter = s.RetryAfter,
@@ -597,6 +604,25 @@ public static class TickCommand
         catch (InvalidOperationException ex)
         {
             Console.Error.WriteLine($"status repair: {ex.Message}");
+            return false;
+        }
+    }
+
+    private static async Task<bool> CloseRejectedAsync(GhCli gh, EventLog events, string repo, IReadOnlyList<OpenIssue> issues, bool apply, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var closed = await new RejectedClose(gh, events).RunAsync(repo, issues, apply, cancellationToken);
+            foreach (var number in closed)
+            {
+                Console.WriteLine($"#{Num(number)}: {(apply ? "closed" : "would close")} as not planned, status:rejected (ADR-102)");
+            }
+
+            return closed.Count > 0;
+        }
+        catch (InvalidOperationException ex)
+        {
+            Console.Error.WriteLine($"rejected close: {ex.Message}");
             return false;
         }
     }
