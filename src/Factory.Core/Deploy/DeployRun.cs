@@ -131,7 +131,9 @@ public sealed class DeployRun(IGh gh, IRailway railway, ISmokeRunner smoke, IHea
 
         if (!apply)
         {
-            return new(DeployKind.Would, sha, issues, $"would deploy {ShortSha(sha)} to {config.Staging.RailwayEnvironment}, smoke-test it, then {config.Production.RailwayEnvironment}");
+            return new(DeployKind.Would, sha, issues, config.Production is { } p
+                ? $"would deploy {ShortSha(sha)} to {config.Staging.RailwayEnvironment}, smoke-test it, then {p.RailwayEnvironment}"
+                : $"would deploy {ShortSha(sha)} to {config.Staging.RailwayEnvironment} and smoke-test it; no production (ADR-092)");
         }
 
         RequireMove(Deployed, OnHealthy);
@@ -178,6 +180,11 @@ public sealed class DeployRun(IGh gh, IRailway railway, ISmokeRunner smoke, IHea
         {
             return await FailedAsync(repo, sha, issues, DeployPhase.Smoke,
                 $"the smoke tests failed against {config.Staging.Url.Host}", smoked.Output, rolledBack: null, cancellationToken);
+        }
+
+        if (config.Production is null)
+        {
+            return await HealthyAsync(repo, sha, issues, cancellationToken);   // ADR-092: staging only, and its smoke tests passed
         }
 
         // 3. production, remembering what was live for a rollback
@@ -359,7 +366,7 @@ public sealed class DeployRun(IGh gh, IRailway railway, ISmokeRunner smoke, IHea
             return new(false, "Railway refused the rollback: " + ex.Message);
         }
 
-        var healthy = await HealthAsync(config.Production, cancellationToken);
+        var healthy = await HealthAsync(config.Production!, cancellationToken);
         return healthy.Healthy
             ? new(true, "production runs the deployments that were live before, and is healthy")
             : new(false, "after the rollback production still isn't healthy: " + healthy.Detail);
@@ -367,13 +374,18 @@ public sealed class DeployRun(IGh gh, IRailway railway, ISmokeRunner smoke, IHea
 
     private async Task<DeployResult> HealthyAsync(string repo, string sha, List<int> issues, CancellationToken cancellationToken)
     {
-        var reason = $"{ShortSha(sha)} is live in {config.Production.RailwayEnvironment}: staging's smoke tests and production's {config.HealthPath} passed";
+        var live = config.Production ?? config.Staging;
+        var reason = config.Production is null
+            ? $"{ShortSha(sha)} is live in {live.RailwayEnvironment}: its smoke tests passed (no production, ADR-092)"
+            : $"{ShortSha(sha)} is live in {live.RailwayEnvironment}: staging's smoke tests and production's {config.HealthPath} passed";
         foreach (var issue in issues)
         {
             // recorded before the label moves: the deploy happened, and the next deploy must not take the issue again (ADR-037 repairs a lost label)
-            Append(repo, issue, sha, OnHealthy, Merged, Deployed, reason, new(DeployPhase.Done, Url: config.Production.Url.AbsoluteUri));
+            Append(repo, issue, sha, OnHealthy, Merged, Deployed, reason, new(DeployPhase.Done, Url: live.Url.AbsoluteUri));
             await EditAsync(repo, issue, ["--remove-label", "status:" + Merged, "--add-label", "status:" + Deployed], cancellationToken);
-            await CommentAsync(repo, issue, $"## Deployed\n\nLive in production at {ShortSha(sha)}: the smoke tests passed on staging and production's `{config.HealthPath}` is healthy (ADR-062).\n", cancellationToken);
+            await CommentAsync(repo, issue, config.Production is null
+                ? $"## Deployed\n\nLive in {live.RailwayEnvironment} at {ShortSha(sha)}: its smoke tests passed. There is no production yet (ADR-092).\n"
+                : $"## Deployed\n\nLive in production at {ShortSha(sha)}: the smoke tests passed on staging and production's `{config.HealthPath}` is healthy (ADR-062).\n", cancellationToken);
         }
 
         log.WriteLine("deploy: " + reason);
