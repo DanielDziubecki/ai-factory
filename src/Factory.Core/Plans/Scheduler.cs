@@ -16,8 +16,14 @@ public sealed record ScheduleDecision(int Issue, string Key, bool Picked, string
 /// </summary>
 public sealed record SchedulerLane(string From, string To, IReadOnlySet<string> Wip, string LimitName)
 {
-    /// <summary>planned → refining, while the spec loop (refining, critique) has room.</summary>
-    public static readonly SchedulerLane Spec = new("planned", "refining", new HashSet<string>(StringComparer.Ordinal) { "refining", "critique" }, "wip_refining");
+    /// <summary>
+    /// planned → refining, while the spec loop (refining, critique) has room. A spec may be written one
+    /// level ahead: once every ticket it depends on is being built, not only merged (ADR-091).
+    /// </summary>
+    public static readonly SchedulerLane Spec = new("planned", "refining", new HashSet<string>(StringComparer.Ordinal) { "refining", "critique" }, "wip_refining")
+    {
+        DependencyMet = new HashSet<string>(StringComparer.Ordinal) { "in-dev", "in-review", "ready-to-merge", "merged", "deployed" },
+    };
 
     /// <summary>
     /// ready → in-dev, while the implementation loop (in-dev, in-review) has room (ADR-026); a ticket
@@ -25,16 +31,20 @@ public sealed record SchedulerLane(string From, string To, IReadOnlySet<string> 
     /// limit (ADR-063).
     /// </summary>
     public static readonly SchedulerLane Development = new("ready", "in-dev", new HashSet<string>(StringComparer.Ordinal) { "design", "in-dev", "in-review" }, "wip_in_dev");
+
+    /// <summary>The statuses a dependency may be in for a ticket to enter this lane: merged or deployed, unless the lane says otherwise.</summary>
+    public IReadOnlySet<string> DependencyMet { get; init; } = Scheduler.Done;
 }
 
 /// <summary>
 /// Moves tickets along one lane (transitions.yml, by system, on picked): planned tickets into the
 /// spec loop, or ready ones into development (ADR-026), in the plan's order, while the lane's
 /// budgets.yml WIP limit allows. A ticket waits until every ticket it depends on is merged or
-/// deployed. Which tickets exist and what they depend on comes from the factory's plan records,
-/// never from issue text; their statuses are read from GitHub at that moment. After the plan's
-/// tickets come the issues the factory opened itself (author is the factory's account, label
-/// source:agent, in no plan), such as ADR-053's follow-ups, oldest first and with no dependencies
+/// deployed; into the spec loop, until each is at least being built (ADR-091). Which tickets exist
+/// and what they depend on comes from the factory's plan records, never from issue text; their
+/// statuses are read from GitHub at that moment. After the plan's tickets come the issues the
+/// factory opened itself (author is the factory's account, label source:agent, in no plan), such
+/// as ADR-053's follow-ups, oldest first and with no dependencies
 /// (ADR-056); and those Daniel accepted from a draft in the panel, which the factory opened with
 /// source:human (ADR-064). Who authored an issue is GitHub's record, not issue text.
 /// </summary>
@@ -87,7 +97,7 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
                     continue;   // not created, closed, or not waiting in the lane's From
                 }
 
-                var waits = ticket.DependsOn.Select(d => Waiting(record, d, issues)).OfType<string>().ToList();
+                var waits = ticket.DependsOn.Select(d => Waiting(record, d, issues, _lane.DependencyMet)).OfType<string>().ToList();
                 if (waits.Count > 0)
                 {
                     decisions.Add(new(number, ticket.Key, false, "waits for " + string.Join(", ", waits)));
@@ -144,14 +154,14 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
     }
 
     /// <summary>Why a dependency isn't met yet, or null when it is.</summary>
-    private static string? Waiting(PlanRecord record, string dependency, IReadOnlyDictionary<int, IssueState> issues)
+    private static string? Waiting(PlanRecord record, string dependency, IReadOnlyDictionary<int, IssueState> issues, IReadOnlySet<string> met)
     {
         if (!record.Tickets.TryGetValue(dependency, out var number))
         {
             return $"{dependency} (not created)";
         }
 
-        return issues.TryGetValue(number, out var state) && state.Status is { } s && Done.Contains(s)
+        return issues.TryGetValue(number, out var state) && state.Status is { } s && met.Contains(s)
             ? null
             : $"#{Num(number)} ({dependency})";
     }
