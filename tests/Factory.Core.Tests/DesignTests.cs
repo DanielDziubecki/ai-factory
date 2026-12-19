@@ -535,6 +535,51 @@ public sealed class DesignTests : IDisposable
         Assert.NotEmpty(Schemas.Validate("refined-spec.schema.json", wrong));
     }
 
+    // --- non-critical questions don't stop the work (ADR-087) ---
+
+    private static JsonObject Question(string text, bool nonCritical) => new()
+    {
+        ["question"] = text,
+        ["options"] = new JsonArray("Configured prices", "Live prices"),
+        ["recommended"] = 1,
+        ["why_it_matters"] = "It decides where the cost check reads prices.",
+        ["non_critical"] = nonCritical,
+    };
+
+    private static JsonObject SpecWith(params JsonObject[] questions)
+    {
+        var spec = RefinedSpec(touchesUi: false);
+        spec["open_questions"] = new JsonArray([.. questions]);
+        spec["brief"] = "One choice is open.";
+        return spec;
+    }
+
+    [Fact]
+    public void Only_a_critical_question_stops_the_spec()
+    {
+        Assert.False(StageRunner.AsksAHuman(SpecWith(Question("Where do prices come from?", nonCritical: true))));
+        Assert.True(StageRunner.AsksAHuman(SpecWith(Question("Where do prices come from?", nonCritical: true), Question("Drop the salary filter?", nonCritical: false))));
+        Assert.True(StageRunner.AsksAHuman(SpecWith(Question("Drop the salary filter?", nonCritical: false))));
+        Assert.False(StageRunner.AsksAHuman(RefinedSpec(touchesUi: false)));
+        var unmarked = Question("q", nonCritical: false);
+        unmarked.Remove("non_critical");
+        Assert.True(StageRunner.AsksAHuman(SpecWith(unmarked)));   // no flag: it asks, as before
+    }
+
+    [Fact]
+    public void A_spec_shows_the_options_the_factory_took_and_asks_nothing()
+    {
+        var comment = OutputMarkdown.Render("refiner", SpecWith(Question("Where do prices come from?", nonCritical: true)), null);
+        Assert.Contains("### Decided without you", comment, StringComparison.Ordinal);
+        Assert.Contains("- **Where do prices come from?** Taken: Configured prices.", comment, StringComparison.Ordinal);
+        Assert.DoesNotContain("### Open questions", comment, StringComparison.Ordinal);
+        Assert.DoesNotContain("/pick", comment, StringComparison.Ordinal);
+
+        var asks = OutputMarkdown.Render("refiner", SpecWith(Question("Where do prices come from?", nonCritical: true), Question("Drop the salary filter?", nonCritical: false)), null);
+        Assert.Contains("### Open questions", asks, StringComparison.Ordinal);   // one needs Daniel: he sees both
+        Assert.DoesNotContain("Decided without you", asks, StringComparison.Ordinal);
+    }
+
     // --- the scheduler routes area:ui tickets through design ---
 
     /// <summary>Answers `issue list` with issues "number:status[:label,label]"; records edits.</summary>

@@ -230,11 +230,17 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
     }
 
     /// <summary>
-    /// An output asks a human when it holds an `escalation` (the common path, _common.md) or a
-    /// non-empty `open_questions` (the refined spec's questions).
+    /// An output asks a human when it holds an `escalation` (the common path, _common.md) or an
+    /// `open_questions` entry that isn't `non_critical`. Questions the model marked non-critical take
+    /// its recommended option and the work goes on; the spec shows them as decided (ADR-087).
     /// </summary>
     public static bool AsksAHuman(JsonObject output) =>
-        output["escalation"] is JsonObject || output["open_questions"] is JsonArray { Count: > 0 };
+        output["escalation"] is JsonObject
+        || (output["open_questions"] as JsonArray ?? []).OfType<JsonObject>().Any(q => !IsNonCritical(q));
+
+    /// <summary>A question whose author said Daniel's silence may mean its recommended option (ADR-087).</summary>
+    public static bool IsNonCritical(JsonObject question) =>
+        question?["non_critical"] is JsonValue v && v.TryGetValue<bool>(out var b) && b;
 
     public static string Label(StageOutcome outcome) => outcome switch
     {

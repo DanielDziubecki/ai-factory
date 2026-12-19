@@ -684,6 +684,19 @@ public sealed class DashboardTests
     }
 
     [Fact]
+    public void A_rejected_issue_is_no_reason_for_free_slots()
+    {
+        var rows = new List<PipelineRow>
+        {
+            new(110, "t", "rejected", "waiting", "no stage leaves status:rejected", null, null, "u", null, null, null, 0, false, false),
+            new(58, "t", "planned", "waiting", "w", null, null, "u", null, null, null, 0, false, false),
+        };
+        var why = Dashboard.IdleWhy(rows, running: 0, parallel: 4);
+        Assert.DoesNotContain(why, w => w.Contains("#110", StringComparison.Ordinal));
+        Assert.Contains(why, w => w.StartsWith("#58 ", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void A_running_stage_makes_it_working()
     {
         var o = Overall([], issues: [I(1, "in-dev"), I(2, "refining")], running: [new RunningStage(1, "developer", Now.AddMinutes(-3))],
