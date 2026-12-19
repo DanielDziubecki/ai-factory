@@ -194,7 +194,7 @@ h2 { margin: 0; font-size: var(--font-size-section); font-weight: var(--font-wei
 /* ---------- status: a masthead, not a card ---------- */
 .status { position: relative; margin-top: 0; padding: var(--space-xl) var(--space-lg) var(--space-lg); border-bottom: 1px solid var(--line); overflow: hidden; }
 .status::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--muted); transition: background-color .4s var(--ease); }
-.status.working::before { background: linear-gradient(90deg, var(--bg), var(--run), var(--bg)); background-size: 50% 100%; background-repeat: no-repeat; animation: sweep 2.4s var(--ease) infinite; }
+.status.working::before { background: var(--run); }   /* a steady bar: the moving sweep distracted (Daniel, 2026-12-19) */
 .status.idle::before { background: var(--ok); }
 .status.paused::before { background: var(--edge); }
 .status.blocked::before { background: var(--bad); }
@@ -385,7 +385,6 @@ details[open] > summary::before { transform: rotate(45deg); }
 .cards .enter:nth-child(n+4) { animation-delay: .18s; }
 @keyframes rise { from { opacity: 0; transform: translateY(var(--space-md)); } to { opacity: 1; transform: none; } }
 @keyframes pulse { 50% { opacity: .35; } }
-@keyframes sweep { from { background-position: -50% 0; } to { background-position: 150% 0; } }
 
 /* ---------- chat and Draft with AI: a full screen on a phone ---------- */
 .chat {
