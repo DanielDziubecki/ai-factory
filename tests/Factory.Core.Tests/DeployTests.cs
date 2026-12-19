@@ -41,14 +41,14 @@ public sealed class DeployConfigTests
         """;
 
     [Fact]
-    public void The_shipped_job_radar_config_loads_and_deploys_since_railway_exists()
+    public void The_shipped_job_radar_config_loads_and_deploys_to_staging_only_since_railway_exists()
     {
         var config = DeployConfig.Load(Paths, "job-radar")!;
 
         Assert.True(config.Enabled);   // the Railway project and its tokens exist (docs/SETUP.md 17)
         Assert.Equal(["worker", "api"], config.Services);
         Assert.Equal("staging", config.Staging.RailwayEnvironment);
-        Assert.Equal("production", config.Production.RailwayEnvironment);
+        Assert.Null(config.Production);   // ADR-092: the MVP lives on staging; production comes back with its block in deploy.yml
         Assert.Equal(["make", "e2e"], config.SmokeCommand);
         Assert.Equal("/health", config.HealthPath);
     }
@@ -60,7 +60,7 @@ public sealed class DeployConfigTests
         var hosts = File.ReadAllLines(Path.Combine(Paths.Products, "job-radar", "allowlist.txt")).Where(l => !l.StartsWith('#') && l.Trim().Length > 0).ToList();
 
         Assert.Contains(config.Staging.Url.Host, hosts);
-        Assert.DoesNotContain(config.Production.Url.Host, hosts);   // production is checked from the VPS only
+        Assert.DoesNotContain("api-production-bb034a09.up.railway.app", hosts);   // production, when it comes back, is checked from the VPS only
     }
 
     [Fact]
@@ -533,6 +533,37 @@ public sealed class DeployRunTests : IDisposable
         Assert.All(logged, e => Assert.Equal((Sha, "merged", "deployed", "done", "system"),
             (e["head_sha"]!.ToString(), e["from_status"]!.ToString(), e["to_status"]!.ToString(), e["deploy"]!["phase"]!.ToString(), e["actor"]!.ToString())));
         Assert.All(logged, e => Assert.True(Transitions.Check("merged", "deployed", "system", e["outcome"]!.ToString()).Allowed));
+    }
+
+    /// <summary>DeployConfigTests.Yaml without its environments.production block (ADR-092).</summary>
+    internal static string StagingOnly() => string.Join('\n', DeployConfigTests.Yaml.Split('\n').Select(l => l.TrimEnd('\r'))
+        .Where(l => l is not ("  production:" or "    railway_environment: production" or "    url: https://shop.up.railway.app")));
+
+    [Fact]
+    public void Without_production_the_config_deploys_to_staging_only()
+    {
+        var c = DeployConfig.Parse("shop", StagingOnly());
+
+        Assert.Equal("staging", c.Staging.RailwayEnvironment);
+        Assert.Null(c.Production);
+    }
+
+    [Fact]
+    public async Task Without_production_a_merge_goes_to_staging_then_smoke_and_its_issues_to_deployed()
+    {
+        var (gh, railway, smoke, health) = (new Gh(), new FakeRailway(), new Smoke(), new Probe(true));
+
+        var would = await Run(gh, railway, smoke, health, yaml: StagingOnly()).RunAsync(Repo, apply: false, retry: false, CancellationToken.None);
+        var result = await Run(gh, railway, smoke, health, yaml: StagingOnly()).RunAsync(Repo, apply: true, retry: false, CancellationToken.None);
+
+        Assert.Equal("would deploy bbbbbbb to staging and smoke-test it; no production (ADR-092)", would.Reason);
+        Assert.Equal(DeployKind.Healthy, result.Kind);
+        Assert.Equal(["open staging", "deploy staging/api@bbbbbbb", "deploy staging/worker@bbbbbbb"], railway.Log);   // production is never opened
+        Assert.Single(smoke.Runs);
+        Assert.Equal("bbbbbbb is live in staging: its smoke tests passed (no production, ADR-092)", result.Reason);
+        Assert.Equal(["deploy_healthy", "deploy_healthy"], Logged().Select(e => e["outcome"]!.ToString()));
+        Assert.All(Logged(), e => Assert.Equal("https://shop-staging.up.railway.app/", e["deploy"]!["url"]!.ToString()));
+        Assert.Contains(["issue", "edit", "7", "--repo", Repo, "--remove-label", "status:merged", "--add-label", "status:deployed"], gh.Writes);
     }
 
     [Fact]

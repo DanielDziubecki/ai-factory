@@ -2578,3 +2578,22 @@ Daniel's refinement questions come while other tickets are still being built. A 
 differently from its plan can leave a spec slightly stale; the developer reads the merged code, and
 the reviewer checks the work against both. The spec loop's WIP limit (wip_refining) still bounds
 how much runs ahead.
+
+## ADR-092 A product may deploy to staging only — amends ADR-062
+
+Status: accepted (2026-12-19)
+
+Context: ADR-062 deploys every merge to staging, smoke-tests it, then promotes it to production.
+For job-radar's MVP Daniel wants one environment: two cost twice the setup (Google sign-in
+settings, Railway variables, tokens) and a second deploy on every merge for no user.
+
+Decision: `environments.production` in a product's deploy.yml is optional. Without it, the deploy
+step deploys main's head to staging, runs the smoke suite against it, and on a pass moves the
+merged issues to deployed (`deploy_healthy`), with the staging URL as where they live. Production
+is never opened, so there is nothing to roll back; a staging or smoke failure opens a bug issue as
+before. job-radar's deploy.yml drops its production block (kept as a comment to restore). The
+Railway tokens file still holds both tokens; `factory deploy --check` checks only the
+environments deploy.yml lists.
+
+Consequences: a merge is live on staging minutes after it merges, once. Bringing production back
+is one PR restoring the block, plus its sign-in settings in Railway and its redirect URI in Google.

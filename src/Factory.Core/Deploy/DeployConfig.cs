@@ -14,14 +14,15 @@ public sealed record DeployTarget(string Key, string RailwayEnvironment, Uri Url
 
 /// <summary>
 /// products/&lt;product&gt;/deploy.yml (ADR-062): which Railway services the factory deploys after a
-/// merge, the staging and production environments with their URLs, the health path and the smoke
-/// command. Written by Daniel and reviewed like every file in products/ (risk:high); no secrets,
-/// the tokens live in ~/.config/factory/railway.env. Loading fails closed: an unknown key, a
-/// service or environment name Railway wouldn't take, a URL that isn't https, a smoke command with
+/// merge, the staging environment and, when listed, the production one with their URLs, the health path
+/// and the smoke command; without production, staging is where merged work goes live (ADR-092).
+/// Written by Daniel and reviewed like every file in products/ (risk:high); no secrets, the tokens
+/// live in ~/.config/factory/railway.env. Loading fails closed: an unknown key, a service or
+/// environment name Railway wouldn't take, a URL that isn't https, a smoke command with
 /// a shell in it, or a timeout of 0 is a FormatException, and the product isn't deployed.
 /// </summary>
 public sealed partial record DeployConfig(
-    string Product, bool Enabled, IReadOnlyList<string> Services, DeployTarget Staging, DeployTarget Production,
+    string Product, bool Enabled, IReadOnlyList<string> Services, DeployTarget Staging, DeployTarget? Production,
     string HealthPath, int HealthAttempts, TimeSpan HealthInterval, IReadOnlyList<string> SmokeCommand,
     TimeSpan DeployTimeout, TimeSpan SmokeTimeout)
 {
@@ -73,8 +74,9 @@ public sealed partial record DeployConfig(
         }
 
         var staging = Target(product, "staging", dto.Environments?.Staging);
-        var production = Target(product, "production", dto.Environments?.Production);
-        if (staging.RailwayEnvironment == production.RailwayEnvironment || staging.Url == production.Url)
+        // ADR-092: without environments.production the factory deploys to staging only, and staging is where the work goes live
+        var production = dto.Environments?.Production is null ? null : Target(product, "production", dto.Environments.Production);
+        if (production is not null && (staging.RailwayEnvironment == production.RailwayEnvironment || staging.Url == production.Url))
         {
             throw Bad(product, "staging and production must be different Railway environments with different URLs");
         }
