@@ -18,12 +18,15 @@ environments:
     railway_environment: staging
     # the api service's public domain in staging; the sandbox reaches it (products/job-radar/allowlist.txt)
     url: https://job-radar-staging.up.railway.app
-  production:
-    railway_environment: production
-    # the name Railway generated: job-radar.up.railway.app was taken
-    url: https://api-production-bb034a09.up.railway.app
+  # No production for the MVP (ADR-092, Daniel 2026-12-19): staging is where merged work goes live.
+  # To bring production back, restore this block (the name Railway generated: job-radar.up.railway.app
+  # was taken) and add its /signin-oidc to the Google client:
+  #   production:
+  #     railway_environment: production
+  #     url: https://api-production-bb034a09.up.railway.app
 
-# Checked from the VPS after the production deploy, and again after a rollback: healthy on a 2xx.
+# Checked from the VPS after a production deploy, and again after a rollback: healthy on a 2xx.
+# Unused while there is no production (ADR-092).
 health:
   path: /health
   attempts: 10

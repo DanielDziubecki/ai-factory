@@ -110,7 +110,7 @@ public static class DeployCommand
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         var railway = new RailwayClient(http, tokens);
         var ok = true;
-        foreach (var target in new[] { config.Staging, config.Production })
+        foreach (var target in new[] { config.Staging, config.Production }.OfType<DeployTarget>())
         {
             try
             {
