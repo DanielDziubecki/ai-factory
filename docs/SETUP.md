@@ -224,6 +224,12 @@ sudo bash scripts/sandbox.sh shell <product>
 bash /opt/factory/scripts/logins.sh && bash /opt/factory/scripts/pi-setup.sh install && bash /opt/factory/scripts/pi-setup.sh check
 ```
 
+Optional, once you have a Qwen Token Plan (ADR-100): `bash /opt/factory/scripts/logins.sh qwen` in the same
+shell. Pi asks for the plan's own key (`sk-sp-...`, from the plan's page on QwenCloud) in a hidden prompt. The
+judges (GPT) then fall back to Qwen before Claude when ChatGPT hits its limit, and a review approved on Qwen
+merges without waiting for GPT. Without the key the fallback is skipped. The sandbox needs Pi 1.10.0, which
+`sandbox.sh provision` installs.
+
 There is no GitHub login inside a sandbox: only the executor acts on GitHub (ADR-022, step 12).
 Leave with `exit`, then:
 

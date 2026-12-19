@@ -17,6 +17,7 @@ set -euo pipefail
 DEV_USER="${DEV_USER:-dev}"
 FACTORY_REPO="${FACTORY_REPO:-DanielDziubecki/ai-factory}"
 DOTNET_CHANNEL="10.0"
+PI_VERSION="1.10.0"   # Pi, pinned (ADR-100); the factory's own sandbox runs it, and it has the Qwen Token Plan provider
 # both end up inside shell code and regular expressions, so only plain values are accepted
 [[ "$DEV_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { echo "DEV_USER must be a plain user name" >&2; exit 2; }
 [[ "$FACTORY_REPO" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || { echo "FACTORY_REPO must be owner/name" >&2; exit 2; }
@@ -119,7 +120,8 @@ section_tools() {
             rm -f "$installer"
         fi
         npm config set prefix ~/.local
-        command -v pi >/dev/null || npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+        # Pi pinned (ADR-100): 1.10.0 has the Qwen Token Plan provider; a sandbox on another version is moved to it
+        [ "$(pi --version 2>/dev/null)" = "'"$PI_VERSION"'" ] || npm install -g --ignore-scripts "@earendil-works/pi-coding-agent@'"$PI_VERSION"'"
         command -v claude >/dev/null || curl -fsSL https://claude.ai/install.sh | bash
         command -v hc >/dev/null || curl -fsSL https://releases.herdr.dev/core/install.sh | sh
     '
