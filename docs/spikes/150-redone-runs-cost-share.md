@@ -136,11 +136,19 @@ Its checks, in order. The first that fails stops the command with a line startin
    38 redone runs, a run share shown as `61%`, and a cost share shown as `75%` both unrounded and
    after rounding to 4 decimals. "Shown" copies .NET's `ToString("0%")`: take the number's
    15-significant-digit form, multiply by 100 and round half away from zero (#112's rule). The
-   4-decimal rounding copies `Math.Round`, half to even. The sums add left to right, as
+   4-decimal rounding copies `Math.Round`, half to even (a value of 1e16 or more is returned as it is,
+   as .NET does, instead of overflowing when scaled). The sums add left to right, as
    `Enumerable.Sum` does. Python 3.12's `sum()` compensates, so the command doesn't use it.
+   Before the shares, every run's `cost_usd` must be a finite double. `TryGetValue<double>` reads a
+   JSON number past double's range (`1e400`) as Infinity, and the judge's shares become NaN. The
+   command stops on such a run, naming its id and line, and also when the finite costs add up past
+   double's range. A large but finite cost (`1e308`) goes on to the share check, which stops
+   on it.
 4. **The evidence.** The last 12 redone runs in `Against`-then-`Ordered` order must be #150's 12 ids,
    in order. The first mismatch is named, for example
-   `evidence id 8 is 01a28abc-…, #150 shows 01a28ab6-…`.
+   `evidence id 8 is 01a28abc-…, #150 shows 01a28ab6-…`. On a tie in `ts` the order is
+   `Against`'s: the issue that first appears in the sorted history comes first, whatever the log
+   order of the two runs. The sort key is the `ts` alone, so Python's stable sort keeps that order.
 
 A `verified` line means only that the replay matched #150's aggregates and its 12 published ids.
 The other 26 redone runs, and the cause the replay gives each of the 38, were **not independently
@@ -155,13 +163,15 @@ It then prints:
   `crashed` with its error on one line, `needs_human throttled` (`Tick.IsThrottledError` on its
   error: `status 429`, or `rate limit` / `usage limit` in any case), `needs_human other`,
   `no_output`, or `no_output_retry`. Each row gives the rerun's id, issue, stage and `cost_usd`;
-  the failure event's id and stage; the minutes and the number of the issue's events between the two;
+  the failure event's id and stage; the minutes and the number of the issue's events between the two,
+  counted in the issue's **whole** logged history of the repo: the tick waits and judge-stage events
+  the replay drops are counted too, since they were logged in between;
   the failure event's `factory_sha`; and the rerun's `started_by`, `factory_sha` and `fallback_from`
   (`-` when absent).
 
 ```bash
 python3 -I - ~/.local/state/factory/events.jsonl <<'PY'
-import json, re, sys
+import json, math, re, sys
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -230,8 +240,14 @@ def issue_of(e):   # TryGetValue<int>: an integral JSON number in int32
 def has_model(e):  # e["model"] is JsonValue: a non-null string, number or boolean
     return e.get("model") is not None and not isinstance(e.get("model"), (dict, list))
 
-def cost(e):       # Metrics.Cost
-    return float(e["cost_usd"]) if number(e.get("cost_usd")) else 0.0
+def cost(e):       # Metrics.Cost: TryGetValue<double> reads a number past double's range as +-Infinity
+    v = e.get("cost_usd")
+    if not number(v):
+        return 0.0
+    try:
+        return float(v)
+    except OverflowError:
+        return float("inf") if v > 0 else float("-inf")
 
 def ms(e):         # Metrics.Ms
     d = e.get("duration_ms")
@@ -259,8 +275,8 @@ def total(xs):     # Enumerable.Sum: left to right from 0 (Python 3.12's sum() c
         t += x
     return t
 
-def round4(x):     # .NET Math.Round(x, 4): scale, round half to even, scale back
-    return round(x * 10000.0) / 10000.0
+def round4(x):     # .NET Math.Round(x, 4): below 1e16 scale, round half to even, scale back; else as is
+    return round(x * 10000.0) / 10000.0 if abs(x) < 1e16 else x
 
 def shown(x):      # .NET x.ToString("0%"): 15 significant digits, x 100, half away from zero
     return str(Decimal(f"{x:.15g}").scaleb(2).quantize(Decimal(1), rounding=ROUND_HALF_UP)) + "%"
@@ -339,9 +355,14 @@ runs = [e for e in mine if inside(e) and is_run(e)]
 per = {}
 for e, c, *_ in again:   # Metrics.Reruns
     per[c] = per.get(c, 0.0) + cost(e)
+for e in runs:   # a cost .NET reads as +-Infinity makes the shares NaN: nothing to compare
+    if not math.isfinite(cost(e)):
+        stop(f"the cost_usd of run {text(e.get('id'))} (line {e[LINE]}) is {json.dumps(e.get('cost_usd'))[:40]}, which is not a finite double")
 rounded = sorted(((c, sum(1 for x in again if x[1] == c), round4(v)) for c, v in per.items()),
                  key=lambda r: (-r[2], -r[1], r[0]))
 again_cost, all_cost = total(r[2] for r in rounded), total(cost(e) for e in runs)
+if not (math.isfinite(again_cost) and math.isfinite(all_cost)):
+    stop(f"the costs add up past double's range (redone {again_cost}, all {all_cost})")
 
 # 4. the checks, first mismatch wins
 if len(runs) != RUNS:
@@ -375,8 +396,15 @@ for group in ("after a decision", "after a failure", "unattributed"):
 
 # 6. 'a failed run': the failure event that last set the cause
 print("a failed run: rerun | issue | stage | cost_usd | set by | its stage | kind | minutes after | events between | its factory_sha | started_by | factory_sha | fallback_from")
+# events between are counted in the issue's whole logged history, the waits and judge events the replay drops included
+whole = sorted((e for e in events if text(e.get("repo")) == REPO and (issue_of(e) or 0) > 0),
+               key=lambda e: (0, 0) if e[TSK] is None else (1, e[TSK]))
+place, counts = {}, {}   # each event's position in its issue's whole history
+for e in whole:
+    place[id(e)] = counts[issue_of(e)] = counts.get(issue_of(e), -1) + 1
 for e, c, by, rows, i in sorted((x for x in again if x[1] == "a failed run"), key=lambda x: x[0][TSK]):
     f = rows[by]
+    between = place[id(e)] - place[id(f)] - 1
     outcome, error = text(f.get("outcome")), text(f.get("error"))
     if outcome == "crashed":
         kind = "crashed: " + one_line(error or "")
@@ -388,7 +416,7 @@ for e, c, by, rows, i in sorted((x for x in again if x[1] == "a failed run"), ke
         kind = outcome
     minutes = "?" if f[TSK] is None else f"{(e[TSK] - f[TSK]) / (60 * TICKS_PER_SECOND):.1f}"
     print(f"{text(e.get('id'))} | {REPO}#{issue_of(e)} | {text(e.get('stage'))} | {cost(e):.6f} | {text(f.get('id'))} | "
-          f"{text(f.get('stage'))} | {kind} | {minutes} | {i - by - 1} | {text(f.get('factory_sha')) or '-'} | {text(e.get('started_by')) or '-'} | "
+          f"{text(f.get('stage'))} | {kind} | {minutes} | {between} | {text(f.get('factory_sha')) or '-'} | {text(e.get('started_by')) or '-'} | "
           f"{text(e.get('factory_sha')) or '-'} | {text(e.get('fallback_from')) or '-'}")
 PY
 ```
@@ -454,7 +482,7 @@ generator below. It only prints JSON lines. The baseline has these parts:
 - a cost share of 0.7457627… (75%);
 - the judge event at `2026-12-19T05:17:12.3456784Z`, and one unparsable line.
 
-The same baseline, and every variant above that ends in V, was also given to the real
+The same baseline, every variant below that ends in V, and `cost-huge` and `cost-infinite`, were also given to the real
 `Detectors.Find` (built from `main` in a scratch console project outside the repository). On the
 three `bad-ts-…` variants on excluded records, the real judge still files the same finding, where the
 replay stops on purpose. On the baseline it produced `Runs that were redone is 75% (above 60%)`,
@@ -595,8 +623,18 @@ elif variant == "rerun-before-now":
     rerun("2026-12-19T05:17:12.3456783Z", 125, "reviewer")
 elif variant == "ids-swapped":
     e8["id"], e9["id"] = e9["id"], e8["id"]
+elif variant == "ids-tied":     # #150's 2nd id (#135) at the 1st id's tick (#125) and written before it in the log
+    second = next(e for e in log if e["id"] == "01a28a6a-abfd-7b5a-82b1-87d3fc7f28fb")
+    log.remove(second); second["ts"] = "2026-12-18T17:44:00Z"
+    log.insert(next(k for k, e in enumerate(log) if e["id"] == "01a28a41-6430-794c-9271-b702724b501c"), second)
+elif variant == "wait-between":  # #308: a tick wait between its no_output and the rerun it names
+    put("2026-12-14T13:30:00Z", 308, "tick", "waits", reason="synthetic wait")
 elif variant == "cost-down":
     big["cost_usd"] = 2.0
+elif variant == "cost-huge":     # a finite cost that overflows when scaled by 10^4
+    big["cost_usd"] = 1e308
+elif variant == "cost-infinite": # a JSON number beyond double's range: .NET reads it as Infinity
+    big["cost_usd"] = 10 ** 400
 elif variant == "judge-missing":
     log.remove(judge)
 elif variant == "judge-doubled":
@@ -676,7 +714,11 @@ Each variant changes the baseline in one way. **V** is the output above, unchang
 | `rerun-at-now` | adds a reviewer rerun on #125 at exactly `now` | V | `now` is outside |
 | `rerun-before-now` | the same, one tick earlier | stop: `the window holds 63 runs, #150 shows 62` | it is inside |
 | `ids-swapped` | the ids of #150's 8th and 9th evidence runs are swapped (same aggregates) | stop: `evidence id 8 is 01a28abc-129b-736e-9698-ebc25f4e863a, #150 shows 01a28ab6-2871-715d-9b4c-fcbeacf973db` | the order is checked |
+| `ids-tied` | #150's 2nd evidence run (#135, `01a28a6a-…`) moves to the 1st one's tick (#125, `01a28a41-…`, 17:44) and is written **before** it in the log | V | #125 appears first in the sorted history, so `Against` puts its run first, as the real judge does (checked). A replay that broke the tie by log order stops: `evidence id 1 is 01a28a6a-abfd-7b5a-82b1-87d3fc7f28fb, #150 shows 01a28a41-6430-794c-9271-b702724b501c` (checked) |
+| `wait-between` | adds a tick wait on #308 at 13:30, between its `no_output` (13:00) and rerun `ev-030` (14:00) | V except the `ev-030` row, whose events between become `1` | the wait is not in the metric, so the counts, shares and cause stay; but it was logged in between |
 | `cost-down` | the $3.20 rerun on #301 costs $2.00 (same counts) | stop: `the cost share shows as 73%, #150 shows 75%` | a cost alone changes the share |
+| `cost-huge` | the same rerun costs `1e308` (finite) | stop: `the cost share shows as 100%, #150 shows 75%` | the judge shows 100% too (checked); no overflow on the way |
+| `cost-infinite` | the same rerun's `cost_usd` is `1` followed by 400 zeros | stop: `the cost_usd of run ev-003 (line 3) is 1000000000000000000000000000000000000000, which is not a finite double` | .NET reads it as Infinity and the judge shows `NaN` (checked) |
 | `judge-missing` / `judge-doubled` | the judge event removed, or a second one at `05:17:40Z` | stop: `0 judge events match …` / `2 judge events match … (need exactly 1)` | the anchor must be unique |
 | `redone-removed` | #312's reviewer rerun is removed | stop: `the window holds 61 runs, #150 shows 62` | the first mismatch is the run count |
 | `bad-ts` | the same rerun's `ts` becomes `2026-12-15 sometime` | stop: `the ts of event ev-041 (line 41) doesn't parse, so its place in Spend.Ts's order is unknown` | no guessing at the order |
