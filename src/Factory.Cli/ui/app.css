@@ -453,7 +453,7 @@ details[open] > summary::before { transform: rotate(45deg); }
   .title a, .links a, .run .meta a, .ev .detail a, .chat-title a, .agent .head a, #friction .run a, .proposal .k a { min-height: var(--space-xl); }
   details > summary { min-height: var(--space-control); }
   section, .box { padding-left: var(--space-xl); padding-right: var(--space-xl); }
-  .status { padding: var(--space-xxl) var(--space-xl) var(--space-xl); }
+  .status { margin: 0 var(--space-xl); padding: var(--space-xxl) 0 var(--space-xl); }   /* its rule spans the content, not the page */
   .stats { grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); }
   .you-tray { margin: var(--space-xl) var(--space-xl) 0; padding: var(--space-xl); border: 1px solid var(--accent); border-radius: var(--radius-lg); }
   .cards { grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr)); }
@@ -468,7 +468,7 @@ details[open] > summary::before { transform: rotate(45deg); }
   .headline { font-size: var(--font-size-display); }
   .duo { display: grid; grid-template-columns: 3fr 2fr; gap: var(--space-xl); align-items: start; padding: 0 var(--space-xl); margin-top: var(--space-xl); }
   .duo > .you-tray { margin: 0; }
-  .duo > .agents-col { padding: 0; margin-top: 0; }   /* the tray keeps its own padding inside its border */
+  .duo > .agents-col { padding: calc(var(--space-xl) + 1px) 0 0; margin-top: 0; }   /* its heading on the tray's heading line; the tray keeps its own padding inside its border */
   .duo .cards { grid-template-columns: 1fr; }
   .agents-col { padding-top: var(--space-xl); }
   .board { grid-auto-flow: column; grid-auto-columns: minmax(17rem, 1fr); grid-template-columns: none; overflow-x: auto; align-items: start; padding-bottom: var(--space-sm); }

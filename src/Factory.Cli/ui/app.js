@@ -142,7 +142,7 @@ function renderStatus(v) {
     el("span", {}, "runs today ", el("b", { class: full ? "bad" : near ? "warn" : "" }, `${h.runs_today}${h.runs_per_day ? "/" + h.runs_per_day : ""}`)),
     el("span", {}, "running ", el("b", {}, `${h.running}/${h.parallel}`)),
     el("span", {}, "spent today ", el("b", {}, usd(h.cost_today))),
-    el("span", {}, "this month ", el("b", {}, `${usd(h.cost_month)}${h.monthly_usd ? " of $" + h.monthly_usd : ""}`)),
+    el("span", {}, h.monthly_usd ? `this month of $${h.monthly_usd} ` : "this month ", el("b", {}, usd(h.cost_month))),   // the cap in the label: one line, like the other figures
     el("span", {}, "tick ", el("b", {}, h.tick_log_written ? `${ago(h.tick_log_written, v.now)} ago` : "never")),
     el("span", {}, "GitHub read ", el("b", { class: v.git_hub_error ? "bad" : "" }, v.git_hub_read ? `${ago(v.git_hub_read, v.now)} ago` : "not yet")));
 
