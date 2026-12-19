@@ -458,7 +458,8 @@ details[open] > summary::before { transform: rotate(45deg); }
 
 /* ---------- wider screens ---------- */
 @media (min-width: 760px) {
-  .m-row, .m-bar-row { grid-template-columns: minmax(9rem, 1fr) minmax(9rem, 14rem) minmax(9rem, auto); }
+  .m-row, .m-bar-row { grid-template-columns: minmax(9rem, 13rem) minmax(8rem, 1fr) 16rem; }
+  .m-row .m-figure, .m-bar-row .m-figure { text-align: right; }
   .m-row .m-chart, .m-bar-row .m-chart { grid-column: auto; grid-row: auto; }
   .top { position: sticky; top: 0; z-index: 5; grid-template-columns: auto minmax(0, 1fr); align-items: center; }
   .top-do { justify-content: flex-end; flex-wrap: nowrap; }
