@@ -87,7 +87,10 @@ load_product() {
                     [[ "$seen" != *" ${repo#*/} "* ]] || fail "$file: two repos named ${repo#*/}"
                     seen+="${repo#*/} "
                 done ;;
-            *) fail "$file: unknown key $key (known: REPOS, MEMORY, DISK)" ;;
+            STAGE)
+                # read by the factory, not here (ADR-097)
+                [[ "$value" =~ ^(mvp|production)$ ]] || fail "$file: STAGE is mvp or production" ;;
+            *) fail "$file: unknown key $key (known: REPOS, MEMORY, DISK, STAGE)" ;;
         esac
     done < "$file"
 }
