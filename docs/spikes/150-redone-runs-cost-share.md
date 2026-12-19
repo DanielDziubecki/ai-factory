@@ -135,7 +135,9 @@ Its checks, in order. The first that fails stops the command with a line startin
 3. **The aggregates.** The command rebuilds [now − 7 d, now) with (a) to (e) above and needs 62 runs,
    38 redone runs, a run share shown as `61%`, and a cost share shown as `75%` both unrounded and
    after rounding to 4 decimals. "Shown" copies .NET's `ToString("0%")`: take the number's
-   15-significant-digit form, multiply by 100 and round half away from zero (#112's rule). The
+   15-significant-digit form, multiply by 100 and round half away from zero (#112's rule), with
+   enough decimal precision for any finite double, so even a ratio near 1e308 is shown and reported
+   as a mismatch rather than raising (NaN and infinities are shown as .NET shows them). The
    4-decimal rounding copies `Math.Round`, half to even (a value of 1e16 or more is returned as it is,
    as .NET does, instead of overflowing when scaled). The sums add left to right, as
    `Enumerable.Sum` does. Python 3.12's `sum()` compensates, so the command doesn't use it.
@@ -173,7 +175,7 @@ It then prints:
 python3 -I - ~/.local/state/factory/events.jsonl <<'PY'
 import json, math, re, sys
 from datetime import datetime
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP, localcontext
 
 # what #150 states, written in by hand (never read from issue text)
 REPO, ISSUE = "DanielDziubecki/ai-factory", 150
@@ -279,7 +281,11 @@ def round4(x):     # .NET Math.Round(x, 4): below 1e16 scale, round half to even
     return round(x * 10000.0) / 10000.0 if abs(x) < 1e16 else x
 
 def shown(x):      # .NET x.ToString("0%"): 15 significant digits, x 100, half away from zero
-    return str(Decimal(f"{x:.15g}").scaleb(2).quantize(Decimal(1), rounding=ROUND_HALF_UP)) + "%"
+    if not math.isfinite(x):   # .NET shows NaN and the infinity symbols, never a number
+        return "NaN" if x != x else "Infinity" if x > 0 else "-Infinity"
+    with localcontext() as c:  # room for every finite double's integer digits (up to 309, x 100)
+        c.prec = 400
+        return str(Decimal(f"{x:.15g}").scaleb(2).quantize(Decimal(1), rounding=ROUND_HALF_UP)) + "%"
 
 def one_line(s, n=120):
     s = "".join(" " if c < " " or "\x7f" <= c <= "\x9f" else c for c in str(s)).strip()
@@ -631,6 +637,12 @@ elif variant == "wait-between":  # #308: a tick wait between its no_output and t
     put("2026-12-14T13:30:00Z", 308, "tick", "waits", reason="synthetic wait")
 elif variant == "cost-down":
     big["cost_usd"] = 2.0
+elif variant == "cost-share-up":     # same counts: unrounded 0.75495… shows 75%, rounded 0.755 shows 76%
+    big["cost_usd"] = 4.0848
+elif variant == "cost-share-down":   # same counts: unrounded 0.74495… shows 74%, rounded 0.745 shows 75%
+    big["cost_usd"] = 3.1248
+elif variant == "cost-offsetting":   # finite costs that cancel in the window's total but not in the redone total
+    next(e for e in log if e["issue"] == 301)["cost_usd"] = -1e30; big["cost_usd"] = 1e30
 elif variant == "cost-huge":     # a finite cost that overflows when scaled by 10^4
     big["cost_usd"] = 1e308
 elif variant == "cost-infinite": # a JSON number beyond double's range: .NET reads it as Infinity
@@ -717,6 +729,9 @@ Each variant changes the baseline in one way. **V** is the output above, unchang
 | `ids-tied` | #150's 2nd evidence run (#135, `01a28a6a-…`) moves to the 1st one's tick (#125, `01a28a41-…`, 17:44) and is written **before** it in the log | V | #125 appears first in the sorted history, so `Against` puts its run first, as the real judge does (checked). A replay that broke the tie by log order stops: `evidence id 1 is 01a28a6a-abfd-7b5a-82b1-87d3fc7f28fb, #150 shows 01a28a41-6430-794c-9271-b702724b501c` (checked) |
 | `wait-between` | adds a tick wait on #308 at 13:30, between its `no_output` (13:00) and rerun `ev-030` (14:00) | V except the `ev-030` row, whose events between become `1` | the wait is not in the metric, so the counts, shares and cause stay; but it was logged in between |
 | `cost-down` | the $3.20 rerun on #301 costs $2.00 (same counts) | stop: `the cost share shows as 73%, #150 shows 75%` | a cost alone changes the share |
+| `cost-share-up` | the same rerun costs $4.0848 (same counts and ids) | stop: `the cost share rounded to 4 decimals shows as 76%, #150 shows 75%` | unrounded 0.7549500098… shows 75%, so only the 4-decimal check (0.755) stops it. With that check removed the replay prints `verified` (checked) |
+| `cost-share-down` | the same rerun costs $3.1248 (same counts and ids) | stop: `the cost share shows as 74%, #150 shows 75%` | rounded to 4 decimals it is 0.745, which shows 75%, so only the unrounded check stops it. With that check removed the replay prints `verified` (checked) |
+| `cost-offsetting` | #301's first run costs `-1e30` and its $3.20 rerun `1e30` (finite, same counts) | stop: `the cost share shows as 4962779156327550000000000000000%, #150 shows 75%` | the two cancel in the window's total, adding left to right (the costs added between them are lost against 1e30, which leaves about 20.15), but not in the redone total (1e30), so the ratio is about 5e28. `shown` formats every finite double (Decimal precision 400) and NaN/Infinity, so a large ratio reaches the diagnostic instead of raising. .NET 10's `ToString("0%")` gives the same digits for this ratio (checked) |
 | `cost-huge` | the same rerun costs `1e308` (finite) | stop: `the cost share shows as 100%, #150 shows 75%` | the judge shows 100% too (checked); no overflow on the way |
 | `cost-infinite` | the same rerun's `cost_usd` is `1` followed by 400 zeros | stop: `the cost_usd of run ev-003 (line 3) is 1000000000000000000000000000000000000000, which is not a finite double` | .NET reads it as Infinity and the judge shows `NaN` (checked) |
 | `judge-missing` / `judge-doubled` | the judge event removed, or a second one at `05:17:40Z` | stop: `0 judge events match …` / `2 judge events match … (need exactly 1)` | the anchor must be unique |
@@ -752,8 +767,10 @@ so the binary that crashed had models.yml with the inbox roles and code without
 `RoleConfig.InboxInput`. On `main`, `RoleConfig.InboxInput = "inbox"` is in `Inputs`. It arrived
 with ADR-080's inbox, merged in #137 at 2026-12-18 17:34 UTC, ten minutes before the crash. Any
 stage that loads models.yml fails this way, which is why a ux_designer run reports an
-`inbox_brief` error. The crash is a run (`crashed`), so it is the ux_designer's second run on #125
-and is redone itself. It also sets `a failed run` for the later reruns on #125.
+`inbox_brief` error. The crash is a run (`crashed`), and #150 lists it as a redone run, so it was at least the
+second ux_designer run on #125; #150 doesn't say which. It sets `a failed run` on #125 until another
+cause event replaces it. Which later reruns it names is for the replay to say: the synthetic
+baseline supplies one such history, which is not evidence that it happened.
 
 **`01a28a94-…`: a reviewer needs_human, "Codex error: The usage limit has been reached".** On `main`,
 models.yml gives `providers.codex` `fallback: claude`. When a provider error matches
