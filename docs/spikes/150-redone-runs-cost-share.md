@@ -117,6 +117,15 @@ and 75%, and the 12 evidence ids in #150's order.
 Its checks, in order. The first that fails stops the command with a line starting
 `the historical snapshot could not be verified:` and prints no table.
 
+0. **Reading the log.** `EventReader.All` skips blank lines and lines `JsonNode.Parse` rejects. The
+   command skips the same: invalid JSON syntax, and the `NaN` / `Infinity` constants that
+   System.Text.Json rejects. A line that is valid JSON but goes past one of Python's decoder limits
+   (an integer of more than 4,300 digits) is a record the judge keeps and the command can't read, so
+   it stops, naming the line: `line 87 could not be decoded safely (…)`. It can't know that line's
+   repo, so this stops it for any repo, which is stricter than the judge. The rule follows the first
+   error Python reports on a line: a line whose huge integer comes before a syntax error stops,
+   though the judge would skip it. The line is not parsed a second time.
+
 1. **The judge event.** `FrictionIssues.Event` writes one event per issue the judge opens or updates,
    with the judge's `now` as `ts`: `stage` `judge`, `repo` and `issue` of #150, outcome
    `friction_opened` or `friction_updated`, and `reason` `metric:reruns:DanielDziubecki/ai-factory count 38`.
@@ -291,19 +300,28 @@ def one_line(s, n=120):
     s = "".join(" " if c < " " or "\x7f" <= c <= "\x9f" else c for c in str(s)).strip()
     return s if len(s) <= n else s[:n - 1] + "…"
 
+class Constant(Exception):   # not a ValueError, so it can't be mistaken for a decoder limit
+    pass
+
 def no_constant(c):   # System.Text.Json rejects NaN and Infinity: the line is skipped
-    raise ValueError(c)
+    raise Constant(c)
 
 LINE, TSK = "\0line", "\0ts"   # the line number and the parsed ts, kept beside the event
 events = []
-with open(sys.argv[1], encoding="utf-8") as f:   # EventReader.All: blank and broken lines skipped
+# EventReader.All skips blank lines and lines JsonNode.Parse rejects. The first error json.loads reports
+# decides: invalid syntax (JSONDecodeError) and NaN/Infinity (Constant) are skipped as the judge skips
+# them; any other ValueError is a decoder limit on valid JSON (Python's 4,300-digit integer limit),
+# a record the judge keeps and this replay can't read, so it stops.
+with open(sys.argv[1], encoding="utf-8") as f:
     for number_, line in enumerate(f, 1):
         if not line.strip():
             continue
         try:
             e = json.loads(line, parse_constant=no_constant)
-        except ValueError:
+        except (json.JSONDecodeError, Constant):
             continue
+        except ValueError as x:
+            stop(f"line {number_} could not be decoded safely ({one_line(x, 80)}), so the record is unknown")
         if isinstance(e, dict):
             e[LINE] = number_
             events.append(e)
@@ -488,13 +506,14 @@ generator below. It only prints JSON lines. The baseline has these parts:
 - a cost share of 0.7457627… (75%);
 - the judge event at `2026-12-19T05:17:12.3456784Z`, and one unparsable line.
 
-The same baseline, every variant below that ends in V, and `cost-huge` and `cost-infinite`, were also given to the real
+The same baseline, every variant below that ends in V except `bad-ts-wait-nan`, and `cost-huge` and `cost-infinite`, were also given to the real
 `Detectors.Find` (built from `main` in a scratch console project outside the repository). On the
 three `bad-ts-…` variants on excluded records, the real judge still files the same finding, where the
 replay stops on purpose. On the baseline it produced `Runs that were redone is 75% (above 60%)`,
 "61% of runs, 75% of cost on 62 items", the same 12 ids in the same order, and the same per-cause
 counts and costs as the replay. Python's `0%` and `Math.Round` copies also agreed with .NET 10 on
-the half-way values 0.745, 0.755, 0.605, 0.615, 0.005 and 0.125.
+the half-way values 0.745, 0.755, 0.605, 0.615, 0.005 and 0.125. The two loader variants,
+`bad-ts-wait-huge-int` and `bad-ts-wait-nan`, were checked with Python only, **not in .NET**.
 
 ```bash
 python3 -I - <<'PY' > baseline.jsonl     # python3 -I - cost-down <<'PY' > cost-down.jsonl makes a variant
@@ -661,11 +680,15 @@ elif variant == "bad-ts-wait":          # an otherwise excluded tick wait of the
     put(day(16, 20), 125, "tick", "waits", ts_="2026-12-16 sometime")
 elif variant == "bad-ts-no-issue":      # an otherwise excluded event of the repo with issue 0
     put(day(16, 20), 0, "tick", "done", ts_="2026-12-16 sometime")
+elif variant == "bad-ts-wait-huge-int": # bad-ts-wait plus an unused 4,301-digit integer, valid JSON
+    put(day(16, 20), 125, "tick", "waits", ts_="2026-12-16 sometime", unused="HUGE-INT")
+elif variant == "bad-ts-wait-nan":      # bad-ts-wait plus cost_usd NaN, which System.Text.Json rejects
+    put(day(16, 20), 125, "tick", "waits", ts_="2026-12-16 sometime", cost_usd=float("nan"))
 else:
     sys.exit("unknown variant " + variant)
 
-for e in log:
-    print(json.dumps(e))
+for e in log:   # json.dumps can't write 10**4300 in 3.12, so the huge integer goes in as raw text
+    print(json.dumps(e).replace('"HUGE-INT"', "1" + "0" * 4300))
 print("not json at all")
 PY
 ```
@@ -740,6 +763,8 @@ Each variant changes the baseline in one way. **V** is the output above, unchang
 | `bad-ts-judge-stage` | adds a judge-stage event on #125 with `ts` `2026-12-16 sometime` | stop: `the ts of event ev-086 (line 87) doesn't parse, …` | checked before the judge-stage filter |
 | `bad-ts-wait` | adds a tick wait on #125 with that `ts` | stop: `the ts of event ev-086 (line 87) doesn't parse, …` | checked before the wait filter |
 | `bad-ts-no-issue` | adds an event with `issue` 0 and that `ts` | stop: `the ts of event ev-086 (line 87) doesn't parse, …` | checked before the issue filter |
+| `bad-ts-wait-huge-int` | `bad-ts-wait` plus an unused field whose value is a raw JSON integer of 4,301 digits (valid JSON; written as text, since `json.dumps` can't in 3.12) | stop, one line only: `line 87 could not be decoded safely (Exceeds the limit (4300 digits) for integer string conversion: …), so the record is unknown` | Python's decoder can't read the line the judge keeps, so it isn't skipped. A loader that skipped every `ValueError` printed `verified` and the table instead (checked). Python only, not checked in .NET |
+| `bad-ts-wait-nan` | `bad-ts-wait` plus `"cost_usd": NaN` (a raw JSON constant) | V | System.Text.Json rejects the line, so `EventReader.All` skips it and so does the command. With `no_constant` removed the replay stops: `the ts of event ev-086 (line 87) doesn't parse, …` (checked). Python only, not checked in .NET |
 
 The failure split in the baseline names the right failure event in each case:
 - a `no_output` move (#308);
