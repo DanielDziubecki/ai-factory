@@ -808,6 +808,64 @@ public sealed class DesignTests : IDisposable
     }
 
     [Fact]
+    public async Task For_an_mvp_a_design_with_the_tokens_of_an_approved_one_goes_on_without_daniel()
+    {
+        // ADR-098
+        var (box, git) = Committed("design/issue-7/mockup/digest.html", "design/issue-7/tokens.css", "design/issue-7/screens/digest-desktop.png");
+        box.Rules["git status --porcelain=v1"] = Ok(Status("?? design/issue-7/mockup/digest.html"));
+        box.Rules["git ls-tree -r --name-only"] = Ok("design/issue-3/tokens.json\ndesign/issue-5/tokens.json\ndesign/issue-5/brief.md\n");
+        box.Rules["git show HEAD:design/issue-7/tokens.json"] = Ok("{\"same\":1}\n");
+        box.Rules[$"git show {Base}:design/issue-5/tokens.json"] = Ok("{\"same\":1}\n");
+        box.Rules[$"git show {Base}:design/issue-3/tokens.json"] = Ok("{\"other\":1}\n");
+        var stage = new IssueStage(Rules, IssueStageTests.Loops, new PostedCommentTests.Gh(), new EventLog(EventsPath), stage: ProductStage.Mvp);
+        DesignRun Mvp() => new(Rules, stage, box, null, Space(box, git), new DesignTools(box, Path.Combine(Paths.Root, "factory", "design")), DesignFiles.Work(Product, 7), Base);
+
+        var outcome = await Mvp().FinishAsync(Request, new StageResult(StageOutcome.Done, Output(), 1, null, null, "t"), "design", post: false, CancellationToken.None);
+
+        Assert.Equal((DesignRun.StyleApproved, "ready", TransitionRules.SystemActor), (outcome.Decision.On, outcome.Decision.To, outcome.Decision.Actor));
+        Assert.Equal(Head, outcome.Decision.HeadSha);
+        Assert.Contains("design/issue-5", outcome.Decision.Note, StringComparison.Ordinal);
+
+        // new tokens: a new style, so Daniel approves it as before
+        box.Rules["git show HEAD:design/issue-7/tokens.json"] = Ok("{\"new\":1}\n");
+        Assert.Equal("needs-human", (await Mvp().FinishAsync(Request, new StageResult(StageOutcome.Done, Output(), 1, null, null, "t"), "design", post: false, CancellationToken.None)).Decision.To);
+
+        // and a product in production always asks him
+        box.Rules["git show HEAD:design/issue-7/tokens.json"] = Ok("{\"same\":1}\n");
+        Assert.Equal("needs-human", (await Run(box, git).FinishAsync(Request, new StageResult(StageOutcome.Done, Output(), 1, null, null, "t"), "design", post: false, CancellationToken.None)).Decision.To);
+    }
+
+    [Fact]
+    public void Approved_tokens_are_other_issues_design_tokens_newest_first()
+    {
+        var listing = "design/issue-3/tokens.json\ndesign/issue-12/tokens.json\ndesign/issue-7/tokens.json\ndesign/issue-5/tokens.css\ndesign/x/tokens.json\nsrc/design/issue-9/tokens.json\n";
+        Assert.Equal(["design/issue-12/tokens.json", "design/issue-3/tokens.json"], DesignCheck.ApprovedTokens(listing, "design/issue-7/tokens.json"));
+        Assert.Empty(DesignCheck.ApprovedTokens("", "design/issue-7/tokens.json"));
+    }
+
+    [Fact]
+    public void A_style_approved_design_counts_as_approved_at_its_own_commit()
+    {
+        var reader = new EventReader(EventsPath);
+        Move("ready", "design");
+        new EventLog(EventsPath).Append(new StageEvent
+        {
+            Ts = DateTimeOffset.UtcNow,
+            Repo = "o/shop",
+            Issue = 7,
+            Stage = "ux_designer",
+            Actor = "system",
+            Outcome = DesignRun.StyleApproved,
+            FromStatus = "design",
+            ToStatus = "ready",
+            HeadSha = Head,
+        });
+
+        Assert.Equal(Head, reader.DesignOf("o/shop", 7)!.Commit);
+        Assert.Equal("ready", Rules.Resolve("design", TransitionRules.SystemActor, DesignRun.StyleApproved).To);
+    }
+
+    [Fact]
     public async Task A_design_that_touched_other_files_or_whose_screenshots_failed_waits_for_daniel_with_nothing_pushed()
     {
         var (box, git) = Committed();

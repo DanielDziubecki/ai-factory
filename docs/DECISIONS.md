@@ -2717,3 +2717,23 @@ Consequences: fewer rounds and fewer hand-offs on job-radar, at the cost of edge
 staging and come back as follow-ups or bugs. The judging roles' answer keys run without the stage
 input, so they still check the production rules. Switching back is one line in sandbox.env.
 Design approvals are unchanged by this ADR.
+
+## ADR-098 An MVP's design in an already approved style goes on without Daniel
+
+Status: accepted (2026-12-19)
+
+Context: ADR-063 holds every area:ui ticket for Daniel's approval of its design. For job-radar,
+an MVP (ADR-097), that is one more wait per screen, while the style was settled by the first design
+he approved.
+
+Decision: for an MVP, when the ux_designer finishes with `done`, the executor compares the
+design's `tokens.json` byte for byte with every `design/issue-<N>/tokens.json` on main (newest
+first). Every design on main was approved by Daniel before it was built. If one matches, the issue
+moves design → ready by system on `style_approved` (transitions.yml), recording the design's
+commit, and the scheduler takes it to development with that design (`EventReader.DesignOf`).
+Otherwise, or for a product in production, the design waits for Daniel as before. The designer's
+prompt says to keep the newest approved tokens for an MVP unless the spec asks for a new look.
+
+Consequences: a new screen in the established style reaches development without a wait; a new
+look still needs Daniel. Daniel sees the screenshots in the issue comment and can ask for changes
+on the PR. The first design of a product, and every design in production, is unchanged.

@@ -243,6 +243,9 @@ public sealed class DesignRun(TransitionRules rules, IssueStage stage, ISandbox 
     DevelopmentWorkspace workspace, DesignTools tools, Workspace work, string baseSha)
 {
     public const string ChecksFailed = DevelopmentRun.ChecksFailed;
+
+    /// <summary>The outcome an MVP's design in an approved style moves on (transitions.yml, by system, ADR-098).</summary>
+    public const string StyleApproved = "style_approved";
     private static readonly TimeSpan GitTimeout = TimeSpan.FromMinutes(2);
 
     public async Task<DesignOutcome> FinishAsync(StageRequest request, StageResult result, string from, bool post, CancellationToken cancellationToken)
@@ -274,6 +277,18 @@ public sealed class DesignRun(TransitionRules rules, IssueStage stage, ISandbox 
         }
 
         var asked = stage.Decide(repo, request.Issue, from, request.Role, result) with { HeadSha = check.Head };
+        // ADR-098: an MVP's design in a style Daniel already approved goes on without him
+        if (stage.Mvp && asked.On == "done" && await ApprovedStyleAsync(request, cancellationToken) is { } style
+            && rules.Resolve(from, TransitionRules.SystemActor, StyleApproved) is { To: { } onward })
+        {
+            asked = new IssueDecision(StyleApproved, onward, $"its tokens are those of {style}, a design Daniel approved, and the product is an MVP", [],
+                $"The product is an MVP and this design keeps the approved style of `{style}` (the same tokens), so it goes on to development without waiting for you (ADR-098). Say `/answer` on the PR later if a screen should change.")
+            {
+                Actor = TransitionRules.SystemActor,
+                HeadSha = check.Head,
+            };
+        }
+
         var comment = DesignMarkdown.ForReview(output, repo, request.Issue, check.Head!, result.TraceId);
         if (!post)
         {
@@ -344,12 +359,61 @@ public sealed class DesignRun(TransitionRules rules, IssueStage stage, ISandbox 
             : Fail("git add or commit failed in the worktree", commit.Stderr);
     }
 
+    /// <summary>
+    /// The design folder on main whose tokens.json is byte for byte this design's (ADR-098), or null. Every design on
+    /// main was approved by Daniel before it was built, so the same tokens mean the same, approved style.
+    /// </summary>
+    private async Task<string?> ApprovedStyleAsync(StageRequest request, CancellationToken cancellationToken)
+    {
+        var box = request.Product.Sandbox;
+        var mine = $"{DesignFiles.Dir(request.Issue)}/{DesignFiles.TokensJson}";
+        var all = await sandbox.ExecAsync(box, ["git", "ls-tree", "-r", "--name-only", baseSha, "--", "design"], work.Worktree, GitTimeout, cancellationToken);
+        if (all.ExitCode != 0)
+        {
+            return null;
+        }
+
+        var ours = await sandbox.ExecAsync(box, ["git", "show", "HEAD:" + mine], work.Worktree, GitTimeout, cancellationToken);
+        if (ours.ExitCode != 0)
+        {
+            return null;
+        }
+
+        foreach (var path in DesignCheck.ApprovedTokens(all.Stdout, mine))
+        {
+            var theirs = await sandbox.ExecAsync(box, ["git", "show", $"{baseSha}:{path}"], work.Worktree, GitTimeout, cancellationToken);
+            if (theirs.ExitCode == 0 && theirs.Stdout == ours.Stdout)
+            {
+                return path[..path.LastIndexOf('/')];
+            }
+        }
+
+        return null;
+    }
+
     private static WorkCheck Fail(string reason, string? output = null) => new(false, reason, null, [], output);
 }
 
 /// <summary>The deterministic rules for what a designer may leave in its worktree (ADR-063).</summary>
-public static class DesignCheck
+public static partial class DesignCheck
 {
+    /// <summary>
+    /// The tokens.json files of other designs in a `git ls-tree -r --name-only` listing of main (ADR-098), the newest
+    /// issue first: design/issue-&lt;N&gt;/tokens.json only, never <paramref name="mine"/>.
+    /// </summary>
+    public static IReadOnlyList<string> ApprovedTokens(string listing, string mine)
+    {
+        ArgumentNullException.ThrowIfNull(listing);
+        return [.. listing.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(p => (Path: p, Match: TokensPath().Match(p)))
+            .Where(x => x.Match.Success && x.Path != mine)
+            .OrderByDescending(x => int.Parse(x.Match.Groups[1].Value, CultureInfo.InvariantCulture))
+            .Select(x => x.Path)];
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^design/issue-([0-9]{1,9})/tokens\.json$")]
+    private static partial System.Text.RegularExpressions.Regex TokensPath();
+
     /// <summary>
     /// Why the worktree's changes aren't a mockup, or null when they are: `git status -z` shows only new
     /// files under <c>dir/mockup/</c>, of the allowed kinds, sizes and number, and every screen the
