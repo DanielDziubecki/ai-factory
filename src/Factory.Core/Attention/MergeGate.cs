@@ -137,6 +137,9 @@ public enum GateKind
     /// <summary>It stays in ready-to-merge for Daniel's merge, with `attention:needs-human` and a push.</summary>
     Hold,
 
+    /// <summary>in-review or ready-to-merge → in-dev: the PR conflicts with main, so the developer builds it again on main (ADR-099).</summary>
+    Rebuild,
+
     /// <summary>Every deterministic condition holds: Jev is asked.</summary>
     AskJev,
 
@@ -168,6 +171,7 @@ public static class MergeGate
     public const string InReview = "in-review";
     public const string ReadyToMerge = "ready-to-merge";
     public const string Merged = "merged";
+    public const string InDev = "in-dev";
     public const string Group = "pr";
     public const string AttentionKey = "attention";
     public const string WeakensBrakeKey = "weakens_brake";
@@ -183,6 +187,12 @@ public static class MergeGate
     public const string OnChecksFailed = "checks_failed";
     public const string OnNotMergeable = "not_mergeable";
     public const string OnAutoMerge = "auto_merge";
+
+    /// <summary>A PR that conflicts with main goes back to the developer, who builds it again on today's main (ADR-099).</summary>
+    public const string OnConflict = "conflicts_with_main";
+
+    /// <summary>How many times a conflict goes back to the developer before it waits for Daniel (ADR-099).</summary>
+    public const int ConflictRebuilds = 2;
 
     /// <summary>The outcome of a hold: no move, the attention label (ADR-012's word for it).</summary>
     public const string OnHold = "attention";
@@ -208,6 +218,25 @@ public static class MergeGate
         var midnight = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero);
         return events.Count(e => e["stage"]?.ToString() == EventStage && e["outcome"]?.ToString() == OnAutoMerge
             && DateTimeOffset.TryParse(e["ts"]?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var ts) && ts >= midnight);
+    }
+
+    /// <summary>
+    /// ADR-099: a PR that conflicts with main goes back to the developer, whose next round starts from today's main,
+    /// instead of to Daniel. In review only once the review approved this head (before that the loop is the reviewer's),
+    /// and at most <see cref="ConflictRebuilds"/> times since Daniel last decided; after that the conflict waits for him.
+    /// </summary>
+    public static GateDecision? Rebuild(string status, PrFacts pr, ReviewApproval? approval, int rebuilds)
+    {
+        ArgumentNullException.ThrowIfNull(pr);
+        if (pr.Mergeable != Mergeability.Conflict || rebuilds >= ConflictRebuilds
+            || (status == InReview && (approval is null || approval.Pr != pr.Number || approval.HeadSha != pr.HeadSha)))
+        {
+            return null;
+        }
+
+        return new(GateKind.Rebuild,
+            $"PR #{Num(pr.Number)} conflicts with main, so the developer builds it again on today's main (rebuild {Num(rebuilds + 1)} of {Num(ConflictRebuilds)})",
+            OnConflict);
     }
 
     /// <summary>

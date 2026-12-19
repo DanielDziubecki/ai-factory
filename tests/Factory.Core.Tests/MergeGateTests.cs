@@ -207,6 +207,24 @@ public sealed class MergeGateTests
     }
 
     [Fact]
+    public void A_conflict_goes_back_to_the_developer_twice_once_the_review_approved_the_head()
+    {
+        // ADR-099
+        var conflict = Facts(mergeable: Mergeability.Conflict);
+        Assert.Equal((GateKind.Rebuild, MergeGate.OnConflict), Of(MergeGate.Rebuild("in-review", conflict, Approved, 0)!));
+        Assert.Equal(GateKind.Rebuild, MergeGate.Rebuild("ready-to-merge", conflict, null, 1)!.Kind);
+        Assert.Null(MergeGate.Rebuild("in-review", conflict, Approved, MergeGate.ConflictRebuilds));   // then Daniel, as before
+        Assert.Null(MergeGate.Rebuild("in-review", conflict, null, 0));   // the reviewer's turn
+        Assert.Null(MergeGate.Rebuild("in-review", conflict, new ReviewApproval(12, new string('d', 40)), 0));
+        Assert.Null(MergeGate.Rebuild("in-review", Facts(), Approved, 0));
+        Assert.Null(MergeGate.Rebuild("ready-to-merge", Facts(mergeable: Mergeability.Blocked, state: "BLOCKED"), null, 0));
+        Assert.True(TransitionRules.Load(Paths).Check("in-review", "in-dev", "system", MergeGate.OnConflict).Allowed);
+        Assert.True(TransitionRules.Load(Paths).Check("ready-to-merge", "in-dev", "system", MergeGate.OnConflict).Allowed);
+
+        static (GateKind, string?) Of(GateDecision d) => (d.Kind, d.On);
+    }
+
+    [Fact]
     public void From_review_a_failure_escalates_and_running_checks_wait()
     {
         Assert.Equal((GateKind.Escalate, MergeGate.OnChecksFailed), Of(MergeGate.FromReview(Facts(checks: [new("check", CheckState.Failed, "failure"), new("secrets", CheckState.Passed, "success")]), Approved, Config.Jev)));
@@ -850,6 +868,33 @@ public sealed class MergeGateRunTests : IDisposable
         // the escalation's origin is in-review, so /answer sends the work back to development
         Assert.Equal("in-review", new EventReader(Events.Path).OriginOf(Repo, 7));
         Assert.True(Transitions.Check("needs-human", "in-dev", "human", "answer", "in-review").Allowed);
+        Assert.Single(notifier.Sent);
+    }
+
+    [Fact]
+    public async Task An_approved_pr_that_conflicts_goes_back_to_development_without_a_push_and_not_as_a_review_round()
+    {
+        // ADR-099
+        Approve();
+        var view = GreenView.Replace("\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"CLEAN\"", "\"mergeable\":\"CONFLICTING\",\"mergeStateStatus\":\"DIRTY\"", StringComparison.Ordinal);
+        var gh = new Gh(view);
+        var notifier = new Notifier();
+        var jev = new MergeGateTests.FakeJev(_ => MergeGateTests.Answers());
+
+        var steps = await Gate(gh, jev, notifier).RunAsync(Repo, Issue("in-review"), apply: true, CancellationToken.None);
+
+        Assert.Equal((GateKind.Rebuild, "in-review", "in-dev"), (steps.Single().Kind, steps.Single().From, steps.Single().To));
+        Assert.Equal(["issue", "edit", "7", "--repo", Repo, "--remove-label", "status:in-review", "--add-label", "status:in-dev"], gh.Writes.First());
+        Assert.Contains("built again on main", gh.Calls.Single(c => c.Args[1] == "comment").Stdin, StringComparison.Ordinal);
+        Assert.Empty(notifier.Sent);
+        Assert.Equal(0, new EventReader(Events.Path).MovesSinceHuman(Repo, 7, "in-review", "in-dev"));
+
+        // the second time too; the third waits for Daniel as before
+        Approve();
+        await Gate(new Gh(view), jev).RunAsync(Repo, Issue("in-review"), apply: true, CancellationToken.None);
+        Approve();
+        var third = await Gate(new Gh(view), jev, notifier).RunAsync(Repo, Issue("in-review"), apply: true, CancellationToken.None);
+        Assert.Equal((GateKind.Escalate, "needs-human"), (third.Single().Kind, third.Single().To));
         Assert.Single(notifier.Sent);
     }
 

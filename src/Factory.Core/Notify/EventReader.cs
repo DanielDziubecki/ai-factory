@@ -129,7 +129,9 @@ public sealed class EventReader(string path)
             && e["issue"] is JsonValue n && n.TryGetValue<int>(out var number) && number == issue
             && e["to_status"] is JsonValue).ToList();
         var human = moves.FindLastIndex(e => e["from_status"]?.ToString() == "needs-human");
-        return moves.Skip(human + 1).Count(e => e["from_status"]?.ToString() == from && e["to_status"]?.ToString() == to);
+        // ADR-099: the merge gate sending a conflict back is no round of the review loop
+        return moves.Skip(human + 1).Count(e => e["from_status"]?.ToString() == from && e["to_status"]?.ToString() == to
+            && e["outcome"]?.ToString() != Attention.MergeGate.OnConflict);
     }
 
     /// <summary>
