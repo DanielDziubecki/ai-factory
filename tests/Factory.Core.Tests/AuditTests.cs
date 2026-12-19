@@ -394,6 +394,30 @@ public sealed class AuditTests : IDisposable
     }
 
     [Fact]
+    public void Stages_another_process_runs_take_slots()
+    {
+        // ADR-089: the tick before a pull still runs two stages; this tick has room for the rest of tick_parallel only
+        var state = new TickState(new Dictionary<int, string>(), new Dictionary<int, string>(), 3) { ElsewhereRunning = 2 };
+        var steps = Plan(state, Issue(5, "status:refining"), Issue(6, "status:refining"));
+
+        Assert.Single(steps, s => s.Role == "refiner");
+        Assert.Contains(steps, s => s.Issue == 6 && s.Role is null && s.Reason.Contains("tick_parallel", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Held_count_sees_every_repositorys_locks_but_the_ticks_own()
+    {
+        var dir = Path.Combine(Path.GetDirectoryName(EventsPath)!, "locks");
+        using var a = IssueLock.TryTake(dir, "o/shop", 1);
+        using var b = IssueLock.TryTake(dir, "o/other", 2);
+        IssueLock.TryTake(dir, "o/shop", 3)!.Dispose();   // a released lock file stays, unheld
+
+        Assert.Equal(2, IssueLock.HeldCount(dir, new HashSet<string>()));
+        Assert.Equal(1, IssueLock.HeldCount(dir, new HashSet<string> { Path.GetFullPath(IssueLock.PathFor(dir, "o/shop", 1)) }));
+        Assert.Equal(0, IssueLock.HeldCount(Path.Combine(dir, "none"), new HashSet<string>()));
+    }
+
+    [Fact]
     public void Each_issue_and_repo_has_its_own_journal()
     {
         var log = new EventLog(EventsPath);

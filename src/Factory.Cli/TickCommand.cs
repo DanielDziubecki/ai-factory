@@ -74,6 +74,9 @@ public static class TickCommand
         bool Apply, bool NameProducts, int Parallel, TimeSpan RetryAfter, Dictionary<(string Product, int Issue), Running> Running)
     {
         public bool LimitReached { get; set; }
+
+        /// <summary>Each product's repository, to name the issue locks of the stages this tick runs.</summary>
+        public Dictionary<string, string> Repos { get; } = new(StringComparer.Ordinal);
     }
 
     public static async Task<int> RunAsync(Dictionary<string, string> o, CancellationToken cancellationToken)
@@ -88,7 +91,9 @@ public static class TickCommand
         }
 
         var apply = o.ContainsKey("apply");
-        using var held = TickLock.TryAcquire(FactoryState.TickLockPath());
+        // released early when a pull makes this tick stale (ADR-089), else when the tick ends
+        var held = TickLock.TryAcquire(FactoryState.TickLockPath());
+        using var release = new Release(() => held?.Dispose());
         if (held is null)
         {
             Console.WriteLine("another tick is running; this one does nothing");
@@ -121,6 +126,11 @@ public static class TickCommand
             IssueLines.Install(), control, new TickBrakes(budgets, new BrakeLedger(FactoryState.BrakesPath()), notifier, Console.Error),
             apply, NameProducts: !o.ContainsKey("product"), Math.Max(1, budgets.RateLimits.TickParallel), retryAfter, []);
         var lanes = products.Select(p => new Lane(p, new CrashLog(events, notifier, p.MainRepo))).ToList();
+        foreach (var lane in lanes)
+        {
+            s.Repos[lane.Name] = lane.Repo;
+        }
+
         var stageStatuses = Tick.StageStatuses(rules, models);
         // ADR-081: the code and config this tick loaded; a pull under it ends the tick, the next one runs the new code
         var startSha = apply ? FactoryVersion.Sha(root) : null;
@@ -134,7 +144,10 @@ public static class TickCommand
             if (!stale && Tick.CodeChanged(startSha, startSha is null ? null : FactoryVersion.Sha(root)))
             {
                 stale = true;
-                Console.WriteLine("the factory's code changed under this tick (a pull): nothing new starts; the next tick runs the new code");
+                // ADR-089: the next tick may start now, on the new code; this one only finishes its stages, which hold their issue locks
+                held?.Dispose();
+                held = null;
+                Console.WriteLine("the factory's code changed under this tick (a pull): nothing new starts here, and the next tick starts on the new code while this one finishes its stages");
             }
 
             if (stale)
@@ -225,9 +238,9 @@ public static class TickCommand
             lane.AnyRan |= await lane.Deploying!;
         }
 
-        if (apply)
+        if (apply && !stale)
         {
-            control.WriteRunning([]);
+            control.WriteRunning([]);   // a stale tick leaves the list to the tick that runs now (ADR-089)
         }
 
         foreach (var lane in lanes.Where(l => l.AnyRan))
@@ -337,6 +350,9 @@ public static class TickCommand
             Elsewhere = elsewhere,
             // tick_parallel and tick_max hold across every product (ADR-060)
             Others = [.. s.Running.Where(r => r.Key.Product != lane.Name).Select(r => r.Value.Role)],
+            // ADR-089: stages another process runs, on any product (the tick before a pull), take slots too
+            ElsewhereRunning = IssueLock.HeldCount(FactoryState.IssueLocksPath(),
+                s.Running.Keys.Select(k => Path.GetFullPath(IssueLock.PathFor(FactoryState.IssueLocksPath(), s.Repos[k.Product], k.Issue))).ToHashSet(StringComparer.Ordinal)),
         };
         var steps = Tick.Plan(repo, issues, s.Rules, s.Models, new EventReader(s.Events.Path), state);
         if (lane.First)
@@ -655,4 +671,10 @@ public static class TickCommand
     }
 
     private static string Num(int n) => n.ToString(CultureInfo.InvariantCulture);
+}
+
+/// <summary>Runs an action once when disposed: releases the tick lock whether or not a pull released it first.</summary>
+internal sealed class Release(Action action) : IDisposable
+{
+    public void Dispose() => action();
 }
