@@ -194,6 +194,12 @@ public static class Dashboard
         var byIssue = mine.Where(e => IssueOf(e) is > 0).GroupBy(e => IssueOf(e)!.Value).ToDictionary(g => g.Key, g => g.ToList());
         var plan = input.Plan.ToDictionary(s => s.Issue);
         var running = input.TickRunning ? input.Running.ToDictionary(r => r.Issue) : [];
+        // a stage the tick's list leaves out still runs while its run file grows: the tick before a pull
+        // finishes its stages but no longer lists them (ADR-089), and a stage started by hand never did
+        foreach (var r in input.Runs.Where(r => !r.Ended && r.Issue is not null && r.Started is not null && input.Now - r.LastWrite < Quiet))
+        {
+            running.TryAdd(r.Issue!.Value, new RunningStage(r.Issue.Value, r.Role, r.Started!.Value, input.Product));
+        }
         var prs = input.Prs.Where(p => p.Issue is not null).GroupBy(p => p.Issue!.Value).ToDictionary(g => g.Key, g => g.Max(p => p.Number));
 
         int? PrOf(int issue) => prs.TryGetValue(issue, out var n) ? n
