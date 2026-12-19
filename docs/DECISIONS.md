@@ -2514,3 +2514,24 @@ is new input, so the issue runs at the next round, about a minute later.
 Consequences: Daniel's answers act within a minute instead of after the longest running stage. A
 stage that leaves an issue where it found it still waits for the next tick. A loop now needs Daniel
 to answer every round.
+
+## ADR-089 A tick made stale by a pull lets the next tick start — amends ADR-081
+
+Status: accepted (2026-12-19)
+
+Context: after a pull, the running tick starts nothing new (ADR-081) but holds the tick lock until
+its longest stage ends, up to an hour. The next tick does nothing meanwhile, so every pull on the
+VPS left slots empty. On 2026-12-19 two issues waited with two of four slots free.
+
+Decision:
+- When the tick sees the checkout moved, it releases the tick lock at once and only finishes its own
+  stages. Each holds its issue lock (ADR-047), so the next tick, on the new code, doesn't start them
+  again.
+- `tick_parallel` counts the stages another process runs on any product: every issue lock held
+  outside the tick takes a slot (`IssueLock.HeldCount`). That covers the stale tick's stages and a
+  `factory stage` started by hand.
+- A stale tick doesn't clear the panel's list of running stages when it ends, because the next tick
+  owns that list.
+
+Consequences: a pull costs at most one tick interval (two minutes) of new starts. The panel lists
+only the current tick's stages, so for a while it doesn't show the stale tick's stages as running.
