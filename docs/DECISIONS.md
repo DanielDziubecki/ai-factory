@@ -2687,3 +2687,33 @@ with the other findings, factory-ops proposes a fix as a draft PR. A limit of 0 
 Consequences: on the week of data behind ADR-095, the judge would flag developer and reviewer for
 both limits and idea_planner and plan_critic for rounds. The rounds check has no minimum sample, so
 a single long loop is reported.
+
+## ADR-097 A product can be an MVP: its judges block only on what matters, and its loops end at the merge gate
+
+Status: accepted (2026-12-19)
+
+Context: job-radar is a proof of concept on staging with one user, but the factory judged it as
+if it were in production. In its first week only 3% of specs and 17% of PRs passed at the first
+verdict, and 64% of review loops ended with Daniel (ADR-095), mostly over edge cases and hardening.
+Daniel's rule for an MVP: edge cases are found and fixed after the beta starts, from real use.
+He also wants the current strictness kept for later.
+
+Decision: `products/<name>/sandbox.env` gets an optional `STAGE`, `mvp` or `production`
+(production when unset; `sandbox.sh` and `ProductRegistration` accept only those two). For an MVP:
+- every issue stage gets a trusted input, the product's stage (`ProductRegistration.StageBrief`).
+  It narrows `blocker` and `major` to an unmet acceptance criterion, a broken main path,
+  security, lost or corrupted data, or a weakened brake. Everything else is `minor` or `nit` and
+  never costs a round. Authors build the simplest thing that meets the acceptance. `_common.md`,
+  `reviewer.md`, `spec-critic.md` and `plan-critic.md` say to follow it.
+- a review loop that runs out of rounds with no blocker moves to ready-to-merge without
+  `attention:needs-human`, and the reviewer's approval of that head is recorded, so the merge
+  gate (risk tier, checks, Jev, the daily cap) decides as for any approval. Its findings still go
+  to a follow-up issue (ADR-053).
+
+A product in production is judged exactly as before. job-radar is set to `mvp`; factory-self
+stays in production.
+
+Consequences: fewer rounds and fewer hand-offs on job-radar, at the cost of edge cases that reach
+staging and come back as follow-ups or bugs. The judging roles' answer keys run without the stage
+input, so they still check the production rules. Switching back is one line in sandbox.env.
+Design approvals are unchanged by this ADR.
