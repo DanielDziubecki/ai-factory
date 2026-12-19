@@ -165,12 +165,13 @@ public sealed class ModelsConfig
         }
 
         var provider = Providers[role.Provider];
-        if (string.IsNullOrWhiteSpace(provider.Model))
+        var model = role.Model ?? provider.Model;
+        if (string.IsNullOrWhiteSpace(model))
         {
-            throw new FormatException($"models.yml: provider {role.Provider} has no model");
+            throw new FormatException($"models.yml: role {roleName} has no model, nor has provider {role.Provider}");
         }
 
-        return (role, provider, $"{provider.Provider}/{provider.Model}");
+        return (role, provider, $"{provider.Provider}/{model}");
     }
 
     /// <summary>
@@ -269,6 +270,13 @@ public sealed class ProviderConfig
 public sealed class RoleConfig
 {
     public string Provider { get; init; } = "";
+
+    /// <summary>
+    /// The model for this role, as `pi --list-models` lists it under the provider; null: the provider's own model.
+    /// Light roles run on a smaller model to spare the subscription's limit (ADR-101). A fallback runs on the
+    /// fallback provider's own model.
+    /// </summary>
+    public string? Model { get; init; }
     public string Prompt { get; init; } = "";
     public string? Schema { get; init; }
     public string Budget { get; init; } = "";

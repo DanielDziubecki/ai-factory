@@ -837,6 +837,40 @@ public sealed class StageTests : IDisposable
     }
 
     [Fact]
+    public void Light_roles_run_on_sonnet_and_the_rest_on_their_provider_s_model()
+    {
+        // ADR-101
+        var models = ModelsConfig.Load(Path.Combine(Paths.Config, "models.yml"));
+        foreach (var role in new[] { "idea_planner", "prod_triage", "issue_chat", "idea_chat", "inbox_brief", "inbox_chat" })
+        {
+            Assert.Equal("claude-code/claude-sonnet-5", models.Resolve(role).Model);
+        }
+
+        foreach (var role in new[] { "developer", "refiner", "planner", "ux_designer", "factory_ops" })
+        {
+            Assert.Equal("claude-code/claude-opus-5-5", models.Resolve(role).Model);
+        }
+
+        Assert.Equal("openai-codex/gpt-6.2-sol", models.Resolve("reviewer").Model);
+    }
+
+    [Fact]
+    public async Task A_role_s_own_model_is_checked_and_passed_to_pi()
+    {
+        var yaml = File.ReadAllText(Path.Combine(Paths.Config, "models.yml")).Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Replace("  planner:       {provider: claude,", "  planner:       {provider: claude, model: claude-sonnet-5,", StringComparison.Ordinal);
+        var listed = new FakeRunner(ValidPlan) { Models = "claude-code claude-opus-5-5\nclaude-code claude-sonnet-5" };
+        await Runner(listed, ModelsConfig.Parse(yaml)).Runner.RunAsync(Planner(), CancellationToken.None);
+        Assert.Contains("claude-code/claude-sonnet-5", listed.Calls.Single().PiArguments);
+
+        var missing = new FakeRunner(ValidPlan);   // lists no sonnet
+        var result = await Runner(missing, ModelsConfig.Parse(yaml)).Runner.RunAsync(Planner(), CancellationToken.None);
+        Assert.Equal(StageOutcome.NeedsHuman, result.Outcome);
+        Assert.Contains("claude-sonnet-5 isn't listed", result.Error, StringComparison.Ordinal);
+        Assert.Empty(missing.Calls);
+    }
+
+    [Fact]
     public void The_shipped_judges_fall_back_to_claude_and_the_authors_to_nothing()
     {
         var models = ModelsConfig.Load(Path.Combine(Paths.Config, "models.yml"));
