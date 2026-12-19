@@ -2597,3 +2597,23 @@ environments deploy.yml lists.
 
 Consequences: a merge is live on staging minutes after it merges, once. Bringing production back
 is one PR restoring the block, plus its sign-in settings in Railway and its redirect URI in Google.
+
+## ADR-093 One count of today's runs; the inbox brief settles before it is written again — amends ADR-080
+
+Status: accepted (2026-12-19)
+
+Context: the panel showed "169/300 runs today" beside a warning "243 of 300 stage runs today". The
+figure summed each product's runs; the warning, like the stage_runs_per_day brake, counts every
+run in the event log, and the inbox brief (ADR-080) has no product. The brief alone made 74 of
+them by mid-afternoon: it is rewritten whenever its waits' key changes, the key includes each
+wait's sentence, and a new wait's summary arrives moments after the wait itself, so most new
+waits cost two briefs, each a gate run and a model run.
+
+Decision: the panel's runs-today figure is `Dashboard.RunsToday`, the same count as the warning
+and the brake. A stored brief also serves when it was written for the same issues and kinds
+(`InboxWaits.Issues`, sentences left out) less than 30 minutes ago (`InboxBriefWriter.Settle`)
+and didn't fail; a new or gone wait, or another kind, still writes a new one at once.
+
+Consequences: the figure and the warning agree, and the limit the factory brakes on is the one the
+page shows. The brief runs about half as often. For up to 30 minutes it may use a wait's earlier
+sentence, while its issue list is always current.

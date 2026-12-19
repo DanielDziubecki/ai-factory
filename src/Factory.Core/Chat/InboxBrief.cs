@@ -21,6 +21,9 @@ public sealed record InboxBriefRecord
 {
     public required string Key { get; init; }
     public required DateTimeOffset Ts { get; init; }
+
+    /// <summary>The issues it was written for, without their sentences (<see cref="InboxWaits.Issues"/>, ADR-093); null in older files.</summary>
+    public string? Issues { get; init; }
     public int Waits { get; init; }
     public IReadOnlyList<BriefSentence> Sentences { get; init; } = [];
 
@@ -85,19 +88,31 @@ public sealed class InboxBriefWriter(ChatRole role, Func<IReadOnlyList<StageInpu
 {
     public static readonly TimeSpan RetryAfter = TimeSpan.FromMinutes(30);
 
+    /// <summary>
+    /// How long a brief serves the same issues after their sentences change (ADR-093): a new wait's summary arrives
+    /// moments after the wait, and each brief costs a gate and a model run against the daily limit.
+    /// </summary>
+    public static readonly TimeSpan Settle = TimeSpan.FromMinutes(30);
+
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
-    /// <summary>Whether the stored brief serves these waits: written for them, or failed for them too recently to try again.</summary>
-    public static bool Fresh(InboxBriefRecord? stored, string key, DateTimeOffset now) =>
-        stored is not null && stored.Key == key && (stored.Error is null || now - stored.Ts < RetryAfter);
+    /// <summary>
+    /// Whether the stored brief serves these waits: written for them, or failed for them too recently to try again; or
+    /// written for the same issues (<paramref name="issues"/>) less than <see cref="Settle"/> ago (ADR-093).
+    /// </summary>
+    public static bool Fresh(InboxBriefRecord? stored, string key, DateTimeOffset now, string? issues = null) =>
+        stored is not null
+        && (stored.Key == key && (stored.Error is null || now - stored.Ts < RetryAfter)
+            || issues is not null && stored.Issues == issues && stored.Error is null && now - stored.Ts < Settle);
 
     /// <summary>The brief for these waits: the stored one when it is <see cref="Fresh"/>, otherwise a new one, stored.</summary>
     public async Task<InboxBriefRecord> WriteAsync(IReadOnlyList<InboxWait> waits, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(waits);
         var key = InboxWaits.Key(waits);
+        var issues = InboxWaits.Issues(waits);
         var now = _clock.GetUtcNow();
-        if (store.Load() is { } stored && Fresh(stored, key, now))
+        if (store.Load() is { } stored && Fresh(stored, key, now, issues))
         {
             return stored;
         }
@@ -105,6 +120,7 @@ public sealed class InboxBriefWriter(ChatRole role, Func<IReadOnlyList<StageInpu
         var record = waits.Count == 0
             ? new InboxBriefRecord { Key = key, Ts = now, Waits = 0 }
             : await NewAsync(key, waits, cancellationToken);
+        record = record with { Issues = issues };
         store.Save(record);
         return record;
     }
@@ -223,7 +239,7 @@ public sealed record InboxBriefView(IReadOnlyList<BriefSentence> Sentences, Date
     /// The brief for the page: the stored one, marked current when it was written for the waits shown now, and
     /// whether a new one is being written. With no waits, none.
     /// </summary>
-    public static InboxBriefView? Of(InboxBriefRecord? stored, string key, int waits, bool writing)
+    public static InboxBriefView? Of(InboxBriefRecord? stored, string key, int waits, bool writing, bool current = false)
     {
         if (waits == 0)
         {
@@ -232,7 +248,7 @@ public sealed record InboxBriefView(IReadOnlyList<BriefSentence> Sentences, Date
 
         return stored is null
             ? new InboxBriefView([], null, false, writing, null)
-            : new InboxBriefView(stored.Sentences, stored.Ts, stored.Key == key, writing, stored.Key == key ? stored.Error : null);
+            : new InboxBriefView(stored.Sentences, stored.Ts, current || stored.Key == key, writing, stored.Key == key ? stored.Error : null);
     }
 
     /// <summary>The brief's lines in the daily push: its sentences with how old it is, or nothing when no brief was written.</summary>
