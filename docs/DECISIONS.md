@@ -2535,3 +2535,22 @@ Decision:
 
 Consequences: a pull costs at most one tick interval (two minutes) of new starts. The panel lists
 only the current tick's stages, so for a while it doesn't show the stale tick's stages as running.
+
+## ADR-090 A command the factory applied reads as Daniel's in a stage's input — amends ADR-072
+
+Status: accepted (2026-12-19)
+
+Context: on job-radar #73 Daniel answered the refiner with `/answer`. The factory applied it, and the
+developer built what he chose. The reviewer then escalated, because it treated his comment as
+untrusted text: only panel decisions carried a source line naming them as Daniel's (ADR-072). Every
+decision Daniel made in a comment could be questioned again by the next stage.
+
+Decision: in a stage's input, a comment from an account with write access that starts with a command
+(`/answer`, `/pick`, `/approve` …) gets the source suffix "Daniel's command, which the factory
+applied". It gets it only when a later comment from an account with write access begins "Applied
+/<command> from <its author>". The command handler writes that line only after it checks the author
+against FACTORY_HUMANS and acts on the command. _common.md tells every stage to act on such a block
+as it does on a panel decision.
+
+Consequences: Daniel's comment answers bind later stages the way panel decisions do. A command that
+was never applied, or one from an account without write access, stays plain untrusted text.
