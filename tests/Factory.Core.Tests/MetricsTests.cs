@@ -70,6 +70,44 @@ public sealed class MetricsTests
         Metrics.Window(events, followUps ?? [], Now - TimeSpan.FromDays(7), Now).Numbers.ToDictionary(m => m.Key);
 
     [Fact]
+    public void Roles_split_the_windows_time_and_tokens_chats_included()
+    {
+        // ADR-095: where the time and tokens went; the Story's runs have no tokens, so two get some
+        var events = Story.Select(e => (JsonObject)e.DeepClone()).ToList();
+        events[3]["tokens_in"] = 900;     // developer
+        events[3]["tokens_out"] = 100;
+        events[^1]["tokens_in"] = 3000;   // issue_chat
+
+        var roles = Metrics.Window(events, [], Now - TimeSpan.FromDays(7), Now).Roles.ToDictionary(r => r.Role);
+
+        Assert.Equal(["developer", "issue_chat", "refiner", "reviewer", "spec_critic"], roles.Keys.Order(StringComparer.Ordinal).ToList());
+        Assert.Equal((2, 3.0), (roles["developer"].Runs, roles["developer"].Hours));
+        Assert.Equal(0.75, roles["developer"].TimeShare);      // 3 of the window's 4 hours
+        Assert.Equal(0.25, roles["refiner"].TimeShare);
+        Assert.Equal(1000, roles["developer"].Tokens);
+        Assert.Equal(0.25, roles["developer"].TokenShare);     // 1000 of 4000
+        Assert.Equal(0.75, roles["issue_chat"].TokenShare);    // a chat spends tokens too
+        Assert.Equal("developer", Metrics.Window(events, [], Now - TimeSpan.FromDays(7), Now).Roles[0].Role);   // the longest first
+        Assert.DoesNotContain("command", roles.Keys);          // no model, no run
+    }
+
+    [Fact]
+    public void Loops_count_each_critics_rounds_first_approvals_and_escalations()
+    {
+        var events = Story.ToList();
+        events.Add(E(10, 3, "plan_critic", "changes"));
+        events.Add(E(9, 3, "plan_critic", "changes"));
+        events.Add(E(8, 3, "plan_critic", "escalate", to: "needs-human"));
+
+        var loops = Metrics.Window(events, [], Now - TimeSpan.FromDays(7), Now).Loops.ToDictionary(l => l.Critic);
+
+        Assert.Equal(new LoopStat("refiner", "spec_critic", 2, 1, 1, 0.5, 0.5), loops["spec_critic"]);     // #1 approved, #2 escalated
+        Assert.Equal(new LoopStat("developer", "reviewer", 1, 2, 2, 0, 0), loops["reviewer"]);             // changes, then approve
+        Assert.Equal(new LoopStat("idea_planner", "plan_critic", 1, 3, 3, 0, 1), loops["plan_critic"]);
+        Assert.Empty(Metrics.Window(events, [], Now - TimeSpan.FromDays(14), Now - TimeSpan.FromDays(7)).Loops);   // no verdict in that window
+    }
+
+    [Fact]
     public void First_pass_counts_each_issues_first_verdict_only()
     {
         var n = Numbers(Story);
