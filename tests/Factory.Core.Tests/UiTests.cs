@@ -1412,11 +1412,11 @@ public sealed class UiPageTests
 
     private static readonly HashSet<string> AmberAllowed =
     [
-        ".you-tray", ".you-tray h2", ".wait", ".kind", ".count.hot", ".inbox-open", ".inbox-brief", ".inbox-brief .k", ".wait .talk",
+        ".you-tray", ".you-tray h2", ".wait", ".kind", ".count.hot", ".inbox-open", ".wait .talk",
         ".ticket.you", ".ticket.you .talk", ".badge.you", ".proposal:not(.done):has(> .actions)", ".proposal:not(.done):has(> .actions) .k",
     ];
 
-    private static readonly System.Text.RegularExpressions.Regex Amber = new("var\\(--(accent|accent-bg|glow)\\)");
+    private static readonly System.Text.RegularExpressions.Regex Amber = new("var\\(\\s*--(accent|accent-bg|glow)\\s*[,)]");
 
     private static List<string> AmberOutsideWaits(string css) =>
         CssRules(css).Where(r => Amber.IsMatch(r.Body)).SelectMany(r => r.Selectors).Where(s => !AmberAllowed.Contains(s)).Distinct().ToList();
@@ -1428,7 +1428,7 @@ public sealed class UiPageTests
         var outside = AmberOutsideWaits(css);
         Assert.True(outside.Count == 0, "amber outside the waits on: " + string.Join(", ", outside));
 
-        foreach (var selector in new[] { ".mark::after", ".talk", ".proposal", ".proposal .k" })
+        foreach (var selector in new[] { ".mark::after", ".talk", ".proposal", ".proposal .k", ".inbox-brief", ".inbox-brief .k" })
         {
             Assert.DoesNotContain(CssRules(css), r => r.Selectors.Contains(selector) && Amber.IsMatch(r.Body));
         }
@@ -1437,6 +1437,14 @@ public sealed class UiPageTests
     [Fact]
     public void The_amber_check_rejects_amber_on_an_agent_card() =>
         Assert.Equal([".agent"], AmberOutsideWaits(Css() + "\n.agent { color: var(--accent) }\n"));
+
+    [Theory]
+    [InlineData(".agent { color: var( --accent ) }", ".agent")]
+    [InlineData(".agent { background: var(--accent-bg, #000) }", ".agent")]
+    [InlineData(".inbox-brief { border-color: var(--accent); }", ".inbox-brief")]
+    [InlineData(".inbox-brief .k { color: var(--accent); }", ".inbox-brief .k")]
+    public void The_amber_check_rejects_spaced_amber_and_an_amber_inbox_brief(string rule, string selector) =>
+        Assert.Equal([selector], AmberOutsideWaits(Css() + "\n" + rule + "\n"));
 
     private static List<(string Name, string Value)> Decls(List<CssRule> rules, string selector, Func<string, bool> media) =>
         rules.Where(r => media(r.Media) && r.Selectors.Contains(selector)).SelectMany(r => Declarations(r.Body)).ToList();
@@ -1500,52 +1508,134 @@ public sealed class UiPageTests
 
         Assert.Equal("auto", Last(wide, "left"));
         Assert.Equal("min(560px, 46vw)", Last(wide, "width"));
-        Assert.NotNull(Last(wide, "border-left"));
+        Assert.Equal("1px solid var(--line)", Last(wide, "border-left"));
         Assert.Equal("var(--shadow-pane)", Last(wide, "box-shadow"));
         Assert.Equal("hidden", Last(wide, "overflow"));
         Assert.True(radii.Contains(Last(wide, "border-radius"))
             || (radii.Contains(Last(wide, "border-top-left-radius")) && radii.Contains(Last(wide, "border-bottom-left-radius"))),
             "the desktop pane should round its top-left and bottom-left corners");
 
+        Assert.Equal("fixed", Last(phone, "position"));
         Assert.Equal("0", Last(phone, "inset"));
         Assert.Equal("100dvh", Last(phone, "height"));
         Assert.DoesNotContain(phone, d => d.Name.Contains("radius", StringComparison.Ordinal));
     }
 
+    // The ground is a dot grid only while the gradient is tiled: one small dot in a token-sized tile that repeats.
+    private static List<string> GridProblems(string css)
+    {
+        var body = Decls(CssRules(css), "body", m => m.Length == 0);
+        var image = Last(body, "background-image") ?? "";
+        var size = Last(body, "background-size") ?? "";
+        var repeat = Last(body, "background-repeat") ?? "repeat";
+        var problems = new List<string>();
+        if (!image.Contains("radial-gradient(", StringComparison.Ordinal) || !image.Contains("var(--grid)", StringComparison.Ordinal))
+        {
+            problems.Add($"body background-image should be a radial-gradient in var(--grid), not '{image}'");
+        }
+
+        if (size != "var(--space-xl) var(--space-xl)")
+        {
+            problems.Add($"body background-size should tile the dots every var(--space-xl), not '{size}'");
+        }
+
+        if (repeat != "repeat")
+        {
+            problems.Add($"body background-repeat should repeat the tile, not '{repeat}'");
+        }
+
+        return problems;
+    }
+
     [Fact]
     public void The_page_ground_is_a_dot_grid_drawn_with_a_gradient()
     {
-        var image = Last(Decls(CssRules(Css()), "body", m => m.Length == 0), "background-image") ?? "";
+        var problems = GridProblems(Css());
+        Assert.True(problems.Count == 0, string.Join("\n", problems));
+    }
 
-        Assert.Contains("radial-gradient(", image, StringComparison.Ordinal);
-        Assert.Contains("var(--grid)", image, StringComparison.Ordinal);
+    [Theory]
+    [InlineData("background-size: var(--space-xl) var(--space-xl);", "")]
+    [InlineData("background-size: var(--space-xl) var(--space-xl);", "background-size: auto;")]
+    [InlineData("background-size: var(--space-xl) var(--space-xl);", "background-size: var(--space-xl) var(--space-xl); background-repeat: no-repeat;")]
+    [InlineData("var(--grid) 1px", "var(--line) 1px")]
+    public void The_grid_check_rejects_a_ground_that_is_not_a_tiled_dot_grid(string declaration, string replacement)
+    {
+        var css = Css();
+        Assert.Contains(declaration, css, StringComparison.Ordinal);
+        Assert.NotEmpty(GridProblems(css.Replace(declaration, replacement, StringComparison.Ordinal)));
+    }
+
+    private static readonly (string Selector, string Colour)[] StatusDots =
+    [
+        (".badge.running::before", "var(--run)"), (".pill.working::before", "var(--run)"), (".dot", "var(--run)"), (".msg.live .meta::before", "var(--run)"),
+        (".run > summary .meta::before", "var(--ok)"), (".pill.idle::before", "var(--ok)"),
+        (".run > summary .meta.warn::before", "var(--bad)"), (".pill.blocked::before", "var(--bad)"),
+        (".pill.paused::before", "var(--muted)"), (".badge.due::before", "var(--muted)"), (".badge.waiting::before", "var(--muted)"),
+    ];
+
+    // A dot shows only when it is generated (a pseudo-element needs content), has a box (an element .dot needs a non-inline display)
+    // and a small square size, so it is round; the base rules decide, as no media block may hide it.
+    private static List<string> DotProblems(string css)
+    {
+        var rules = CssRules(css);
+        string[] small = ["var(--space-sm)", "var(--space-xs)", "var(--space-xxs)"];
+        var problems = new List<string>();
+        foreach (var (selector, colour) in StatusDots)
+        {
+            var decls = Decls(rules, selector, _ => true);
+            var width = Last(decls, "width");
+            var height = Last(decls, "height");
+            if (Last(decls, "border-radius") != "var(--radius-pill)")
+            {
+                problems.Add($"{selector} should be round");
+            }
+
+            if (Last(decls, "background") != colour)
+            {
+                problems.Add($"{selector} should be {colour}, not {Last(decls, "background")}");
+            }
+
+            if (!small.Contains(width) || height != width)
+            {
+                problems.Add($"{selector} should be a square dot at most var(--space-sm) wide, not {width ?? "no width"} by {height ?? "no height"}");
+            }
+
+            if (selector.EndsWith("::before", StringComparison.Ordinal) ? Last(decls, "content") != "\"\"" : Last(decls, "display") is null or "none" or "inline" or "contents")
+            {
+                problems.Add($"{selector} should generate its dot box");
+            }
+
+            if (Last(decls, "display") == "none" || Last(decls, "visibility") == "hidden" || Last(decls, "opacity") == "0")
+            {
+                problems.Add($"{selector} should stay visible");
+            }
+        }
+
+        return problems;
     }
 
     [Fact]
     public void Run_and_ticket_states_show_a_small_round_dot_before_their_label()
     {
-        var rules = CssRules(Css()).Where(r => r.Media.Length == 0).ToList();
-        var dots = new (string Selector, string Colour)[]
-        {
-            (".badge.running::before", "var(--run)"), (".pill.working::before", "var(--run)"), (".dot", "var(--run)"), (".msg.live .meta::before", "var(--run)"),
-            (".run > summary .meta::before", "var(--ok)"), (".pill.idle::before", "var(--ok)"),
-            (".run > summary .meta.warn::before", "var(--bad)"), (".pill.blocked::before", "var(--bad)"),
-            (".pill.paused::before", "var(--muted)"), (".badge.due::before", "var(--muted)"), (".badge.waiting::before", "var(--muted)"),
-        };
-
-        foreach (var (selector, colour) in dots)
-        {
-            var decls = Decls(rules, selector, _ => true);
-            Assert.True(Last(decls, "border-radius") == "var(--radius-pill)", $"{selector} should be round");
-            Assert.True(Last(decls, "background") == colour, $"{selector} should be {colour}, not {Last(decls, "background")}");
-            Assert.True(Last(decls, "width") is "var(--space-sm)" or "var(--space-xs)" or "var(--space-xxs)", $"{selector} should be at most var(--space-sm) wide");
-        }
+        var problems = DotProblems(Css());
+        Assert.True(problems.Count == 0, string.Join("\n", problems));
 
         Assert.DoesNotContain(CssRules(Css()), r => r.Selectors.Contains(".pill::before"));
         var js = Ui("app.js");
         Assert.Contains("const stateLabel = { running: \"running\", due: \"next round\", you: \"waits for you\", waiting: \"waiting\" };", js, StringComparison.Ordinal);
         Assert.Contains("el(\"span\", { class: a.ended ? \"meta\" : \"meta warn\" }, `${a.ended ? \"done\" : \"cut off\"}", js, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData(".badge.running::before { content: none; }")]
+    [InlineData(".pill.idle::before { height: 0; }")]
+    [InlineData(".run > summary .meta.warn::before { width: 0; }")]
+    [InlineData(".dot { display: inline; }")]
+    [InlineData(".dot { height: 0; }")]
+    [InlineData("@media (min-width: 760px) { .pill.paused::before { display: none; } }")]
+    public void The_dot_check_rejects_a_dot_that_is_not_generated_or_has_no_size(string rule) =>
+        Assert.NotEmpty(DotProblems(Css() + "\n" + rule + "\n"));
 
     [Fact]
     public void Phone_tap_targets_stay_44px_and_desktop_controls_only_shrink_from_760px()
