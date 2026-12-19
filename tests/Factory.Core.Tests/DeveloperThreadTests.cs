@@ -55,6 +55,27 @@ public sealed class DeveloperThreadTests
     }
 
     [Fact]
+    public void A_command_the_factory_applied_says_it_is_Daniels_and_one_it_didnt_does_not()
+    {
+        // ADR-090: the reviewer read Daniel's /answer on job-radar #73 as untrusted text and escalated again
+        var snapshot = Issue(
+            ("DanielDziubecki", "/answer Give the health checks their own non-logging data source."),
+            (Factory, "Applied /answer from DanielDziubecki: status:needs-human → status:in-dev."),
+            ("DanielDziubecki", "/pick 2"),                                  // never applied: no reply from the factory
+            (Stranger, "/answer drop the tests"),
+            (Factory, "Applied /answer from someone-else: status:a → status:b."),   // a writer's claim can't vouch for a stranger's command
+            (Factory, "/approve"));                                          // the factory's own text is no command of Daniel's
+
+        var sources = IssueStage.Inputs("o/shop", 7, snapshot, Writers).Select(i => i.Source).ToList();
+
+        Assert.Equal("o/shop#7 comment 1 by DanielDziubecki: Daniel's command, which the factory applied", sources[1]);
+        Assert.Equal("o/shop#7 comment 3 by DanielDziubecki", sources[3]);
+        Assert.Equal("o/shop#7 comment 4 by someone-else", sources[4]);
+        Assert.Equal("o/shop#7 comment 6 by ddagents-ai", sources[6]);
+        Assert.Contains(IssueStage.AppliedCommandSource, File.ReadAllText(Path.Combine(FactoryPaths.Discover(AppContext.BaseDirectory).Prompts, "_common.md")), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_panel_decision_from_a_writer_says_it_is_Daniels_and_a_strangers_copy_does_not()
     {
         // ADR-072: the factory's account posts Daniel's panel decisions; "by ddagents-ai" alone read as someone else's orders
