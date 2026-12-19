@@ -195,18 +195,25 @@ public sealed class SchedulerTests : IDisposable
     }
 
     [Theory]
-    [InlineData("merged", true)]
-    [InlineData("deployed", true)]
-    [InlineData("in-review", false)]
-    [InlineData("rejected", false)]      // a rejected dependency is Daniel's call, not the scheduler's
-    public async Task A_dependency_counts_as_done_when_merged_or_deployed(string status, bool picked)
+    [InlineData("merged", true, true)]
+    [InlineData("deployed", true, true)]
+    [InlineData("in-dev", true, false)]           // ADR-091: its spec may be written while the dependency is built
+    [InlineData("in-review", true, false)]
+    [InlineData("ready-to-merge", true, false)]
+    [InlineData("ready", false, false)]           // one level ahead only: a dependency that isn't built yet holds its spec back
+    [InlineData("refining", false, false)]
+    [InlineData("needs-human", false, false)]
+    [InlineData("rejected", false, false)]        // a rejected dependency is Daniel's call, not the scheduler's
+    public async Task A_spec_starts_once_its_dependencies_are_built_and_development_once_they_are_merged(string status, bool spec, bool development)
     {
         Approved();
 
-        var d = await Run(new Gh($"100:{status}", "101:planned", "102:planned"));
+        var s = await Run(new Gh($"100:{status}", "101:planned", "102:planned"));
+        var d = await Run(new Gh($"100:{status}", "101:ready", "102:ready"), lane: SchedulerLane.Development);
 
-        Assert.Equal(picked, d.Single(x => x.Issue == 101).Picked);
-        Assert.False(d.Single(x => x.Issue == 102).Picked);   // still waits for T2
+        Assert.Equal((spec, development), (s.Single(x => x.Issue == 101).Picked, d.Single(x => x.Issue == 101).Picked));
+        Assert.False(s.Single(x => x.Issue == 102).Picked);   // T2 itself isn't built yet
+        Assert.False(d.Single(x => x.Issue == 102).Picked);
     }
 
     [Fact]
