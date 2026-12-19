@@ -250,6 +250,29 @@ public static class Tick
     }
 
     /// <summary>The pause after the streak-th throttle in a row: the base, doubled each time, at most <see cref="MaxBackoff"/> times it.</summary>
+    /// <summary>How many of the role's last approvals in a row ran on the fallback model (ADR-094).</summary>
+    private static int FallbackStreak(List<JsonObject> events, int issue, string role)
+    {
+        var streak = 0;
+        for (var i = events.Count - 1; i >= 0; i--)
+        {
+            var e = events[i];
+            if (IssueOf(e) != issue || e["stage"]?.ToString() != role || e["outcome"]?.ToString() != Approved)
+            {
+                continue;
+            }
+
+            if (e["fallback_from"]?.ToString() is not { Length: > 0 })
+            {
+                break;
+            }
+
+            streak++;
+        }
+
+        return streak;
+    }
+
     private static TimeSpan Backoff(TimeSpan baseDelay, int streak)
     {
         var factor = 1;
@@ -403,6 +426,23 @@ public static class Tick
             if (last is not null && last["model"] is not null && last["stage"]?.ToString() == role && last["outcome"]?.ToString() == FailedRun)
             {
                 steps.Add(new(issue.Number, null, $"its last {role} run had no valid output; run `factory stage {role}` by hand once that is fixed"));
+                continue;
+            }
+
+            // an approval from the fallback model (ADR-085) isn't the gate's: the review runs again on the
+            // configured judge once its usage limit has had time to reset, the pause doubling each time (ADR-094)
+            if (last is not null && last["stage"]?.ToString() == role && last["outcome"]?.ToString() == Approved
+                && last["fallback_from"]?.ToString() is { Length: > 0 } from)
+            {
+                var at = DateTimeOffset.TryParse(last["ts"]?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var ts) ? ts : DateTimeOffset.MinValue;
+                var again = at + Backoff(state.RetryAfter, FallbackStreak(events, issue.Number, role));
+                if ((state.Now ?? DateTimeOffset.UtcNow) < again)
+                {
+                    steps.Add(new(issue.Number, null, $"its {role} approved on the fallback model after {from} hit its limit; it reviews again on {from} after {again.UtcDateTime.ToString("HH:mm", CultureInfo.InvariantCulture)} UTC"));
+                    continue;
+                }
+
+                steps.Add(new(issue.Number, role, $"status:{statuses[0]}, review again on {from}: the last approval ran on the fallback model (ADR-094)"));
                 continue;
             }
 

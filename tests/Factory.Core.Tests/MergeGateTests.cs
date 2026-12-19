@@ -194,6 +194,11 @@ public sealed class MergeGateTests
             MergeGate.FromReview(Facts(), Approved, Config.Jev));
 
     [Fact]
+    public void An_approval_from_the_fallback_model_stays_in_review_for_another_review() =>
+        Assert.Equal(new GateDecision(GateKind.Wait, "the review ran on the fallback model after openai-codex hit its usage limit; it is reviewed again on openai-codex"),
+            MergeGate.FromReview(Facts(), Approved with { FallbackFrom = "openai-codex" }, Config.Jev));   // ADR-094: never ready-to-merge, never Daniel's
+
+    [Fact]
     public void Without_an_approval_of_the_head_the_gate_says_nothing()
     {
         Assert.Equal(GateKind.Skip, MergeGate.FromReview(Facts(), null, Config.Jev).Kind);
