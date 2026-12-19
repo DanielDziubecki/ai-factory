@@ -151,9 +151,14 @@ merge reaches the live factory only when the VPS checkout is pulled:
 - **after**: the sha has `7f284c0` as an ancestor (`git merge-base --is-ancestor`), whether or not
   the sha is on `main`: a local branch or an unmerged checkout that contains the ADR counts;
 - **before**: the sha is in `main`'s history and git says it lacks `7f284c0`;
-- **unknown**: the move has no `job_id`, no run event with a `model` in its job, a run without a
-  `factory_sha`, runs with several different shas, a sha the checkout doesn't have, or a sha off
-  `main` that lacks `7f284c0` (it may carry the change under another commit).
+- **unknown**: the move has no `job_id`, no run in its job, a run without a `factory_sha`, runs
+  with several different shas, a sha the checkout doesn't have, or a sha off `main` that lacks
+  `7f284c0` (it may carry the change under another commit).
+
+A move's **run** is an event with a `model` of the same product (`repo` job-radar) and the same
+`issue`, with the same `job_id`, logged at any time, in the window or out of it (a run before the
+window still tells which code the move came from). Events without an `issue`, or of another issue
+or another repo, never supply provenance, even when they share the move's `job_id`.
 
 So the two plan_critic approves at 20:50 and 21:29 may be before or after: 20:50 UTC is before
 the merge, 21:29 is after it, but neither time says what the VPS was running. Each move's
@@ -413,21 +418,23 @@ if newest != EVIDENCE:
 verified = not problems
 print("verified: the window matches #149" if verified else "NOT VERIFIED: " + "; ".join(problems))
 
-# 4. each move's run: the events with a model and the same job_id carry the factory_sha (StageRunner)
+# 4. each move's run: the model-bearing events of the same product and issue with the same job_id
+#    carry the factory_sha (StageRunner). Built from `mine`, not filtered by the window, so a run
+#    before the window still counts; events without an issue, or of another issue or repo, never do.
 runs = {}
-for e in events:
+for e in mine:
     if s(e, "job_id") is not None and has_model(e):
-        runs.setdefault(s(e, "job_id"), []).append(e)
+        runs.setdefault((issue_of(e), s(e, "job_id")), []).append(e)
 def sha_of(run):
     v = s(run, "factory_sha")
     return v.strip().lower() if v and v.strip() else "none"
 def side(sha):
     return "after" if sha in after and sha not in before else "before" if sha in before and sha not in after else "unknown"
 def provenance(e):
-    job = s(e, "job_id")
-    if job is None or job not in runs:
+    key = (issue_of(e), s(e, "job_id"))
+    if key[1] is None or key not in runs:
         return "not tied to a run", "unknown"
-    found = {sha_of(r) for r in runs[job]}
+    found = {sha_of(r) for r in runs[key]}
     if len(found) > 1:
         return "several: " + ",".join(sorted(found)), "unknown"
     sha = found.pop()
@@ -495,8 +502,10 @@ What it does, in order:
    rotated or cut can keep the judge event and still be a different window: then its numbers are
    not #149's.
 6. **One row per `Against` move**: `ts`, issue, stage, outcome, kind, `job_id`, `factory_sha` (or
-   `not tied to a run`, or `several: …`), and before/after/unknown. Then totals per kind and per
-   before/after/unknown.
+   `not tied to a run`, or `several: …`), and before/after/unknown. The `factory_sha` comes from
+   the move's run: the events with a `model` of the same product and issue with the same `job_id`,
+   at any time, in the window or out of it. Events without an `issue`, or of another issue or
+   repo, never supply it. Then totals per kind and per before/after/unknown.
 7. **Recurrence after ADR-086.** It counts the window's plan_critic runs with *after* provenance
    that **answered** (run outcome `done` or `escalate`). A run whose model wasn't listed, whose pi
    never started, timed out or failed, or that gave no valid output is still logged by
@@ -578,7 +587,8 @@ That gives 21 active issues (101 … 119, 57, 58) and 15 asked ones (101 … 113
 
 **The coverage log**, one case per row. All issues are job-radar's. "T" is `2026-12-15T10:00:00Z`,
 "lo" is now − 7 days (`2026-12-12T05:17:12.3456784Z`), and "± 1 tick" changes the 7th fractional
-digit. Moves without a stated `job_id` have none.
+digit. Moves without a stated `job_id` have none. Every event has an explicit `ts`, and a role's
+move has that role as `actor`, unless the row says otherwise.
 
 | Events | Expected row or effect |
 | --- | --- |
@@ -592,21 +602,35 @@ digit. Moves without a stated `job_id` have none.
 | #5: a `deploy`/`system`/`rollback_failed` move at T with `job_id` `j5`, which has no run; #5 has no run at all | system stop, `not tied to a run`; counted in `Against`, not in questions |
 | #6: a `developer` event with outcome `crashed` and no model at T, and a `developer`/`system`/`checks_failed` move | #6 active; system stop, `not tied to a run` |
 | #7: an `issue_chat` event with a model at T, and a refiner/`escalate` move with summary "It asks: scope?" | #7 not active (a chat is not a run): stage's own question, counted in `Against`, not in questions |
-| #8: a refiner run (`a…a`, `escalate`) and its move ("It asks: a?"), both at lo | inside: stage's own question, after |
+| #8: a refiner run (`a…a`, job `j8`, `escalate`) and its move in `j8` ("It asks: a?"), both at lo | inside: stage's own question, after |
 | #9: a refiner run and move, both at lo − 1 tick | outside |
 | #10: a refiner run (`a…a`) at lo + 1 tick | #10 active, no move |
 | #11: a refiner run and move, both at now | outside |
 | #12: a refiner run (`a…a`, job `j12`) and a refiner/`escalate` move by actor `human` in `j12`, both at now − 1 tick | inside, `unclassified`, after |
 | #13: two plan_critic runs in job `j13` at T, shas `a…a` and `b…b`, and a plan_critic/`escalate` move in `j13` with summary "It asks: order?" | stage's own question, `several: a…a,b…b`, unknown |
 | #16: a refiner run at now + 1 tick | outside |
+| #17: a plan_critic run (`b…b`, job `j17`, outcome `escalate`) at T, its plan_critic/`escalate` move in `j17` with the `RoundsOut` summary, and a plan_critic run with a model but no `issue` (`a…a`, job `j17`) at T | loop ran out, `b…b`, before (not `several: …`): adds nothing to the loop-ran-out-after or could-be-either counts |
+| #18: a plan_critic/`escalate` move in `j18` at T with the `RoundsOut` summary, no run on #18, and a plan_critic run with a model but no `issue` (`a…a`, job `j18`) at T | loop ran out, `not tied to a run`, unknown: counted once in could be either, never as after; not active |
+| #19: a refiner run (`a…a`, job `j19`, `escalate`) at lo − 1 day, and its refiner/`escalate` move in `j19` at T ("It asks: z?") | `a…a`, after: a run before the window still gives provenance; #19 not active, so in count, not in questions |
+| #20: a refiner/`escalate` move in `j20` at T ("It asks: w?"), and a refiner run (`a…a`, job `j20`) logged on #10 at T | `not tied to a run`, unknown: a run on another issue never gives a sha; #20 not active |
+| #1 again: a plan_critic run with `repo` `DanielDziubecki/other`, issue 1, job `j1b`, sha `a…a`, at T | #1's `j1b` row stays `b…b`, before; active, asked, questions and count unchanged |
 | a move on #14 without `ts`; the line `not json at all`; the line `[1,2]`; a line of 100 000 `[` then 100 000 `]` | skipped lines: 4 |
 | a refiner/`escalate` move at T without `issue` | left out |
 | #15: a `tick`/`waits` event with a model at T | left out (not a run) |
 
-It printed: active 9 (#1, 2, 3, 4, 6, 8, 10, 12, 13), asked 8 (all but #10: 89%), questions 10,
-count 12 (the extra two are #5 and #7), the `NOT VERIFIED` line, `skipped lines: 4`, and the
-totals "required-by-rule 2, loop ran out 1, stage's own question 4, system stop 2, status repair 1,
-undecided 1, unclassified 1" and "before 1, after 5, unknown 6".
+It printed: active 10 (#1, 2, 3, 4, 6, 8, 10, 12, 13, 17), asked 9 (all but #10: 90%), questions
+11, count 16 (the extra five are #5, #7, #18, #19 and #20), the `NOT VERIFIED` line,
+`skipped lines: 4`, the totals "required-by-rule 2, loop ran out 3, stage's own question 6, system
+stop 2, status repair 1, undecided 1, unclassified 1" and "before 2, after 6, unknown 8", then
+"plan_critic runs in the window that answered with post-ADR-086 provenance: 3; loop-ran-out
+plan_critic moves after ADR-086: 0; plan_critic escalations that could be either: 1" (#18) and
+"recurrence after ADR-086: undetermined (the window is not #149's)".
+
+The previous revision of this command, which looked a move's run up by `job_id` alone among all
+events, printed on the same log: #17 and #1's `j1b` `several: a…a,b…b`, #18 and #20 `a…a`, after,
+totals "before 0, after 8, unknown 8", and "loop-ran-out plan_critic moves after ADR-086: 1;
+… could be either: 2". So the log catches a run index that reads records without an issue, of
+another issue or of another repo. Every other log above printed the same with both revisions.
 
 ## Findings
 
