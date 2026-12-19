@@ -22,6 +22,8 @@ platform.claude.com
 chatgpt.com
 auth.openai.com
 api.openai.com
+# Qwen Token Plan: Pi's qwen-token-plan-individual provider, the judges' fallback (ADR-100)
+token-plan.maas.qwencloudapi.com
 
 # .NET packages (ADR-008); Node packages for Pi and its extensions
 api.nuget.org

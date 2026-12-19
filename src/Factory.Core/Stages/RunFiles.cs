@@ -11,6 +11,9 @@ public sealed record RunRecord(string? JobId, string? StartedBy, string? Revisio
 {
     /// <summary>The provider whose usage limit sent this run to its fallback (ADR-085); null when it ran as configured.</summary>
     public string? FallbackFrom { get; init; }
+
+    /// <summary>The models.yml provider the run went on with after <see cref="FallbackFrom"/>'s limit (ADR-100).</summary>
+    public string? FallbackTo { get; init; }
 }
 
 /// <summary>

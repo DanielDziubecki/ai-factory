@@ -346,7 +346,7 @@ public static class StageCommand
 
         if (pr is not null)
         {
-            var review = new ReviewRun(issueStage!, gh!, events, tokens!.Login);
+            var review = new ReviewRun(issueStage!, gh!, events, tokens!.Login, authorProvider: models.Roles.TryGetValue(DeveloperThread.Developer, out var author) ? author.Provider : null);
             return await FinishReviewAsync(review, request, result, status!, pr, o.ContainsKey("post"), notifier, model, cancellationToken);
         }
 
