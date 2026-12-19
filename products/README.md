@@ -23,7 +23,16 @@ REPOS="DanielDziubecki/shop"
 MEMORY=6GiB
 # The sandbox's disk limit (whole GiB); 20GiB if left out (ADR-016)
 DISK=30GiB
+# How strictly the factory judges the work (ADR-097): mvp or production; production if left out
+STAGE="mvp"
 ```
+
+`STAGE="mvp"` is for a proof of concept on staging. Its critics and reviewer block only on an unmet
+acceptance criterion, a broken main path, security, data or a weakened brake; edge cases, hardening
+and polish become minor findings fixed after the beta starts. A review loop that runs out of rounds
+with no blocker goes to the merge gate like an approval, not to Daniel. Every other brake stays: risk
+tiers, Jev, tests and CI. Switch to `STAGE="production"` (or remove the line) to judge as strictly
+as before.
 
 ## `products/<product>/allowlist.txt` (optional)
 
