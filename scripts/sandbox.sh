@@ -169,6 +169,9 @@ ours() {
 }
 # /etc/environment holds the proxy settings after lockdown; incus exec doesn't read it by itself.
 inside() { incus exec "$NAME" -- bash -lc "set -a; [ -f /etc/environment ] && . /etc/environment; set +a; $*"; }
+# Docker restarted with its start limit cleared first: provision and lockdown restart it within seconds,
+# and once systemd hits start-limit-hit it never starts Docker again (job-radar, 2026-12-19).
+DOCKER_RESTART='systemctl reset-failed docker.service docker.socket 2>/dev/null || true; systemctl restart docker && systemctl is-active --quiet docker'
 bridge_ip() { incus network get "$BRIDGE" ipv4.address | cut -d/ -f1; }
 
 # Incus from Zabbly (the Incus maintainers' own packages), its 6.0 LTS line. Ubuntu's 6.0.0
@@ -402,7 +405,7 @@ cmd_provision() {
         inside "gpasswd -d $AGENT sudo >/dev/null"
     fi
     inside "id -nG $AGENT | grep -qw sudo" && fail "couldn't take sudo away from $AGENT"
-    inside "systemctl restart docker"
+    inside "$DOCKER_RESTART" || fail "Docker didn't start in $NAME: incus exec $NAME -- journalctl -u docker -n 30"
     say "the factory's setup files in $FACTORY_INSIDE (owned by root; the agent can read, not change)"
     push_factory_files
     if [ -n "$proxy" ]; then
@@ -641,7 +644,7 @@ rewrite_environment() {
 
 proxy_inside() {
     local proxy=$1
-    incus exec "$NAME" -- env PROXY="$proxy" AGENT="$AGENT" MERGE="$DOCKER_MERGE_PY" \
+    incus exec "$NAME" -- env PROXY="$proxy" AGENT="$AGENT" MERGE="$DOCKER_MERGE_PY" RESTART="$DOCKER_RESTART" \
         REWRITE="$(declare -f rewrite_environment)" bash -s <<'INSIDE'
 set -euo pipefail
 eval "$REWRITE"
@@ -651,7 +654,8 @@ if command -v docker >/dev/null; then
     mkdir -p /etc/systemd/system/docker.service.d
     printf '[Service]\nEnvironment=HTTPS_PROXY=%s HTTP_PROXY=%s NO_PROXY=localhost,127.0.0.1\n' "$PROXY" "$PROXY" \
         > /etc/systemd/system/docker.service.d/sandbox-proxy.conf
-    systemctl daemon-reload && systemctl restart docker
+    systemctl daemon-reload
+    bash -c "$RESTART" || { echo "Docker didn't start after the proxy settings: journalctl -u docker -n 30" >&2; exit 1; }
 fi
 # containers and image builds started by the agent's Docker get the proxy too. The agent owns its
 # home, so a symlinked ~/.docker could point root's write anywhere: replace it with a real folder.
