@@ -202,7 +202,7 @@ h2 { margin: 0; font-size: var(--font-size-section); font-weight: var(--font-wei
 .headline { margin-top: var(--space-sm); font-size: var(--font-size-headline); line-height: var(--line-height-tight); font-weight: var(--font-weight-bold); letter-spacing: -.02em; max-width: 30ch; }
 .notes { list-style: none; margin: var(--space-md) 0 0; padding: 0; display: grid; gap: var(--space-sm); }
 .notes:empty { display: none; }
-.notes li { padding: var(--space-sm) var(--space-md); border-left: 2px solid currentColor; background: var(--panel); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; font-size: var(--font-size-small); }
+.notes li { padding: var(--space-sm) var(--space-md); border-left: 2px solid currentColor; background: var(--panel); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; font-size: var(--font-size-small); overflow-wrap: anywhere; }
 .notes.bad { color: var(--bad); font-weight: var(--font-weight-semibold); }
 .notes.warn { color: var(--ink); }
 .notes.warn li { border-left-color: var(--edge); }
@@ -297,7 +297,8 @@ details[open] > summary::before { transform: rotate(45deg); }
 .tabs { display: flex; gap: var(--space-xxs); padding: var(--space-xxs); border-radius: var(--radius-md); background: var(--well); border: 1px solid var(--line); }
 .tab { border-color: var(--well); background: var(--well); color: var(--muted); }
 .tab.active { background: var(--panel); color: var(--ink); border-color: var(--edge); }
-.logbar label { display: flex; align-items: center; gap: var(--space-sm); color: var(--muted); font-size: var(--font-size-small); }
+.logbar label { display: flex; align-items: center; gap: var(--space-sm); color: var(--muted); font-size: var(--font-size-small); min-width: 0; max-width: 100%; }
+.logbar select { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
 .log { max-height: 60vh; overflow: auto; padding-bottom: var(--space-md); }
 .ev { display: grid; grid-template-columns: auto 1fr; gap: 0 var(--space-md); padding: var(--space-sm) 0; border-top: 1px solid var(--line); font-size: var(--font-size-small); }
 .ev .ts { color: var(--muted); font-family: var(--font-mono); font-size: var(--font-size-micro); padding-top: var(--space-xxs); }
