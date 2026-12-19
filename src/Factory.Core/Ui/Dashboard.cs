@@ -505,7 +505,7 @@ public static class Dashboard
     {
         ArgumentNullException.ThrowIfNull(rows);
         var free = Math.Max(1, parallel) - running;
-        var waiting = rows.Where(r => r.State is "waiting" or "you")
+        var waiting = rows.Where(r => r.State is "waiting" or "you" && r.Status != "rejected")   // a rejected issue goes nowhere: it waits for nothing
             .OrderBy(r => r.State == "you" ? 0 : 1).ThenBy(r => r.Product, StringComparer.Ordinal).ThenBy(r => r.Issue)
             .ToList();
         var why = new List<string>
