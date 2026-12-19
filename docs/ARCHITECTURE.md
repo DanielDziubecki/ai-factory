@@ -122,7 +122,9 @@ Cap: `budgets.yml: proposals_per_day`.
 * The scheduler (`factory schedule --product P [--apply]`, src/Factory.Core/Plans/Scheduler)
   moves planned tickets into the spec loop (`planned → refining`, by `system` on `picked`), in
   the plan's order, while fewer than `budgets.yml: wip_refining` tickets are in `refining` or
-  `critique`. A ticket waits until every ticket it depends on is `merged` or `deployed`. The
+  `critique`. A ticket waits until every ticket it depends on is at least being built (`in-dev`,
+  `in-review`, `ready-to-merge`, `merged` or `deployed`; ADR-091); into development, until each is
+  `merged` or `deployed`. The
   tickets and their dependencies come from the factory's plan records, never from issue text,
   so an issue the factory didn't create from a plan is never picked. Each move is an event
   (`stage: schedule`). Without `--apply` it only shows what it would do.

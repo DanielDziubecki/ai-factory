@@ -2554,3 +2554,27 @@ as it does on a panel decision.
 
 Consequences: Daniel's comment answers bind later stages the way panel decisions do. A command that
 was never applied, or one from an account without write access, stays plain untrusted text.
+
+## ADR-091 A spec may be written one level ahead of its dependencies — amends ADR-026
+
+Status: accepted (2026-12-19)
+
+Context: the scheduler moved a planned ticket into the spec loop only once every ticket it depends
+on was merged or deployed. A milestone's plan is mostly a chain (job-radar M1: nearly every ticket
+waits for #64, which waits for #62 and #63), so while two tickets were built the factory ran one
+agent and the other slots stood empty. Then each ticket, once its dependency merged, still spent
+the spec loop's time (refiner, critic, sometimes Daniel's answer) before development could start.
+
+Decision: the spec lane (planned → refining) counts a dependency as met once it is at least being
+built: in-dev, in-review, ready-to-merge, merged or deployed (`SchedulerLane.DependencyMet`). The
+development lane (ready → in-dev) is unchanged: every dependency merged or deployed. A dependency
+still in planned, refining, critique, ready, design or needs-human holds the spec back, so the
+spec runs only one level ahead of the code. The refiner's prompt says a dependency may still be in
+development: it writes against what the milestone says that ticket delivers and names the parts it
+relies on in `assumptions`.
+
+Consequences: specs are ready when their dependencies merge, so development starts at once, and
+Daniel's refinement questions come while other tickets are still being built. A dependency built
+differently from its plan can leave a spec slightly stale; the developer reads the merged code, and
+the reviewer checks the work against both. The spec loop's WIP limit (wip_refining) still bounds
+how much runs ahead.
