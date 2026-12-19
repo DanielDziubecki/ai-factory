@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>factory · issue chat: earlier, applied and open proposals, reply streaming</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-id">
+    <div class="brand"><span class="mark" aria-hidden="true"></span>factory <span id="repo"></span></div>
+    <span id="pill" class="pill working">working</span>
+  </div>
+</header>
+<main>
+  <section id="status" class="status working">
+    <div class="kicker">Sat 19 Dec · 14:36</div>
+    <div id="headline" class="headline">Working on 2 issues. 2 wait for you.</div>
+  </section>
+</main>
+
+<aside id="chat" class="chat" aria-label="Talk an issue through">
+  <header class="chat-top">
+    <div class="chat-title"><strong id="chat-issue"><a href="#issue-131">#131</a></strong> <span id="chat-name">Retry a throttled provider with backoff instead of failing the stage, and log each retry</span></div>
+    <button id="chat-new" type="button" class="small">New chat</button>
+    <button id="chat-close" type="button" class="small" aria-label="Close the chat">✕ Close</button>
+  </header>
+  <div id="chat-facts" class="chat-facts">status:needs-human · escalation from the refiner · the agent reads the issue, the spec and 12 comments</div>
+  <div id="chat-log" class="chat-log" aria-live="polite">
+    <div class="msg daniel">What does retrying inside the stage cost when the provider is down for an hour?<span class="meta">14:21</span></div>
+    <div class="msg agent">With backoff capped at 5 attempts the stage holds its sandbox for about 9 minutes, then fails as today.<span class="meta">14:21 · $0.04</span></div>
+    <div class="proposal">
+      <div class="k">Earlier proposal</div>
+      <code>/pick 1</code>
+      <div class="why">Retry inside the stage: cheaper, but the outage stays hidden.</div>
+    </div>
+    <div class="proposal done">
+      <div class="k">Applied</div>
+      <code>/answer log one line per retry, cut at 240 characters</code>
+    </div>
+    <div class="msg daniel">Go with the tick then.<span class="meta">14:33</span></div>
+    <div class="proposal">
+      <div class="k">Proposed decision</div>
+      <code>/pick 2</code>
+      <div class="why">Hand the issue back to the tick: the outage stays visible on the board and costs one round.</div>
+      <div class="actions"><button type="button" class="primary">✓ Apply</button><button type="button">Change it</button></div>
+    </div>
+    <div class="msg daniel">And what does the notification say?<span class="meta">14:35</span></div>
+    <div id="chat-live" class="msg agent live"><span>The phone gets one push when the stage gives up: "#131 refiner handed back after 5 throttled attempts, next round at 15:00". It doesn't repeat while the</span><span class="meta">writing…</span></div>
+  </div>
+  <form id="chat-form" class="chat-form">
+    <button type="button" class="mic" aria-label="Dictate" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    <textarea id="chat-input" rows="1" maxlength="4000" placeholder="Ask about this issue, or say what you decide…" aria-label="Your message"></textarea>
+    <button id="chat-send" type="submit" class="primary" disabled>Send</button>
+  </form>
+</aside>
+</body>
+</html>
