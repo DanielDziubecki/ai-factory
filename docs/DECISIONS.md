@@ -2637,3 +2637,30 @@ approval stays as a second line.
 
 Consequences: a usage limit costs time, not Daniel's attention. While the judge stays limited, each
 re-review runs on the fallback again (a Claude run), at most once per growing pause.
+
+## ADR-095 The metrics show where the time and tokens go and how each author and critic agree — amends ADR-083
+
+Status: accepted (2026-12-19)
+
+Context: Daniel saw the agents agree poorly and wanted to see on the metrics what takes the most
+time and tokens. The metrics (ADR-083) gave first-pass rates and the causes of reruns, but no
+split by role and no rounds per loop. The event log has, for each model run, its role, duration,
+tokens and cost, and for each critic verdict, its outcome.
+
+Decision: each metrics window adds
+- `Roles`: every model run by role, chats included: runs, hours, tokens in and out, cost, and the
+  role's share of the window's time and tokens, the longest first;
+- `Loops`: for refiner and spec_critic, developer and reviewer, idea_planner and plan_critic, the
+  issues the critic judged in the window, its verdicts per issue (median and p90), the share
+  approved at the first verdict, and the share that ended with Daniel (escalate, or rounds out).
+
+The panel's metrics box shows them as head figures (time to merge, cost per ticket, tickets that
+needed Daniel, waiting for him, each against the week before), then the role bars (time and
+tokens on one 0–100% scale), then a card per loop (three rounds or more marked), then the week
+against the week before and the rerun causes. `factory metrics` and the judge (ADR-084) get the
+same lines in text.
+
+Consequences: the loop to fix first is the one with the most rounds and the most hand-offs to
+Daniel. On the first week of data, that was idea_planner and plan_critic (30 rounds on one idea)
+and developer and reviewer (median 3, 64% ended with Daniel). Chats count in the role split but
+not in the loops.
