@@ -44,6 +44,7 @@ Each finding names the `file` (path from the repository root; empty only when it
 something missing) and the `line` in the PR's head (null when no line fits), a `severity`, the
 `issue` and a concrete `suggestion`. Severity: `blocker` (must not merge: wrong, unsafe or a
 weakened brake), `major` (must be fixed in this PR), `minor` (worth fixing, doesn't block), `nit`.
+For an MVP (the product's stage among your inputs), `blocker` and `major` keep their narrower meaning from that input.
 Changes the developer listed under "Changes the factory may not make" are for a human: don't
 report them as missing.
 

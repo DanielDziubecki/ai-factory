@@ -288,7 +288,9 @@ public sealed class ReviewRun(IssueStage stage, IGh gh, EventLog events, string 
             // the developer's next round reads the issue, so the review goes there too
             await stage.ApplyAsync(repo, request.Issue, request.Role, from, decision, comment, cancellationToken);
         }
-        else
+
+        // ADR-097: an MVP's review loop that ran out with no blocker counts as the reviewer's approval of this head
+        if (decision.To is null || (stage.Mvp && decision.On == IssueStage.RoundsOutOutcome && decision.To == "ready-to-merge"))
         {
             events.Append(new StageEvent
             {

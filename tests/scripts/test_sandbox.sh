@@ -39,6 +39,8 @@ check "REPOS accepts plain owner/name pairs" sb load_product good
 # unchanged behavior, kept under test
 product inject 'REPOS=x/y;touch /tmp/pwned\n'; refuses "sandbox.env with shell syntax is refused" sb load_product inject
 product badkey 'PATH=/tmp\n';                 refuses "sandbox.env with an unknown key is refused" sb load_product badkey
+product mvp 'REPOS="a/app"\nSTAGE="mvp"\n';   check   "STAGE=mvp is accepted (ADR-097)" sb load_product mvp
+product badstage 'REPOS="a/app"\nSTAGE=beta\n'; refuses "STAGE other than mvp or production is refused" sb load_product badstage
 refuses "product names with .. are refused" sb load_product '../x'
 printf '.*\n' > "$FIX/allowlist.txt";         refuses "allowlist line .* is refused" sb allowlist
 printf 'a.com|b.com\n' > "$FIX/allowlist.txt"; refuses "allowlist line with | is refused" sb allowlist
