@@ -2787,3 +2787,27 @@ Consequences: with the plan, a GPT limit no longer stalls merges. Without it, no
 Qwen sees the product's code and the factory's prompts, so a product whose code must not leave
 Claude and GPT keeps qwen out of its fallbacks. The plan key is entered by Daniel and never read
 by the factory.
+
+## ADR-101 Light roles run on Sonnet
+
+Status: accepted (2026-12-19)
+
+Context: every role on the Claude provider ran on Opus 5.5, because models.yml named the model per
+provider. The factory runs on Daniel's subscriptions, so the cost that matters is the Claude
+limit: Opus uses it faster than Sonnet for the same work. In three days, the chats and the inbox
+brief made 220 runs, and the idea planner read 6.3M tokens; none of them writes code.
+
+Decision:
+- **Role model:** a role in models.yml may name its own `model` under its provider. Without one, it
+  runs on the provider's model, as before. The executor checks a role's model against
+  `pi --list-models` in the sandbox like any other. A fallback runs on the fallback provider's own
+  model.
+- **On Sonnet 5:** `idea_planner`, `prod_triage`, `issue_chat`, `idea_chat`, `inbox_brief` and
+  `inbox_chat` move to `claude-sonnet-5`. The idea planner's plan is still judged by the plan
+  critic (GPT), so a weaker plan comes back for revision instead of passing.
+- **On Opus 5.5:** the developer, refiner, planner, UX designer and factory-ops stay there. A
+  weaker result from them costs review rounds, which use the limit too and bring in Daniel.
+
+Consequences: the light roles answer faster and spare the Claude limit. A role goes back to Opus by
+deleting its `model`. The refiner moves only after the spec critic's evals show no more rounds on
+Sonnet.
