@@ -95,6 +95,12 @@ public sealed class MetricLimitsConfig
     public double NeedsYouAbove { get; init; }
     public double FailedRunsAbove { get; init; }
 
+    /// <summary>An author–critic loop whose median rounds reach this is a finding, on any number of issues (ADR-096); 0 turns it off.</summary>
+    public double LoopRoundsAtLeast { get; init; }
+
+    /// <summary>An author–critic loop that sends more than this share of its issues to Daniel, on min_sample issues, is a finding (ADR-096).</summary>
+    public double LoopToYouAbove { get; init; }
+
     /// <summary>Each limit: the metric's key, the limit, and whether a value below it (true) or above it (false) is bad.</summary>
     public IReadOnlyList<(string Key, double Limit, bool Below)> Limits() =>
     [

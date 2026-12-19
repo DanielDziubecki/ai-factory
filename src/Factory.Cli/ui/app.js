@@ -1234,15 +1234,6 @@ function shareRow(m, b) {
     el("span", { class: "m-figure" }, el("b", {}, pct(now)), ` n=${m.sample} `, trend));
 }
 
-// a median as the headline, its p90 and the week before underneath
-function quantileTile(m, b, fmt) {
-  return el("div", { class: "m-tile", title: m.definition },
-    el("div", { class: "muted small" }, m.label),
-    el("div", { class: "m-big" }, m.p50 === null || m.p50 === undefined ? "–" : fmt(m.p50)),
-    el("div", { class: "muted small" }, `p90 ${m.p90 === null || m.p90 === undefined ? "–" : fmt(m.p90)} · n=${m.sample}`),
-    el("div", { class: "muted small" }, `week before: ${b && b.p50 !== null && b.p50 !== undefined ? fmt(b.p50) : "–"} (n=${b ? b.sample : 0})`));
-}
-
 const fmtHours = (h) => (h < 1 ? `${Math.round(h * 60)} min` : h < 48 ? `${h.toFixed(1)} h` : `${(h / 24).toFixed(1)} d`);
 
 // why stages ran again: one bar per cause by cost, the costliest first
@@ -1256,6 +1247,60 @@ function rerunBars(reruns) {
     el("span", { class: "m-figure" }, el("b", {}, usd(r.cost_usd)), ` ${r.runs} runs · ${r.hours.toFixed(1)} h`))));
 }
 
+// a headline number (ADR-095): this week, its p90 and sample, and which way it moved since the week before
+function kpiTile(label, m, b, fmt, value, previous, upIsBetter) {
+  const now = value(m), was = b ? value(b) : null;
+  let trend = el("span", { class: "muted" }, "no week before");
+  if (now !== null && now !== undefined && was !== null && was !== undefined) {
+    const moved = Math.abs(now - was) > Math.max(Math.abs(was) * 0.05, 1e-9);
+    const better = (now > was) === upIsBetter;
+    trend = moved
+      ? el("span", { class: better ? "m-better" : "m-worse" }, `${now > was ? "▲" : "▼"} from ${previous(b)}`)
+      : el("span", { class: "muted" }, `≈ week before (${previous(b)})`);
+  }
+  return el("div", { class: "m-kpi", title: m.definition },
+    el("div", { class: "m-kpi-label" }, label),
+    el("div", { class: "m-big" }, now === null || now === undefined ? "–" : fmt(now)),
+    el("div", { class: "m-kpi-foot" }, trend),
+    el("div", { class: "m-kpi-foot muted" }, m.p90 !== null && m.p90 !== undefined ? `p90 ${fmt(m.p90)} · n=${m.sample}` : `n=${m.sample}`));
+}
+
+const fmtTokens = (t) => (t >= 1e6 ? `${(t / 1e6).toFixed(1)}M` : t >= 1e3 ? `${Math.round(t / 1e3)}k` : `${t}`);
+
+// where the time and the tokens went (ADR-095): two thin bars per role on one 0–100% scale
+function roleBars(roles) {
+  if (!roles.length) return el("div", { class: "empty" }, "No agent ran this week.");
+  const max = Math.max(...roles.map((r) => Math.max(r.time_share, r.token_share)), 0.01);
+  const W = 240, bar = (cls, share, y) => svg("rect", { class: cls, x: 0, y, rx: 2, height: 6, width: Math.max(share > 0 ? 3 : 0, (share / max) * W) });
+  return el("div", { class: "m-bars" }, ...roles.map((r) => el("div", { class: "m-bar-row", title: `${r.runs} runs · ${usd(r.cost_usd)}` },
+    el("span", { class: "m-name" }, r.role, el("span", { class: "muted small" }, ` ${r.runs} runs`)),
+    svg("svg", { class: "m-chart", viewBox: `0 0 ${W} 16`, role: "img", "aria-label": `${r.role}: ${pct(r.time_share)} of time, ${pct(r.token_share)} of tokens` },
+      bar("m-time", r.time_share, 0), bar("m-tok", r.token_share, 9)),
+    el("span", { class: "m-figure" }, el("b", {}, fmtHours(r.hours)), ` ${pct(r.time_share)} · `, el("b", {}, fmtTokens(r.tokens)), ` tok ${pct(r.token_share)}`))));
+}
+
+// each author–critic loop (ADR-095): median rounds as the headline; three rounds or more is marked
+function loopCards(loops) {
+  if (!loops.length) return el("div", { class: "empty" }, "No critic gave a verdict this week.");
+  const meter = (label, share, cls) => el("div", { class: "m-meter-row" },
+    el("span", { class: "muted small" }, label),
+    svg("svg", { class: "m-meter", viewBox: "0 0 100 6", role: "img", "aria-label": `${label}: ${share === null ? "–" : pct(share)}` },
+      svg("rect", { class: "m-meter-track", x: 0, y: 0, width: 100, height: 6, rx: 3 }),
+      share ? svg("rect", { class: cls, x: 0, y: 0, width: Math.max(3, share * 100), height: 6, rx: 3 }) : null),
+    el("b", { class: "small" }, share === null ? "–" : pct(share)));
+  return el("div", { class: "m-loops" }, ...loops.map((l) => el("div", { class: `m-loop${l.median_rounds >= 3 ? " m-hot" : ""}`,
+    title: "Rounds: the critic's verdicts on one issue. First time: its first verdict approved. Ended with you: it escalated or ran out of rounds." },
+    el("div", { class: "m-kpi-label" }, `${l.author} ⇄ ${l.critic}`),
+    el("div", { class: "m-big" }, l.median_rounds === null ? "–" : `${l.median_rounds}`, el("span", { class: "m-unit" }, " rounds")),
+    el("div", { class: "m-kpi-foot muted" }, `median · p90 ${l.p90_rounds ?? "–"} · ${l.issues} issues`),
+    meter("approved first time", l.first_pass, "m-meter-ok"),
+    meter("ended with you", l.ended_with_you, "m-meter-bad"))));
+}
+
+function section(title, hint, ...body) {
+  return el("section", { class: "m-section" }, el("h3", { class: "m-h" }, title, hint ? el("span", { class: "muted small" }, ` ${hint}`) : null), ...body);
+}
+
 function renderMetrics() {
   if (!metrics) { $("metrics").replaceChildren(el("div", { class: "empty" }, "Loading…")); return; }
   // the chosen product's numbers, else the whole factory's (or the only product's)
@@ -1263,22 +1308,34 @@ function renderMetrics() {
   $("metrics-sum").textContent = `${scope.product || "whole factory"}: this week against the week before`;
   const now = Object.fromEntries(scope.now.numbers.map((m) => [m.key, m]));
   const was = Object.fromEntries(scope.before.numbers.map((m) => [m.key, m]));
-  const shares = scope.now.numbers.filter((m) => m.share !== null && m.share !== undefined);
+  const shares = scope.now.numbers.filter((m) => m.share !== null && m.share !== undefined && m.key !== "needs_you");
+  const roles = scope.now.roles || [], loops = scope.now.loops || [];
+  const p50 = (m) => m.p50, share = (m) => m.share;
   const table = el("details", { class: "m-table" }, el("summary", {}, "As a table, with definitions"),
     ...scope.now.numbers.map((m) => el("div", { class: "run" },
       el("strong", {}, m.label), " ", m.value, " ",
       el("span", { class: "muted" }, `(n=${m.sample}; week before: ${was[m.key].value}, n=${was[m.key].sample})`),
-      el("div", { class: "muted small" }, m.definition))));
+      el("div", { class: "muted small" }, m.definition))),
+    ...roles.map((r) => el("div", { class: "run" }, el("strong", {}, r.role), ` ${r.runs} runs, ${fmtHours(r.hours)} (${pct(r.time_share)} of time), ${fmtTokens(r.tokens)} tokens (${pct(r.token_share)}), ${usd(r.cost_usd)}`)),
+    ...loops.map((l) => el("div", { class: "run" }, el("strong", {}, `${l.author} ⇄ ${l.critic}`),
+      ` ${l.issues} issues, median ${l.median_rounds} rounds (p90 ${l.p90_rounds}), approved first time ${l.first_pass === null ? "–" : pct(l.first_pass)}, ended with you ${l.ended_with_you === null ? "–" : pct(l.ended_with_you)}`)));
   $("metrics").replaceChildren(
-    el("div", { class: "m-legend muted small" }, svg("svg", { viewBox: "0 0 14 14", class: "m-key" }, svg("circle", { class: "m-was", cx: 7, cy: 7, r: 5 })), " week before  ",
-      svg("svg", { viewBox: "0 0 14 14", class: "m-key" }, svg("circle", { class: "m-now", cx: 7, cy: 7, r: 6 })), " this week"),
-    el("div", { class: "m-rows" }, ...shares.map((m) => shareRow(m, was[m.key]))),
-    el("div", { class: "m-tiles" },
-      quantileTile(now.ticket_cost, was.ticket_cost, (x) => usd(x)),
-      quantileTile(now.ticket_time, was.ticket_time, fmtHours),
-      quantileTile(now.waited_for_you, was.waited_for_you, fmtHours)),
-    el("h3", { class: "m-h" }, "Why stages ran again, by cost"),
-    rerunBars(scope.now.reruns),
+    el("div", { class: "m-kpis" },
+      kpiTile("Time to merge", now.ticket_time, was.ticket_time, fmtHours, p50, (b) => (b.p50 === null ? "–" : fmtHours(b.p50)), false),
+      kpiTile("Cost per ticket", now.ticket_cost, was.ticket_cost, (x) => usd(x), p50, (b) => (b.p50 === null ? "–" : usd(b.p50)), false),
+      kpiTile("Tickets that needed you", now.needs_you, was.needs_you, pct, share, (b) => (b.share === null ? "–" : pct(b.share)), false),
+      kpiTile("Waiting for you", now.waited_for_you, was.waited_for_you, fmtHours, p50, (b) => (b.p50 === null ? "–" : fmtHours(b.p50)), false)),
+    section("Where the time and tokens go", "",
+      el("div", { class: "m-legend muted small" },
+        svg("svg", { viewBox: "0 0 12 12", class: "m-key" }, svg("rect", { class: "m-time", x: 0, y: 3, width: 12, height: 6, rx: 2 })), " agent time  ",
+        svg("svg", { viewBox: "0 0 12 12", class: "m-key" }, svg("rect", { class: "m-tok", x: 0, y: 3, width: 12, height: 6, rx: 2 })), " tokens"),
+      roleBars(roles)),
+    section("How the agents agree", "· each critic's verdicts per issue", loopCards(loops)),
+    section("This week against the week before", "",
+      el("div", { class: "m-legend muted small" }, svg("svg", { viewBox: "0 0 14 14", class: "m-key" }, svg("circle", { class: "m-was", cx: 7, cy: 7, r: 5 })), " week before  ",
+        svg("svg", { viewBox: "0 0 14 14", class: "m-key" }, svg("circle", { class: "m-now", cx: 7, cy: 7, r: 6 })), " this week"),
+      el("div", { class: "m-rows" }, ...shares.map((m) => shareRow(m, was[m.key])))),
+    section("Why stages ran again", "· by cost", rerunBars(scope.now.reruns)),
     table);
 }
 
