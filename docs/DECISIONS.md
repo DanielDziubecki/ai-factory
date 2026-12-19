@@ -2496,3 +2496,21 @@ Decision:
 Consequences: fewer stops for Daniel, and more choices made by the refiner that he reads after the
 fact. A wrong pick costs a comment and a round, not a blocked ticket. The escalation path (one
 question that blocks the whole task) is unchanged: it always stops.
+
+## ADR-088 Daniel's answer lets an issue run again in the same tick — amends ADR-034
+
+Status: accepted (2026-12-19)
+
+Context: one tick keeps running while any of its stages runs, and the next tick does nothing until
+it ends, so a tick lasts as long as its longest stage (a developer run took 1.5 h on 2026-12-19). In
+a tick, an issue whose run left it in the status it started from doesn't run again, so a stuck stage
+can't loop. But Daniel's answer moved job-radar #73 and #62 back to the status they ran from earlier
+in the same tick, so they waited for the developer on #63 to finish while three slots were free.
+
+Decision: the no-rerun rule skips an issue only when the last word on it isn't Daniel's. A command
+(`/answer`, `/pick`, `/approve`, or a decision from the panel) or a run requested from `factory ui`
+is new input, so the issue runs at the next round, about a minute later.
+
+Consequences: Daniel's answers act within a minute instead of after the longest running stage. A
+stage that leaves an issue where it found it still waits for the next tick. A loop now needs Daniel
+to answer every round.
