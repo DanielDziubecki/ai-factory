@@ -82,7 +82,7 @@ public sealed class AuditTests : IDisposable
         Changes("config/models.yml", t => t.Replace("budget: refine,", "budget: refine, tick_max: 2,", StringComparison.Ordinal));
         Changes("config/models.yml", t => t.Replace("model: claude-opus-5-5", "model: claude-opus-9", StringComparison.Ordinal));     // its provider
         Changes("config/models.yml", t => t.Replace("headless: [\"-p\", \"--mode\", \"json\"]", "headless: [\"-p\"]", StringComparison.Ordinal));   // the harness
-        Changes("config/budgets.yml", t => t.Replace("  refine: 10", "  refine: 11", StringComparison.Ordinal));
+        Changes("config/budgets.yml", t => t.Replace("  refine: 20", "  refine: 21", StringComparison.Ordinal));
         Changes("config/budgets.yml", t => t.Replace("output_retries: 1", "output_retries: 2", StringComparison.Ordinal));
     }
 
