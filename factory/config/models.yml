@@ -19,6 +19,8 @@ harness:
 # model: as `pi --list-models` lists it. The executor checks it against that list inside the
 # product's sandbox before every run, with the run's own isolation and extensions, and stops if
 # it isn't there.
+# A role may name its own model under its provider (ADR-101): the light roles run on Sonnet to spare
+# the Claude subscription's limit; without one a role runs on its provider's model.
 # extensions: files Pi loads for the provider, absolute paths inside the sandbox (no shell
 # expands "~"). The package is pinned to a reviewed commit in the agent's ~/.pi/agent/settings.json.
 providers:
@@ -53,7 +55,7 @@ providers:
 # that label. Pi keeps --no-skills: the model never picks or loads a skill itself.
 roles:
   planner:       {provider: claude, prompt: planner.md,     schema: plan.schema.json,         budget: plan,          input: plan}
-  idea_planner:  {provider: claude, prompt: idea-planner.md, schema: plan.schema.json,        budget: plan,          input: issue, tools: read_only, tick: true}   # plans an idea Daniel opened, reading main (ADR-061)
+  idea_planner:  {provider: claude, model: claude-sonnet-5, prompt: idea-planner.md, schema: plan.schema.json,        budget: plan,          input: issue, tools: read_only, tick: true}   # plans an idea Daniel opened, reading main (ADR-061)
   plan_critic:   {provider: codex,  prompt: plan-critic.md, schema: critique.schema.json,     budget: plan_critique, input: issue, tools: read_only, tick: true}   # reviews an idea's plan (ADR-061)
   triage:        {provider: codex,  prompt: triage.md,      schema: triage.schema.json,       budget: triage, input: issue, tools: read_only, tick: true}   # takes status:proposed issues, reading main (ADR-073)
   refiner:       {provider: claude, prompt: refiner.md,     schema: refined-spec.schema.json, budget: refine, input: issue, tools: read_only, tick: true, skills: [{name: to-spec}]}   # reads main (ADR-042)
@@ -61,11 +63,11 @@ roles:
   developer:     {provider: claude, prompt: developer.md,   schema: development.schema.json,  budget: develop, input: issue, tools: developer, tick: true, tick_max: 2,
                  skills: [{name: tdd}, {name: prove-it-works}, {name: test-behavior-not-implementation}, {name: diagnosing-bugs, when: {label: "type:bug"}}]}   # Pi in a worktree (ADR-026)
   reviewer:      {provider: codex,  prompt: reviewer.md,    schema: review.schema.json,       budget: review, input: pr, tools: read_only, tick: true}    # must differ from developer (ADR-030)
-  prod_triage:   {provider: claude, prompt: prod-triage.md, schema: triage.schema.json,       budget: triage, input: issue}
-  issue_chat:    {provider: claude, prompt: issue-chat.md,  schema: chat-proposal.schema.json, budget: chat, input: issue, tools: read_only}   # `factory ui`'s issue chat: talks an issue through with Daniel, proposes one command (ADR-054)
-  idea_chat:     {provider: claude, prompt: idea-chat.md,   schema: idea-draft.schema.json, budget: chat, input: draft, tools: read_only}   # `factory ui`'s Draft with AI: shapes a new idea with Daniel into one draft ticket (ADR-064)
-  inbox_brief:   {provider: claude, prompt: inbox-brief.md, schema: inbox-brief.schema.json, budget: chat, input: inbox}   # `factory ui`'s brief: at most five sentences on what needs Daniel across the products, cached per set of waits (ADR-080)
-  inbox_chat:    {provider: claude, prompt: inbox-chat.md,  schema: inbox-decisions.schema.json, budget: chat, input: inbox}   # `factory ui`'s Inbox: one conversation about every wait, several decisions at once (ADR-080)
+  prod_triage:   {provider: claude, model: claude-sonnet-5, prompt: prod-triage.md, schema: triage.schema.json,       budget: triage, input: issue}
+  issue_chat:    {provider: claude, model: claude-sonnet-5, prompt: issue-chat.md,  schema: chat-proposal.schema.json, budget: chat, input: issue, tools: read_only}   # `factory ui`'s issue chat: talks an issue through with Daniel, proposes one command (ADR-054)
+  idea_chat:     {provider: claude, model: claude-sonnet-5, prompt: idea-chat.md,   schema: idea-draft.schema.json, budget: chat, input: draft, tools: read_only}   # `factory ui`'s Draft with AI: shapes a new idea with Daniel into one draft ticket (ADR-064)
+  inbox_brief:   {provider: claude, model: claude-sonnet-5, prompt: inbox-brief.md, schema: inbox-brief.schema.json, budget: chat, input: inbox}   # `factory ui`'s brief: at most five sentences on what needs Daniel across the products, cached per set of waits (ADR-080)
+  inbox_chat:    {provider: claude, model: claude-sonnet-5, prompt: inbox-chat.md,  schema: inbox-decisions.schema.json, budget: chat, input: inbox}   # `factory ui`'s Inbox: one conversation about every wait, several decisions at once (ADR-080)
   factory_ops:   {provider: claude, prompt: factory-ops.md, schema: ops-proposal.schema.json, budget: ops, input: friction, tools: read_only}   # `factory ops`: a friction issue in the factory's repo, a fix proposed as a draft PR (ADR-057)
   ux_designer:   {provider: claude, prompt: ux-designer.md, schema: design.schema.json, budget: design, input: issue, tools: designer, workspace: design, mcp: [awwwards], tick: true, tick_max: 1}   # drafts the screens of an area:ui ticket for Daniel's approval (ADR-063)
 
