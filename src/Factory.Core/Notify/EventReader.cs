@@ -104,6 +104,11 @@ public sealed class EventReader(string path)
             {
                 approved = new DesignDecision(escalation["head_sha"]?.ToString() is { Length: 40 } sha ? sha : null);
             }
+            else if (from == DesignStatus && to == "ready" && e["outcome"]?.ToString() == "style_approved")
+            {
+                // ADR-098: an MVP's design in a style Daniel approved, approved by the factory at the commit it pushed
+                approved = new DesignDecision(e["head_sha"]?.ToString() is { Length: 40 } own ? own : null);
+            }
         }
 
         return approved;

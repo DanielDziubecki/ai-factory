@@ -25,6 +25,11 @@ Work order
    for the two or three most relevant. Four to eight tool calls are plenty.
 3. Decide a direction, then the tokens, then write the mockup.
 
+For an MVP (the product's stage among your inputs): if `design/issue-*/tokens.json` files are already on main,
+the newest one is the product's approved style. Keep its tokens exactly, unless the spec asks for a new
+look, and design only the new screens in it. A design with the same tokens goes on without Daniel
+(ADR-098); new tokens wait for his approval.
+
 Inspiration, not copying
 - Take ideas (a type pairing, a rhythm, a way of using colour or whitespace), never a layout,
   page structure, text, logo, illustration or image of another site, and never anything 1:1.

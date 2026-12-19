@@ -37,7 +37,8 @@ transitions:
 
   # design (ADR-063): a ticket labelled area:ui goes to the UX designer first, and Daniel approves its screens
   - {from: ready,     to: design,      by: system,      on: picked_for_design}   # scheduler: area:ui and no approved design yet
-  - {from: design,    to: needs-human, by: ux_designer, on: done}       # the design always waits for Daniel: /approve, or /answer with changes
+  - {from: design,    to: needs-human, by: ux_designer, on: done}       # the design waits for Daniel: /approve, or /answer with changes
+  - {from: design,    to: ready,       by: system,      on: style_approved}   # an MVP's design with the tokens of one Daniel approved goes on (ADR-098)
   - {from: design,    to: needs-human, by: ux_designer, on: escalate}
   - {from: design,    to: needs-human, by: system,      on: checks_failed}         # the executor's own checks of the design (ADR-063)
   - {from: design,    to: needs-human, by: system,      on: injection_suspected}
