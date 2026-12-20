@@ -1267,6 +1267,23 @@ function kpiTile(label, m, b, fmt, value, previous, upIsBetter) {
 
 const fmtTokens = (t) => (t >= 1e6 ? `${(t / 1e6).toFixed(1)}M` : t >= 1e3 ? `${Math.round(t / 1e3)}k` : `${t}`);
 
+// the average closed ticket (ADR-114): its tokens and its time, each with the median beside the mean
+function closedTiles(c, b) {
+  const tile = (label, big, foot, title) => el("div", { class: "m-kpi", title },
+    el("div", { class: "m-kpi-label" }, label),
+    el("div", { class: "m-big" }, big),
+    ...foot.map((f) => el("div", { class: "m-kpi-foot muted" }, f)));
+  const none = (x) => !x || !x.tickets;
+  const was = none(b) ? "week before: none closed" : `week before: ${fmtTokens(b.mean_tokens)} · ${fmtHours(b.mean_hours)} (n=${b.tickets})`;
+  const def = "Issues merged this week: tokens of every stage run on the issue up to its merge (in, cache included, and out; chats left out), and the time from its first event to its merge.";
+  if (none(c)) return [tile("Per closed ticket", "–", ["n=0", was], def)];
+  return [
+    tile("Tokens per closed ticket", fmtTokens(c.mean_tokens), [`avg · median ${fmtTokens(c.median_tokens)} · n=${c.tickets}`, was], def),
+    tile("Time per closed ticket", fmtHours(c.mean_hours), [`avg · median ${fmtHours(c.median_hours)} · n=${c.tickets}`,
+      `agents busy avg ${fmtHours(c.mean_busy_hours)} (median ${fmtHours(c.median_busy_hours)})`], def),
+  ];
+}
+
 // where the time and the tokens went (ADR-095): two thin bars per role on one 0–100% scale
 function roleBars(roles) {
   if (!roles.length) return el("div", { class: "empty" }, "No agent ran this week.");
@@ -1345,6 +1362,7 @@ function renderMetrics() {
     el("div", { class: "m-kpis" },
       kpiTile("Time to merge", now.ticket_time, was.ticket_time, fmtHours, p50, (b) => (b.p50 === null ? "–" : fmtHours(b.p50)), false),
       kpiTile("Cost per ticket", now.ticket_cost, was.ticket_cost, (x) => usd(x), p50, (b) => (b.p50 === null ? "–" : usd(b.p50)), false),
+      ...closedTiles(scope.now.closed, scope.before.closed),
       kpiTile("Tickets that needed you", now.needs_you, was.needs_you, pct, share, (b) => (b.share === null ? "–" : pct(b.share)), false),
       kpiTile("Waiting for you", now.waited_for_you, was.waited_for_you, fmtHours, p50, (b) => (b.p50 === null ? "–" : fmtHours(b.p50)), false)),
     section("How far the backlog is", "· done against waiting", backlogBars(scope)),

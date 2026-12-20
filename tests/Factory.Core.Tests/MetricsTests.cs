@@ -130,6 +130,103 @@ public sealed class MetricsTests
         Assert.Equal("review asked for changes", Metrics.Reruns(byIssue, _ => true)[0].Cause);   // the costliest first
     }
 
+    private static JsonObject WithTokens(JsonObject e, long tokensIn, long tokensOut)
+    {
+        var copy = (JsonObject)e.DeepClone();
+        copy["tokens_in"] = tokensIn;
+        copy["tokens_out"] = tokensOut;
+        return copy;
+    }
+
+    private static ClosedTicketCost Closed(IEnumerable<JsonObject> events) =>
+        Metrics.ClosedTickets([.. events], Now - TimeSpan.FromDays(7), Now);
+
+    [Fact]
+    public void A_closed_ticket_sums_its_stage_runs_tokens_up_to_the_merge_chats_left_out()
+    {
+        // ADR-114: issue 1's runs up to its merge, in and out; a chat and a run after the merge don't count
+        var events = Story.Select((e, i) => i switch
+        {
+            0 => WithTokens(e, 1000, 200),    // refiner
+            3 => WithTokens(e, 3000, 800),    // developer
+            _ => e,
+        }).ToList();
+        events.Add(WithTokens(E(25, 1, "issue_chat", "replied", run: true), 50_000, 1));
+        events.Add(WithTokens(E(10, 1, "developer", "done", run: true, ms: 3_600_000), 70_000, 1));
+
+        var c = Closed(events);
+
+        Assert.Equal(1, c.Tickets);
+        Assert.Equal(5000, c.MeanTokens);
+        Assert.Equal(5000, c.MedianTokens);
+        Assert.Equal(30, c.MeanHours);       // its first event 50 h ago, merged 20 h ago
+        Assert.Equal(30, c.MedianHours);
+        Assert.Equal(4, c.MeanBusyHours);    // 1 h + 2 h + 1 h of stage runs before the merge
+        Assert.Equal(4, c.MedianBusyHours);
+    }
+
+    [Fact]
+    public void Closed_tickets_give_a_mean_and_a_median_over_odd_and_even_counts()
+    {
+        // three tickets: 1, 2 and 6 thousand tokens, closed after 1, 2 and 9 hours
+        List<JsonObject> events = [];
+        foreach (var (issue, tokens, hours) in new[] { (11, 1000L, 1.0), (12, 2000L, 2.0), (13, 6000L, 9.0) })
+        {
+            events.Add(WithTokens(E(30 + hours, issue, "developer", "done", run: true), tokens, 0));
+            events.Add(E(30, issue, "merge", "pr_merged", to: "merged"));
+        }
+
+        var odd = Closed(events);
+        Assert.Equal((3, 3000d, 2000d), (odd.Tickets, odd.MeanTokens!.Value, odd.MedianTokens!.Value));
+        Assert.Equal((4d, 2d), (odd.MeanHours!.Value, odd.MedianHours!.Value));
+
+        // a fourth: the median is the lower middle value from the sample, as every median here (ADR-083)
+        events.Add(WithTokens(E(33, 14, "developer", "done", run: true), 3000, 0));
+        events.Add(E(30, 14, "merge", "pr_merged", to: "merged"));
+        var even = Closed(events);
+        Assert.Equal((4, 3000d, 2000d), (even.Tickets, even.MeanTokens!.Value, even.MedianTokens!.Value));
+        Assert.Equal((3.75, 2d), (even.MeanHours!.Value, even.MedianHours!.Value));
+    }
+
+    [Fact]
+    public void No_closed_ticket_gives_nothing_and_divides_by_nothing()
+    {
+        var open = Closed(Story.Where(e => e["to_status"]?.ToString() != "merged"));
+        Assert.Equal(ClosedTicketCost.None, open);
+        Assert.Equal("none closed (n=0)", Metrics.ClosedLine(open));
+        Assert.Equal(ClosedTicketCost.None, Metrics.Window(Story, [], Now - TimeSpan.FromDays(30), Now - TimeSpan.FromDays(20)).Closed);
+    }
+
+    [Fact]
+    public void Closed_tickets_keep_each_repos_issues_apart()
+    {
+        // the same issue number in two repos is two tickets; another issue's runs don't count
+        List<JsonObject> events =
+        [
+            WithTokens(E(12, 7, "developer", "done", run: true), 1000, 0),
+            E(10, 7, "merge", "pr_merged", to: "merged"),
+            WithTokens(E(14, 7, "developer", "done", run: true, repo: "o/blog"), 3000, 0),
+            E(10, 7, "merge", "pr_merged", to: "merged", repo: "o/blog"),
+            WithTokens(E(11, 8, "developer", "done", run: true), 90_000, 0),   // still open
+        ];
+
+        var c = Closed(events);
+
+        Assert.Equal((2, 2000d, 1000d), (c.Tickets, c.MeanTokens!.Value, c.MedianTokens!.Value));
+        Assert.Equal((3d, 2d), (c.MeanHours!.Value, c.MedianHours!.Value));
+        var scopes = Metrics.Build(events, [("shop", "o/shop"), ("blog", "o/blog")], [], Now, 7);
+        Assert.Equal([2, 1, 1], scopes.Select(s => s.Now.Closed.Tickets));
+        Assert.Equal(3000, scopes[2].Now.Closed.MeanTokens);
+    }
+
+    [Fact]
+    public void The_report_shows_the_average_closed_ticket()
+    {
+        var text = Metrics.Render(Metrics.Build([.. Story.Select((e, i) => i == 3 ? WithTokens(e, 1_500_000, 0) : e)], [("shop", "o/shop")], [], Now, 7));
+        Assert.Contains("  Per closed ticket: avg 1.5M tokens (median 1.5M) · avg 30.0 h (median 30.0 h), agents busy avg 4.0 h (median 4.0 h) · n=1; before: none closed (n=0)",
+            text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_merged_ticket_reports_cost_time_and_work_left()
     {
