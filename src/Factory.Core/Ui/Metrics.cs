@@ -32,7 +32,11 @@ public sealed record MetricsWindow(DateTimeOffset From, DateTimeOffset To, IRead
 }
 
 /// <summary>A scope's numbers for this window and the one before it, so a change shows as before and after.</summary>
-public sealed record MetricsScope(string Product, string Repo, MetricsWindow Now, MetricsWindow Before);
+public sealed record MetricsScope(string Product, string Repo, MetricsWindow Now, MetricsWindow Before)
+{
+    /// <summary>How much of the backlog is done and how much waits (ADR-111); null when its issues were not read.</summary>
+    public BacklogProgress? Backlog { get; init; }
+}
 
 /// <summary>A follow-up issue (its title starts "Follow-up to #N"): N had work left after it merged.</summary>
 public sealed record FollowUp(string Repo, int Issue, int Parent);
@@ -89,6 +93,20 @@ public static class Metrics
         return new MetricsScope(product, repo,
             Window(mine, follow, now - span, now),
             Window(mine, follow, now - span - span, now - span));
+    }
+
+    /// <summary>
+    /// The scopes with their backlog progress (ADR-111) from each repo's issues: a product's from its
+    /// repo, the whole factory's from every repo (without milestones, which are per repo). A scope
+    /// whose repo was not read keeps none.
+    /// </summary>
+    public static IReadOnlyList<MetricsScope> WithBacklog(IReadOnlyList<MetricsScope> scopes, IReadOnlyDictionary<string, IReadOnlyList<BacklogIssue>> issuesByRepo)
+    {
+        ArgumentNullException.ThrowIfNull(scopes);
+        ArgumentNullException.ThrowIfNull(issuesByRepo);
+        return [.. scopes.Select(s => s.Product.Length == 0
+            ? issuesByRepo.Count == 0 ? s : s with { Backlog = Ui.Backlog.Progress(issuesByRepo.Values.SelectMany(i => i)) with { Milestones = [] } }
+            : issuesByRepo.TryGetValue(s.Repo, out var issues) ? s with { Backlog = Ui.Backlog.Progress(issues) } : s)];
     }
 
     /// <summary>The numbers for events in [from, to).</summary>
@@ -356,6 +374,15 @@ public static class Metrics
         {
             var title = scope.Product.Length == 0 ? "the whole factory" : $"{scope.Product} ({scope.Repo})";
             s.Append(CultureInfo.InvariantCulture, $"== {title}, {Day(scope.Now.From)} to {Day(scope.Now.To)} (before: {Day(scope.Before.From)} to {Day(scope.Before.To)})\n");
+            if (scope.Backlog is { } backlog)
+            {
+                s.Append(CultureInfo.InvariantCulture, $"  Backlog: {Ui.Backlog.Line(backlog.All)}\n");
+                foreach (var m in backlog.Milestones)
+                {
+                    s.Append(CultureInfo.InvariantCulture, $"    {m.Name}: {Ui.Backlog.Line(m)}\n");
+                }
+            }
+
             for (var i = 0; i < scope.Now.Numbers.Count; i++)
             {
                 var now = scope.Now.Numbers[i];

@@ -1297,6 +1297,28 @@ function loopCards(loops) {
     meter("ended with you", l.ended_with_you, "m-meter-bad"))));
 }
 
+// how far the backlog is (ADR-111): one bar per product, done against waiting, and each milestone under it
+function backlogBar(name, part, sub) {
+  const W = 240, done = part.total ? (part.done / part.total) * W : 0;
+  return el("div", { class: `m-bar-row${sub ? " m-sub" : ""}`, title: "Done: merged, deployed or closed. Waiting: every other ticket. Ideas, plans and rejected issues are left out." },
+    el("span", { class: "m-name" }, name),
+    svg("svg", { class: "m-chart", viewBox: `0 0 ${W} 12`, role: "img", "aria-label": `${name}: ${part.done_percent}% done, ${part.waiting_percent}% waiting` },
+      svg("rect", { class: "m-wait", x: 0, y: 1, rx: 2, height: 10, width: W }),
+      done > 0 ? svg("rect", { class: "m-done", x: 0, y: 1, rx: 2, height: 10, width: Math.max(3, done) }) : null),
+    el("span", { class: "m-figure" }, el("b", {}, `${part.done_percent}%`), ` done ${part.done}/${part.total} · `,
+      el("b", {}, `${part.waiting_percent}%`), ` waiting ${part.waiting}`));
+}
+
+function backlogBars(scope) {
+  // the whole factory: one bar per product; a product: its bar and its milestones'
+  const scopes = scope.product ? [scope] : metrics.filter((s) => s.product && s.backlog);
+  if (!scopes.length || !scopes.every((s) => s.backlog)) return el("div", { class: "empty" }, "The backlog isn't read yet.");
+  return el("div", { class: "m-bars" }, ...scopes.flatMap((s) => [
+    backlogBar(s.product, s.backlog.all, false),
+    ...(scope.product ? s.backlog.milestones.map((m) => backlogBar(m.name, m, true)) : []),
+  ]));
+}
+
 function section(title, hint, ...body) {
   return el("section", { class: "m-section" }, el("h3", { class: "m-h" }, title, hint ? el("span", { class: "muted small" }, ` ${hint}`) : null), ...body);
 }
@@ -1325,6 +1347,7 @@ function renderMetrics() {
       kpiTile("Cost per ticket", now.ticket_cost, was.ticket_cost, (x) => usd(x), p50, (b) => (b.p50 === null ? "–" : usd(b.p50)), false),
       kpiTile("Tickets that needed you", now.needs_you, was.needs_you, pct, share, (b) => (b.share === null ? "–" : pct(b.share)), false),
       kpiTile("Waiting for you", now.waited_for_you, was.waited_for_you, fmtHours, p50, (b) => (b.p50 === null ? "–" : fmtHours(b.p50)), false)),
+    section("How far the backlog is", "· done against waiting", backlogBars(scope)),
     section("Where the time and tokens go", "",
       el("div", { class: "m-legend muted small" },
         svg("svg", { viewBox: "0 0 12 12", class: "m-key" }, svg("rect", { class: "m-time", x: 0, y: 3, width: 12, height: 6, rx: 2 })), " agent time  ",
