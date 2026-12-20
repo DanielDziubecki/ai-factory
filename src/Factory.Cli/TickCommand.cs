@@ -345,7 +345,7 @@ public static class TickCommand
         }
 
         // ADR-104: the next milestone is planned while this one is built, so free slots get work
-        if (lane.Product.PlanAhead && await PlanAheadAsync(s.Gh, s.Events, lane.Product, s.Apply, cancellationToken) && s.Apply)
+        if (lane.Product.PlanAhead && await PlanAheadAsync(s.Gh, s.Events, lane.Product, issues.Select(i => i.Number).ToHashSet(), s.Apply, cancellationToken) && s.Apply)
         {
             issues = await OpenIssuesAsync(s.Gh, repo, cancellationToken);
             lane.Changed = true;
@@ -615,11 +615,11 @@ public static class TickCommand
         }
     }
 
-    private static async Task<bool> PlanAheadAsync(GhCli gh, EventLog events, ProductRegistration product, bool apply, CancellationToken cancellationToken)
+    private static async Task<bool> PlanAheadAsync(GhCli gh, EventLog events, ProductRegistration product, IReadOnlySet<int> open, bool apply, CancellationToken cancellationToken)
     {
         try
         {
-            var (next, url) = await MilestoneAhead.RunAsync(gh, events, product, apply, cancellationToken: cancellationToken);
+            var (next, url) = await MilestoneAhead.RunAsync(gh, events, product, open, apply, cancellationToken: cancellationToken);
             if (next is not null)
             {
                 Console.WriteLine(apply && url is not null
