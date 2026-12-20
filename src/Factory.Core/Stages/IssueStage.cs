@@ -263,8 +263,9 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
     {
         ArgumentNullException.ThrowIfNull(body);
         var source = $"{repo}#{Number(issue)} comment {number.ToString(CultureInfo.InvariantCulture)} by {author}";
-        return trusted && body.TrimStart().StartsWith(Commands.PanelDecision.Heading, StringComparison.Ordinal)
-            ? source + ": " + PanelDecisionSource
+        return !trusted ? source
+            : body.TrimStart().StartsWith(Commands.PanelDecision.MvpDefaultHeading, StringComparison.Ordinal) ? source + ": " + MvpDefaultSource
+            : body.TrimStart().StartsWith(Commands.PanelDecision.Heading, StringComparison.Ordinal) ? source + ": " + PanelDecisionSource
             : source;
     }
 
@@ -293,6 +294,9 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
 
     /// <summary>What a panel decision's source line says; the prompts name it (factory/prompts/_common.md).</summary>
     public const string PanelDecisionSource = "Daniel's decision, made in the factory panel";
+
+    /// <summary>What an MVP default's source line says (ADR-112); the prompts name it (factory/prompts/_common.md).</summary>
+    public const string MvpDefaultSource = "the factory's MVP default: the recommended option of a question the stage marked non-critical, taken for Daniel";
 
     /// <summary>
     /// The outcome a stage result moves on: a question for a human escalates; an output with a

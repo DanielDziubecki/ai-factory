@@ -22,12 +22,21 @@ public static partial class PanelDecision
     /// <summary>The longest one-line argument shown with its command (`/pick 1`); a longer one is quoted below.</summary>
     public const int InlineMax = 120;
 
-    public static string Comment(HumanCommand command, string? reason, string outcome)
+    /// <summary>The heading of a decision the factory took itself in an MVP: the recommended option of a non-critical question (ADR-112).</summary>
+    public const string MvpDefaultHeading = "## Decided by the factory (MVP default)";
+
+    private const string PanelFooter = "<sub>A human decided this in the factory's panel (`factory ui`) after talking the issue through with its chat agent, "
+        + "instead of typing the command here (ADR-054). The factory's account posts it; the decision is the human's.</sub>";
+
+    private const string MvpDefaultFooter = "<sub>The product is an MVP, and the stage marked its question non-critical: the factory took the recommended option "
+        + "instead of waiting for Daniel (ADR-112). Change it with `/answer <what to do instead>` before the next stage acts on it.</sub>";
+
+    public static string Comment(HumanCommand command, string? reason, string outcome, bool mvpDefault = false)
     {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(outcome);
         var sb = new StringBuilder();
-        sb.Append(Heading).Append("\n\n");
+        sb.Append(mvpDefault ? MvpDefaultHeading : Heading).Append("\n\n");
         var argument = string.IsNullOrWhiteSpace(command.Argument) ? null : SecretMasker.Mask(command.Argument).Trim();
         // a short one-line argument goes with its command (`/pick 1`); the line starts with "Command:",
         // so it is never read as a command itself
@@ -49,14 +58,17 @@ public static partial class PanelDecision
         }
 
         sb.Append('\n').Append(outcome.Trim()).Append("\n\n");
-        sb.Append("<sub>A human decided this in the factory's panel (`factory ui`) after talking the issue through with its chat agent, "
-            + "instead of typing the command here (ADR-054). The factory's account posts it; the decision is the human's.</sub>\n");
+        sb.Append(mvpDefault ? MvpDefaultFooter : PanelFooter).Append('\n');
         return sb.ToString();
     }
 
     /// <summary>Whether the comment is a panel decision: its first non-blank line is the heading.</summary>
     public static bool Is(string body) =>
-        Lines(body).FirstOrDefault(l => l.Trim().Length > 0) == Heading;
+        Lines(body).FirstOrDefault(l => l.Trim().Length > 0) is Heading or MvpDefaultHeading;
+
+    /// <summary>Whether the comment is a decision the factory took itself in an MVP (ADR-112).</summary>
+    public static bool IsMvpDefault(string body) =>
+        Lines(body).FirstOrDefault(l => l.Trim().Length > 0) == MvpDefaultHeading;
 
     /// <summary>The kind of command a panel decision applied, or null when the comment isn't one.</summary>
     public static CommandKind? KindOf(string body)
