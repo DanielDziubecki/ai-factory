@@ -465,7 +465,13 @@ public sealed class CommandHandlerTests : IDisposable
     {
         StageEvent Command(string actor, string? reason) => new()
         {
-            Ts = DateTimeOffset.UnixEpoch, Repo = "o/shop", Issue = 7, Stage = "command", Actor = actor, Outcome = "pick", Reason = reason,
+            Ts = DateTimeOffset.UnixEpoch,
+            Repo = "o/shop",
+            Issue = 7,
+            Stage = "command",
+            Actor = actor,
+            Outcome = "pick",
+            Reason = reason,
         };
 
         Assert.True(MvpDefaults.Allowed([], "o/shop", 7));
