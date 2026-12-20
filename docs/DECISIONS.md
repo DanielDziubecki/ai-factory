@@ -3082,3 +3082,31 @@ Decision, for a product with `STAGE="mvp"` only:
 
 Consequences: one more author and reviewer round on a loop that still disagrees, and less to
 review in the first place. A production product is unchanged.
+
+## ADR-114 The metrics show what an average closed ticket takes in tokens and time — amends ADR-083
+
+Status: accepted (2026-12-20)
+
+Context: Daniel asked how many tokens and how much time closing a ticket takes on average. ADR-083
+gave cost and time to merge as median and p90, with no tokens and, on purpose, no mean.
+
+Decision:
+- `Metrics.ClosedTickets` (src/Factory.Core/Ui) computes, from `events.jsonl` alone and over the same
+  window as the other numbers, per product and for the whole factory:
+  - a closed ticket: an issue (repo and number) with a move to `merged` in the window;
+  - its tokens: `tokens_in` plus `tokens_out` of every stage run on it up to its first such move.
+    `tokens_in` already holds the cache reads and writes (PiOutput sums them), so nothing is added
+    twice. Chat turns and commands are not stage runs and are left out;
+  - its time: the wall clock from its first event in the log to that move;
+  - its agents' busy time: the `duration_ms` of those stage runs.
+- Each is shown as a mean and a median with the number of tickets. The mean is what Daniel asked
+  for; the median beside it shows when one big ticket pulls the mean. The median is the same
+  nearest-rank value as every other median here (the lower middle for an even count). No closed
+  ticket shows n=0 and no number.
+- `factory metrics` prints it as "Per closed ticket"; the panel shows two tiles beside cost per
+  ticket. It is not a `Metric`, so the judge's limits (ADR-084) never read it.
+
+Consequences: Daniel sees the average ticket's spend without leaving the panel. Limits: a ticket
+whose work began before the log did counts only its logged part (the log cannot tell), runs from
+before a field existed count as zero tokens or time, and a ticket reopened after a merge counts up
+to its first merge in the window.
