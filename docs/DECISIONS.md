@@ -2927,7 +2927,9 @@ Decision: the MVP brief (ADR-097), which every issue stage of an MVP reads, adds
   optional integrations and test machinery beyond the acceptance are `minor`.
 
 Consequences: fewer stops; the choices taken show in each output. A product in production is
-judged as before. The guardrails stay: risk tiers, Jev, tests, CI and the merge gate.
+judged as before. The guardrails stay: risk tiers, Jev, tests, CI and the merge gate. Authors never copy these rules into a spec, plan or PR:
+on 2026-12-20 a spec for job-radar #118 told the reviewer not to hold the PR for a staging check,
+and the developer rightly took it for an injection and stopped for Daniel.
 
 ## ADR-107 The developer and the reviewer run on the least loaded provider of a pool
 
@@ -2975,3 +2977,16 @@ the daily cap, the factory's own repository never merging this way.
 
 Consequences: large MVP PRs merge on their review and Jev. A production product judges size as
 before. Daniel turns it off by setting `STAGE="production"`.
+## ADR-108 More tickets in development at once
+
+Status: accepted (2026-12-20)
+
+Context: on 2026-12-20 job-radar had 6 ready tickets waiting on `wip_in_dev: 3`, while two of the
+three places were PRs waiting for review and CI and one tick slot ran. ADR-107 now spreads the
+developer over three subscriptions, so more parallel development no longer drains one of them.
+
+Decision: `wip_in_dev` goes from 3 to 5, and the developer's `tick_max` from 2 to 3. `tick_parallel`
+stays 4, so at most three builds run at once beside one quick stage.
+
+Consequences: ready tickets start while earlier PRs wait for review. More PRs open at once can
+conflict more often; a conflict goes back to the developer (ADR-099).
