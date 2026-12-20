@@ -297,6 +297,9 @@ public static class Tick
     public static bool IsThrottledError(string? error) =>
         error is not null
         && (error.Contains("status 429", StringComparison.Ordinal)
+            || error.Contains("error: 429", StringComparison.Ordinal)   // Qwen: "pi's provider stopped with error: 429: {…}" (ADR-120)
+            || error.Contains("quota exceeded", StringComparison.OrdinalIgnoreCase)
+            || error.Contains("insufficient_quota", StringComparison.Ordinal)
             || error.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
             || error.Contains("usage limit", StringComparison.OrdinalIgnoreCase));
 
