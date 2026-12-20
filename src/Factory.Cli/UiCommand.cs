@@ -265,6 +265,7 @@ public static class UiCommand
         private readonly List<ProductSource> _products = [.. products.Select(p => new ProductSource(p))];
         private DateTimeOffset _lockAt = DateTimeOffset.MinValue;
         private bool _tickRunning;
+        private Dictionary<string, IReadOnlySet<int>> _locked = [];
         private bool _refresh = true;
         private DashboardView? _last;
         private IReadOnlyList<Factory.Core.Chat.InboxWait> _inbox = [];
@@ -311,6 +312,10 @@ public static class UiCommand
                         _tickRunning = probe is null;
                     }
 
+                    // ADR-119: the issues another process holds the lock of, as the tick counts busy slots
+                    _locked = _products.ToDictionary(p => p.Product.Name,
+                        p => (IReadOnlySet<int>)IssueLock.Held(FactoryState.IssueLocksPath(), p.Product.MainRepo, new HashSet<int>()).Intersect(p.Issues.Select(i => i.Number)).ToHashSet());
+
                     _lockAt = now;
                 }
 
@@ -349,6 +354,7 @@ public static class UiCommand
                         Plan = plan,
                         Running = mine,
                         Runs = [.. runs.Where(r => Mine(r.Product))],
+                        Locked = _locked.GetValueOrDefault(name) ?? new HashSet<int>(),
                         StatusOrder = StatusCommand.Order(_rules),
                         TickRunning = _tickRunning,
                         Paused = _control.Paused,

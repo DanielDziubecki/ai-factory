@@ -89,6 +89,13 @@ public sealed record DashboardInput
     public IReadOnlyList<TickStep> Plan { get; init; } = [];
 
     public IReadOnlyList<RunningStage> Running { get; init; } = [];
+
+    /// <summary>
+    /// Open issues whose lock another process holds now (ADR-119): a stage runs on them even when no tick lists it and its
+    /// run file is quiet, as in a developer's checks after the model answered. The tick counts the same locks as busy slots.
+    /// </summary>
+    public IReadOnlySet<int> Locked { get; init; } = new HashSet<int>();
+
     public IReadOnlyList<LiveRun> Runs { get; init; } = [];
     public IReadOnlyList<string> StatusOrder { get; init; } = [];
     public bool TickRunning { get; init; }
@@ -199,6 +206,15 @@ public static class Dashboard
         foreach (var r in input.Runs.Where(r => !r.Ended && r.Issue is not null && r.Started is not null && input.Now - r.LastWrite < Quiet))
         {
             running.TryAdd(r.Issue!.Value, new RunningStage(r.Issue.Value, r.Role, r.Started!.Value, input.Product));
+        }
+
+        // ADR-119: a held issue lock is a stage at work, its checks included; its role and start are its last run's
+        foreach (var n in input.Locked.Where(n => !running.ContainsKey(n)))
+        {
+            var last = input.Runs.Where(r => r.Issue == n && r.Started is not null).MaxBy(r => r.Started);
+            var ev = byIssue.GetValueOrDefault(n)?.LastOrDefault(e => e["model"] is JsonValue && e["stage"] is JsonValue);
+            running[n] = new RunningStage(n, last?.Role ?? ev?["stage"]?.ToString() ?? "stage",
+                last?.Started ?? (ev is null ? null : Ts(ev)) ?? input.Now, input.Product);
         }
         var prs = input.Prs.Where(p => p.Issue is not null).GroupBy(p => p.Issue!.Value).ToDictionary(g => g.Key, g => g.Max(p => p.Number));
 
