@@ -941,6 +941,28 @@ public sealed class FrictionReportTests
     }
 
     [Fact]
+    public void A_metric_verdict_carries_its_run_s_trace_its_factory_commit_and_what_it_found()
+    {
+        // ADR-103: the verdict event has no trace; its run, in the same job, has one
+        var run = M(29, 1, "spec_critic", "done", run: true);
+        run["job_id"] = "job-1";
+        run["trace_id"] = "trace-1";
+        run["factory_sha"] = new string('a', 40);
+        var verdict = M(29, 1, "spec_critic", "changes", to: "refining");
+        verdict["job_id"] = "job-1";
+        verdict["reason"] = "1 blocker; blocker: no test for AC1";
+        var events = new List<JsonObject> { M(30, 1, "refiner", "done", run: true), run, verdict };
+        events.AddRange(MetricStory().Where(e => e["issue"]!.GetValue<int>() != 1));
+
+        var spec = Assert.Single(Detectors.MetricLimits(events, Limits(), MetricNow - TimeSpan.FromDays(7), MetricNow), f => f.Fingerprint == "metric:spec_critic_first_pass:o/shop");
+
+        var e = Assert.Single(spec.Evidence, x => x.Issue == 1);
+        Assert.Equal("trace-1", e.TraceId);
+        Assert.Equal("factory aaaaaaaa: 1 blocker; blocker: no test for AC1", e.Detail);
+        Assert.All(spec.Evidence.Where(x => x.Issue != 1), x => Assert.Null(x.TraceId));   // no job: nothing to join
+    }
+
+    [Fact]
     public void A_loop_with_many_rounds_or_many_hand_offs_is_a_finding_with_the_critics_verdicts()
     {
         // ADR-096: three PRs, reviewed 3, 3 and 2 times; one ended with Daniel

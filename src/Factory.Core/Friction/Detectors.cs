@@ -293,7 +293,7 @@ public static class Detectors
                     $"metric:{key}:{product.Key}", Metric,
                     $"{product.Key}: {m.Label} is {shown} ({(below ? "below" : "above")} {bound})",
                     $"{m.Definition} Over the window it was {m.Value} on {m.Sample.ToString(CultureInfo.InvariantCulture)} items; friction.yml detectors.metrics wants it {(below ? "at least" : "at most")} {bound}. The events below count against it: look for what they share.",
-                    1, Ordered(against)));
+                    1, Ordered(against, events)));
             }
         }
 
@@ -329,7 +329,7 @@ public static class Detectors
                     $"metric:loop_rounds:{l.Critic}:{repo}", Metric,
                     $"{repo}: {name} take {shown} rounds per issue",
                     $"The {l.Critic} gave a median of {shown} verdicts per issue (p90 {l.P90Rounds?.ToString("0.#", CultureInfo.InvariantCulture)}) on the {issues} issues it judged in the window; friction.yml detectors.metrics wants fewer than {limits.LoopRoundsAtLeast.ToString("0.#", CultureInfo.InvariantCulture)}. Each round reruns the {l.Author}. The verdicts below asked for more: look for what the {l.Author} keeps missing, or what the {l.Critic} asks for that it can't see.",
-                    1, Ordered(against)));
+                    1, Ordered(against, events)));
             }
 
             if (limits.LoopToYouAbove > 0 && l.EndedWithYou is { } you && you > limits.LoopToYouAbove && l.Issues >= limits.MinSample
@@ -340,7 +340,7 @@ public static class Detectors
                     $"metric:loop_to_you:{l.Critic}:{repo}", Metric,
                     $"{repo}: {name} send {shown} of issues to Daniel",
                     $"Of the {issues} issues the {l.Critic} judged in the window, {shown} went to Daniel (escalate, or out of rounds); friction.yml detectors.metrics wants at most {limits.LoopToYouAbove.ToString("0%", CultureInfo.InvariantCulture)}. The escalations below are the evidence: look for what they share.",
-                    1, Ordered(sent)));
+                    1, Ordered(sent, events)));
             }
         }
 
@@ -349,6 +349,29 @@ public static class Detectors
 
     private static IReadOnlyList<Evidence> Ordered(IEnumerable<JsonObject> events) =>
         [.. events.OrderBy(e => Spend.Ts(e)).Select(ToEvidence)];
+
+    /// <summary>
+    /// The evidence with each verdict joined to the run that gave it (ADR-103): a verdict event has no trace, but its run
+    /// (same job, repo and issue, with a model) has one, and the factory commit it ran on, so the evidence says which
+    /// code each verdict came from.
+    /// </summary>
+    private static IReadOnlyList<Evidence> Ordered(IEnumerable<JsonObject> events, IReadOnlyList<JsonObject> all)
+    {
+        var runs = all.Where(e => e["model"] is JsonValue && e["job_id"]?.ToString() is { Length: > 0 })
+            .GroupBy(e => (Job: e["job_id"]!.ToString(), Repo: e["repo"]?.ToString(), Issue: IssueOf(e)))
+            .ToDictionary(g => g.Key, g => g.Last());
+        return [.. Ordered(events).Zip(events.OrderBy(e => Spend.Ts(e)), (evidence, e) =>
+            evidence.TraceId is null && e["job_id"]?.ToString() is { Length: > 0 } job
+                && runs.TryGetValue((job, e["repo"]?.ToString(), IssueOf(e)), out var run)
+                ? evidence with
+                {
+                    TraceId = run["trace_id"]?.ToString(),
+                    Detail = run["factory_sha"]?.ToString() is { Length: >= 8 } sha
+                        ? OneLine($"factory {sha[..8]}" + (evidence.Detail is { } d ? $": {d}" : ""), DetailMax)
+                        : evidence.Detail,
+                }
+                : evidence)];
+    }
 
     public static Evidence ToEvidence(JsonObject e)
     {
