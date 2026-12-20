@@ -2904,3 +2904,27 @@ Consequences: one plan per milestone. The duplicates (job-radar #106 to #113) we
 #105 is the plan of M2. The idea planner keeps the milestone's number for a `Plan M<n>:` idea: key
 `M<n>`, tickets `M<n>-T1`…, and the plan's title without the prefix, so GitHub gets `M2: <title>`
 and not `M1: M2: <title>`.
+
+## ADR-106 An MVP stops for Daniel only on what is critical — amends ADR-097
+
+Status: accepted (2026-12-20)
+
+Context: in the two days to 2026-12-20, 50 job-radar moves went to needs-human:
+- 16 were plan-critic escalations after the last round, mostly about CI depth and optional
+  integrations;
+- 10 were developer escalations, some only asking whether a committed fix should go back to review;
+- 8 were reviewer escalations, one with a single minor finding about staging evidence.
+
+Daniel wants a working MVP in days, and to be asked only about critical things.
+
+Decision: the MVP brief (ADR-097), which every issue stage of an MVP reads, adds:
+- **Every role:** `escalate` only for a security hole or a secret at risk, lost or corrupted data,
+  spending beyond the budget, an irreversible outward action, or a product choice the issue and
+  plan don't answer. Any other choice takes the recommended option, says which, and goes on.
+- **Developer:** a fix for review findings goes back to review on its own.
+- **Reviewer:** checks only staging can show are post-deploy checks, `minor`, not a hold.
+- **Plan critic:** a plan whose tickets deliver the milestone's main path is approved; CI depth,
+  optional integrations and test machinery beyond the acceptance are `minor`.
+
+Consequences: fewer stops; the choices taken show in each output. A product in production is
+judged as before. The guardrails stay: risk tiers, Jev, tests, CI and the merge gate.
