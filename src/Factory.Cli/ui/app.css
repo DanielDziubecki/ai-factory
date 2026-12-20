@@ -393,6 +393,10 @@ details[open] > summary::before { transform: rotate(45deg); }
 .m-meter-track { fill: var(--line); }
 .m-meter-ok { fill: var(--ok); }
 .m-meter-bad { fill: var(--bad); }
+/* how far the backlog is (ADR-111): done fills the track; a milestone sits indented under its product */
+.m-done { fill: var(--ok); }
+.m-wait { fill: var(--line); }
+.m-sub .m-name { padding-left: var(--space-lg); color: var(--muted); }
 
 /* why the free slots stay free (ADR-085): the first line leads, the rest are notes */
 .idle-why li { color: var(--muted); overflow-wrap: anywhere; border-left-color: var(--edge); }
