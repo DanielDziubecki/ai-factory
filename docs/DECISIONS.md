@@ -3018,6 +3018,30 @@ applied. A plan's escalation, a refused move, or anything else still waits for D
 Consequences: Daniel sees these decisions in the issue and on the panel after the fact, and
 changes one with `/answer`. The safety of `non_critical` rests on the stage's own judgement, as in
 ADR-087; a production product is unchanged.
+## ADR-111 The metrics show how much of the backlog is done — amends ADR-083
+
+Status: accepted (2026-12-20)
+
+Context: the metrics (ADR-083) say how well the factory works over a week, but not how far a product
+is. Daniel asked for the share of the backlog already done and the share still waiting.
+
+Decision:
+- `Backlog` (src/Factory.Core/Ui) counts a product's tickets from every issue, open or closed:
+  - the backlog is the issues with a `status:*` label, without ideas and their plans (status `idea`
+    or `plan-review`, titles starting `Plan M`) and without rejected ones (`status:rejected`);
+  - done is status `merged` or `deployed`, or a closed issue; waiting is the rest;
+  - each is a count and a whole percent, rounded half away from zero; waiting is 100 minus done,
+    and an empty backlog is 0% both ways.
+- The same counts per GitHub milestone, by milestone title. The whole factory sums its products,
+  without milestones, which belong to one repo.
+- `factory metrics` prints a `Backlog:` line per scope, from the `gh issue list --state all` it
+  already ran (now with state, labels and milestone). The panel reads every issue at most every
+  10 minutes, only when the metrics box asks, and draws one bar per product, done against waiting,
+  with the milestones under the chosen product.
+- The judge does not hold the backlog to a limit: it measures progress, not how well the work went.
+
+Consequences: Daniel sees how far each product and milestone is at a glance. A repo with more than
+1000 issues is counted from its newest 1000.
 ## ADR-110 A developer's first failed check goes back to the developer by itself — amends ADR-026
 
 Status: accepted (2026-12-20), Daniel's decision
