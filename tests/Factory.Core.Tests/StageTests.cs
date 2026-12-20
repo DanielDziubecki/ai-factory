@@ -734,8 +734,15 @@ public sealed class StageTests : IDisposable
 
     private static void Load(EventLog events, string family, long tokens) => events.Append(new StageEvent
     {
-        Ts = DateTimeOffset.UtcNow.AddHours(-1), Repo = "o/other", Issue = 1, Stage = "developer", Actor = "developer", Outcome = "done",
-        Family = family, TokensIn = tokens, TokensOut = 0,
+        Ts = DateTimeOffset.UtcNow.AddHours(-1),
+        Repo = "o/other",
+        Issue = 1,
+        Stage = "developer",
+        Actor = "developer",
+        Outcome = "done",
+        Family = family,
+        TokensIn = tokens,
+        TokensOut = 0,
     });
 
     [Fact]
@@ -788,7 +795,10 @@ public sealed class StageTests : IDisposable
         var now = DateTimeOffset.UtcNow;
         JsonObject Run(string family, long tokens, double daysAgo) => new()
         {
-            ["ts"] = now.AddDays(-daysAgo), ["family"] = family, ["tokens_in"] = tokens, ["tokens_out"] = 0,
+            ["ts"] = now.AddDays(-daysAgo),
+            ["family"] = family,
+            ["tokens_in"] = tokens,
+            ["tokens_out"] = 0,
         };
 
         // qwen's share is 0.5: its 300k weigh like 600k, more than codex's 500k
