@@ -3196,6 +3196,7 @@ Consequences: a thread that went through several planner and critic rounds no lo
 The same text from an account without write access keeps its plain source and stays untrusted,
 and the injection gate still reads it.
 
+<<<<<<< HEAD
 ## ADR-119 The panel counts a stage whose issue lock is held as running — amends ADR-089
 
 Status: accepted (2026-12-20)
@@ -3213,3 +3214,20 @@ its last model event). The tick's list and growing run files still count as befo
 Consequences: the panel's running count, its headline and the pipeline rows agree with the slots
 the tick sees. A stage that crashed without releasing its lock can't hold it, because flock locks
 end with their process.
+=======
+## ADR-120 A provider's "quota exceeded" is a limit, not a failure — amends ADR-038
+
+Status: accepted (2026-12-20)
+
+Context: on 2026-12-20 Qwen ran out of quota. Pi reported it as `pi's provider stopped with error: 429:
+{"message":"Allocated quota exceeded, …"}`. `Tick.IsThrottledError` knew only `status 429`, "rate limit"
+and "usage limit", so three developer runs (#128, #136, #138) counted as failures. Their issues went to
+needs-human, no fallback provider was tried, and the breaker stopped the factory.
+
+Decision: `IsThrottledError` also matches `error: 429`, "quota exceeded" (any case) and `insufficient_quota`.
+Such a run is a limit hit: the runner tries the role's fallback provider, the issue keeps its status,
+and the tick retries after the pause (ADR-038).
+
+Consequences: a provider's spent quota no longer reaches Daniel or trips the breaker. A test failing on
+"line 429" is still a failure, because the match needs the `error: 429` shape.
+>>>>>>> origin/main
