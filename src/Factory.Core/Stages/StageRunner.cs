@@ -38,7 +38,7 @@ public sealed record StageResult(StageOutcome Outcome, JsonObject? Output, int A
 /// started, which choose the role's conditional skills (ADR-028).
 /// </summary>
 public sealed record StageRequest(string Role, ProductRegistration Product, int Issue, IReadOnlyList<StageInput> Inputs, string? WorkingDirectory = null,
-    IReadOnlyCollection<string>? Labels = null, string? Title = null, string? Avoid = null);
+    IReadOnlyCollection<string>? Labels = null, string? Title = null, string? Avoid = null, string? Rules = null);
 
 /// <summary>
 /// Runs one stage: prompt, model, validation, one retry, event, trace. Generic: the role's
@@ -59,6 +59,12 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
         var timeout = budgets.Timeout(role.Budget);
         var common = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, "_common.md"), cancellationToken);
         var rolePrompt = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, role.Prompt), cancellationToken);
+        // ADR-117: the product's stage rules are the factory's own instructions, after the role's
+        if (request.Rules is { Length: > 0 } rules)
+        {
+            rolePrompt = rolePrompt.TrimEnd() + "\n\n" + rules;
+        }
+
         var schemaText = role.Schema is null ? null : schemas.Text(role.Schema);
         IReadOnlyList<string>? tools = role.Tools is { } set ? models.Tools[set] : null;
         var skills = SkillLibrary.For(paths.Skills, role, request.Labels ?? []);
