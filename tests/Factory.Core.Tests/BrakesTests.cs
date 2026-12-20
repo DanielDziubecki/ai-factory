@@ -580,6 +580,10 @@ public sealed class NoOutputTests : IDisposable
     [InlineData("pi's provider stopped with error: status 429", true)]
     [InlineData("Rate limit reached", true)]
     [InlineData("usage limit for this month", true)]
+    [InlineData("pi's provider stopped with error: 429: {\"message\":\"Allocated quota exceeded, please increase your quota limit.\"}", true)]   // Qwen, ADR-120
+    [InlineData("Allocated quota exceeded", true)]
+    [InlineData("You exceeded your current quota: insufficient_quota", true)]
+    [InlineData("a test on line 429 failed", false)]
     public void A_throttled_run_retries_by_itself_any_other_failure_waits_for_a_human(string? error, bool throttled) =>
         Assert.Equal(throttled, Tick.IsThrottledError(error));
 
