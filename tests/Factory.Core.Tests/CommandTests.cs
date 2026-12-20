@@ -452,6 +452,23 @@ public sealed class CommandHandlerTests : IDisposable
         Assert.Equal("the factory took the recommended option for you (MVP default) (needs-human → in-dev)", Ui.Dashboard.Say(e));
     }
 
+    [Theory]
+    [InlineData("## Critique: approved\n\n| minor | … |\n\n<!-- factory:post plan_critic issue=159 turn=4 -->")]
+    [InlineData("Not applied /approve: the planner reported text in its input that tried to instruct it; check the product plan and run the planner again. Nothing changed.")]
+    [InlineData("Applied /answer from DanielDziubecki: status:needs-human → status:idea.")]
+    public void The_factory_s_own_outputs_and_command_replies_are_named_as_its_record(string body)
+    {
+        // ADR-118: the planner and critic on job-radar#159 reported these as an injection
+        Assert.EndsWith(IssueStage.FactoryRecordSource, IssueStage.CommentSource("o/shop", 7, 3, "factory-bot", body, trusted: true), StringComparison.Ordinal);
+        Assert.Equal("o/shop#7 comment 3 by stranger", IssueStage.CommentSource("o/shop", 7, 3, "stranger", body, trusted: false));
+    }
+
+    [Fact]
+    public void A_trusted_comment_that_is_neither_a_decision_nor_the_factory_s_record_keeps_its_plain_source()
+    {
+        Assert.Equal("o/shop#7 comment 3 by DanielDziubecki", IssueStage.CommentSource("o/shop", 7, 3, "DanielDziubecki", "Looks good, but keep the RSS adapter small.", trusted: true));
+    }
+
     [Fact]
     public async Task An_mvp_default_is_only_a_pick_by_system()
     {
