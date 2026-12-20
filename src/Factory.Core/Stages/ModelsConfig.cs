@@ -41,6 +41,13 @@ public sealed class ModelsConfig
                 throw new FormatException($"models.yml: role {name} uses unknown provider '{role.Provider}'");
             }
 
+            // ADR-107: a pool names known providers once, its first choice among them
+            if (role.Pool.Count > 0 && (!role.Pool.Contains(role.Provider) || role.Pool.Any(p => !config.Providers.ContainsKey(p))
+                || role.Pool.Count != role.Pool.Distinct(StringComparer.Ordinal).Count()))
+            {
+                throw new FormatException($"models.yml: role {name}'s pool must name known providers once each, its provider '{role.Provider}' among them");
+            }
+
             if (role.Tools is { } set && (!config.Tools.TryGetValue(set, out var tools) || tools.Count == 0))
             {
                 throw new FormatException($"models.yml: role {name} uses tool set '{set}', which isn't in `tools`");
@@ -140,6 +147,11 @@ public sealed class ModelsConfig
                 }
             }
 
+            if (provider.Share <= 0)
+            {
+                throw new FormatException($"models.yml: provider {name} has share {provider.Share}; it must be above 0");
+            }
+
             if (provider.Fallback.Count != provider.Fallback.Distinct(StringComparer.Ordinal).Count())
             {
                 throw new FormatException($"models.yml: provider {name} names a fallback twice");
@@ -157,15 +169,17 @@ public sealed class ModelsConfig
     }
 
     /// <summary>The role, its provider, and the model as Pi names it (provider/model).</summary>
-    public (RoleConfig Role, ProviderConfig Provider, string Model) Resolve(string roleName)
+    public (RoleConfig Role, ProviderConfig Provider, string Model) Resolve(string roleName, string? chosen = null)
     {
         if (!Roles.TryGetValue(roleName, out var role))
         {
             throw new ArgumentException($"unknown role '{roleName}' (known: {string.Join(", ", Roles.Keys.Order(StringComparer.Ordinal))})");
         }
 
-        var provider = Providers[role.Provider];
-        var model = role.Model ?? provider.Model;
+        // ADR-107: a provider picked from the pool runs its own model; the role's model belongs to the role's provider
+        var name = chosen ?? role.Provider;
+        var provider = Providers[name];
+        var model = name == role.Provider ? role.Model ?? provider.Model : provider.Model;
         if (string.IsNullOrWhiteSpace(model))
         {
             throw new FormatException($"models.yml: role {roleName} has no model, nor has provider {role.Provider}");
@@ -251,6 +265,9 @@ public sealed class ProviderConfig
     public string Provider { get; init; } = "";
     public string? Model { get; init; }
 
+    /// <summary>Its relative capacity for a role pool (ADR-107): 2 takes twice the work of 1 before the next provider goes first.</summary>
+    public double Share { get; init; } = 1;
+
     /// <summary>
     /// Other providers in models.yml a run switches to, in this order, when this one answers with its usage or
     /// rate limit (ADR-085, ADR-100): one the sandbox doesn't list (no login) is skipped, and one that hits its
@@ -270,6 +287,13 @@ public sealed class ProviderConfig
 public sealed class RoleConfig
 {
     public string Provider { get; init; } = "";
+
+    /// <summary>
+    /// Providers the role may run on, chosen per run by load (ADR-107): the least loaded against its share goes first,
+    /// and one the sandbox doesn't list is skipped. Empty: always <see cref="Provider"/>. A role whose input is a PR
+    /// never picks the provider its author ran on.
+    /// </summary>
+    public List<string> Pool { get; init; } = [];
 
     /// <summary>
     /// The model for this role, as `pi --list-models` lists it under the provider; null: the provider's own model.
