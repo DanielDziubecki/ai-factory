@@ -14,7 +14,20 @@ namespace Factory.Core.Ui;
 /// </summary>
 public sealed record ProviderRow(
     string Name, string Provider, string Model, double Share, IReadOnlyList<string> Roles, IReadOnlyList<string> Fallback,
-    long Tokens7d, double LoadPct, int RunsToday, DateTimeOffset? LastLimitHit, bool LimitHitRecently);
+    long Tokens7d, double LoadPct, int RunsToday, DateTimeOffset? LastLimitHit, bool LimitHitRecently,
+    DeveloperQuality? Developer = null);
+
+/// <summary>
+/// How the provider's developer runs of the last 7 days went (ADR-122): how many ended with a result, how many of the
+/// reviews that followed one of its results sent the work back to development, and its mean run time. Null when it
+/// ran no developer stage in the window.
+/// </summary>
+public sealed record DeveloperQuality(int Runs, int Results, int Reviews, int SentBack, double MeanMinutes)
+{
+    public double ResultPct => Runs > 0 ? Math.Round(100.0 * Results / Runs, 1) : 0;
+
+    public double SentBackPct => Reviews > 0 ? Math.Round(100.0 * SentBack / Reviews, 1) : 0;
+}
 
 /// <summary>One of budgets.yml's limits: what it limits, its value, and how much of it is used now when the events tell.</summary>
 public sealed record LimitRow(string Name, string Key, double Limit, double? Used, string Unit);
@@ -37,6 +50,8 @@ public static class ModelsLimits
         var tokens = new Dictionary<string, long>(StringComparer.Ordinal);
         var runs = new Dictionary<string, int>(StringComparer.Ordinal);
         var hits = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        var dev = new Dictionary<string, (int Runs, int Results, int Reviews, int SentBack, double Ms)>(StringComparer.Ordinal);
+        var lastDev = new Dictionary<string, string>(StringComparer.Ordinal);   // repo#issue: the family of its last developer result
         foreach (var e in events)
         {
             if (Spend.Ts(e) is not { } at || at > now)
@@ -44,6 +59,7 @@ public static class ModelsLimits
                 continue;
             }
 
+            Quality(e, at >= since, dev, lastDev);
             if (Family(e) is { } family)
             {
                 if (at >= since)
@@ -79,7 +95,9 @@ public static class ModelsLimits
             return new ProviderRow(
                 p.Key, family, p.Value.Model ?? "", p.Value.Share, RolesOf(models, p.Key), p.Value.Fallback,
                 used, total > 0 ? Math.Round(100.0 * used / total, 1) : 0, runs.GetValueOrDefault(family), hit,
-                hit is { } t && now - t <= Recent);
+                hit is { } t && now - t <= Recent,
+                dev.TryGetValue(family, out var d) && d.Runs > 0
+                    ? new DeveloperQuality(d.Runs, d.Results, d.Reviews, d.SentBack, Math.Round(d.Ms / d.Runs / 60000, 1)) : null);
         }).ToList();
 
         var r = budgets.RateLimits;
@@ -110,6 +128,35 @@ public static class ModelsLimits
             .Where(r => r.Value.Provider == provider || r.Value.Pool.Contains(provider))
             .OrderBy(r => r.Key, StringComparer.Ordinal)
             .Select(r => r.Value.Provider == provider && r.Value.Model is { Length: > 0 } m ? $"{r.Key} ({m})" : r.Key)];
+    }
+
+    // ADR-122: a developer run counts for its family; a reviewer's move of the issue counts for the family of the issue's
+    // last developer result, and a move back to in-dev is work sent back
+    private static void Quality(JsonObject e, bool inWindow, Dictionary<string, (int Runs, int Results, int Reviews, int SentBack, double Ms)> dev,
+        Dictionary<string, string> lastDev)
+    {
+        var stage = e["stage"]?.ToString();
+        var key = $"{e["repo"]}#{e["issue"]}";
+        if (stage == "developer" && e["model"] is JsonValue && Family(e) is { } family)
+        {
+            var done = e["outcome"]?.ToString() == "done";
+            if (done)
+            {
+                lastDev[key] = family;
+            }
+
+            if (inWindow)
+            {
+                var d = dev.GetValueOrDefault(family);
+                dev[family] = (d.Runs + 1, d.Results + (done ? 1 : 0), d.Reviews, d.SentBack, d.Ms + Count(e, "duration_ms"));
+            }
+        }
+        else if (stage == "reviewer" && e["model"] is null && e["to_status"]?.ToString() is { Length: > 0 } to && inWindow
+            && lastDev.TryGetValue(key, out var by))
+        {
+            var d = dev.GetValueOrDefault(by);
+            dev[by] = (d.Runs, d.Results, d.Reviews + 1, d.SentBack + (to == "in-dev" ? 1 : 0), d.Ms);
+        }
     }
 
     private static void Hit(Dictionary<string, DateTimeOffset> hits, string family, DateTimeOffset at)
