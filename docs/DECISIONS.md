@@ -2857,3 +2857,30 @@ Consequences: an agent, or Daniel, reading a friction issue sees why each verdic
 changes and whether it came before or after a fix, without the VPS. The event log grows by one
 short line per verdict. Model text the judge copies from the reason stays in the issue's data
 fence, as before.
+
+## ADR-104 The next milestone is planned while the current one is built
+
+Status: accepted (2026-12-20)
+
+Context: the planner plans one milestone and only when someone starts it. On 2026-12-20 job-radar's
+M1 was down to a dependency chain (#71 → #72 → #101), so the tick ran one stage of four. M2–M4
+had no tickets until Daniel started the planner, and Daniel wants independent work done in parallel.
+
+Decision:
+- **What the tick opens:** for a product whose registration says `PLAN_AHEAD="yes"`, the tick
+  opens the next milestone of the product repo's `docs/PRODUCT_PLAN.md` as an idea issue,
+  `Plan M<n>: <title>`, in `status:idea`. The body is that `### M<n> — title` section from main,
+  never issue text.
+- **When:** only while no `Plan M…` issue of the product is open.
+- **Which milestone:** the first one numbered above every GitHub milestone named `M<k>…` and every
+  earlier `Plan M…` issue, open or closed.
+- **After that:** the existing idea flow (ADR-061) takes it. The idea planner plans it from main,
+  the plan critic reviews it, and Daniel's `/approve` creates its tickets. The scheduler then runs
+  them beside the end of the milestone before, under the usual WIP limits and dependency graph.
+- **Registration:** a missing `PLAN_AHEAD` means no. job-radar sets yes.
+
+Consequences: free slots get planning work, and the next milestone's tickets are ready when the
+current one ends. Each plan still needs Daniel's `/approve`, so nothing is built that he hasn't
+approved. A rejected plan is skipped, and the next milestone opens. A milestone planned before the
+current one is merged reads main as it is then, so the plan critic and the spec loop catch tickets
+that assume unmerged work.

@@ -344,6 +344,13 @@ public static class TickCommand
             lane.Changed = true;
         }
 
+        // ADR-104: the next milestone is planned while this one is built, so free slots get work
+        if (lane.Product.PlanAhead && await PlanAheadAsync(s.Gh, s.Events, lane.Product, s.Apply, cancellationToken) && s.Apply)
+        {
+            issues = await OpenIssuesAsync(s.Gh, repo, cancellationToken);
+            lane.Changed = true;
+        }
+
         // ADR-102: a rejected issue is closed as not planned, from whichever path it was rejected
         if (await CloseRejectedAsync(s.Gh, s.Events, repo, issues, s.Apply, cancellationToken) && s.Apply)
         {
@@ -604,6 +611,27 @@ public static class TickCommand
         catch (InvalidOperationException ex)
         {
             Console.Error.WriteLine($"status repair: {ex.Message}");
+            return false;
+        }
+    }
+
+    private static async Task<bool> PlanAheadAsync(GhCli gh, EventLog events, ProductRegistration product, bool apply, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var (next, url) = await MilestoneAhead.RunAsync(gh, events, product, apply, cancellationToken: cancellationToken);
+            if (next is not null)
+            {
+                Console.WriteLine(apply && url is not null
+                    ? $"plan ahead: opened M{Num(next.Number)} as an idea, {url} (ADR-104)"
+                    : $"plan ahead: would open M{Num(next.Number)} '{next.Title}' as an idea (ADR-104)");
+            }
+
+            return url is not null;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Text.Json.JsonException)
+        {
+            Console.Error.WriteLine($"plan ahead: {ex.Message}");
             return false;
         }
     }
