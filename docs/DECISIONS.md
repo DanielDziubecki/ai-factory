@@ -2972,3 +2972,28 @@ stays 4, so at most three builds run at once beside one quick stage.
 
 Consequences: ready tickets start while earlier PRs wait for review. More PRs open at once can
 conflict more often; a conflict goes back to the developer (ADR-099).
+
+## ADR-111 The metrics show how much of the backlog is done — amends ADR-083
+
+Status: accepted (2026-12-20)
+
+Context: the metrics (ADR-083) say how well the factory works over a week, but not how far a product
+is. Daniel asked for the share of the backlog already done and the share still waiting.
+
+Decision:
+- `Backlog` (src/Factory.Core/Ui) counts a product's tickets from every issue, open or closed:
+  - the backlog is the issues with a `status:*` label, without ideas and their plans (status `idea`
+    or `plan-review`, titles starting `Plan M`) and without rejected ones (`status:rejected`);
+  - done is status `merged` or `deployed`, or a closed issue; waiting is the rest;
+  - each is a count and a whole percent, rounded half away from zero; waiting is 100 minus done,
+    and an empty backlog is 0% both ways.
+- The same counts per GitHub milestone, by milestone title. The whole factory sums its products,
+  without milestones, which belong to one repo.
+- `factory metrics` prints a `Backlog:` line per scope, from the `gh issue list --state all` it
+  already ran (now with state, labels and milestone). The panel reads every issue at most every
+  10 minutes, only when the metrics box asks, and draws one bar per product, done against waiting,
+  with the milestones under the chosen product.
+- The judge does not hold the backlog to a limit: it measures progress, not how well the work went.
+
+Consequences: Daniel sees how far each product and milestone is at a glance. A repo with more than
+1000 issues is counted from its newest 1000.
