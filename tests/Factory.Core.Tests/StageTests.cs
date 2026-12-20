@@ -366,6 +366,24 @@ public sealed class StageTests : IDisposable
     }
 
     [Fact]
+    public async Task The_product_s_stage_rules_go_after_the_role_s_prompt_and_never_into_an_untrusted_block()
+    {
+        // ADR-117: a model read the MVP brief's rules about verdicts as an injection when they sat in a data block
+        var fake = new FakeRunner(ValidPlan);
+        var (runner, _) = Runner(fake);
+        var rules = new ProductRegistration("sample", ["owner/sample"]) { Stage = ProductStage.Mvp }.StageRules()!;
+
+        await runner.RunAsync(Planner() with { Rules = rules }, CancellationToken.None);
+
+        var prompt = fake.Calls[0].PiArguments[^1];
+        var at = prompt.IndexOf("## This product's stage", StringComparison.Ordinal);
+        Assert.True(at > 0);
+        Assert.True(at < prompt.IndexOf("## Input", StringComparison.Ordinal));
+        Assert.DoesNotContain("## This product's stage", prompt[prompt.IndexOf("## Input", StringComparison.Ordinal)..], StringComparison.Ordinal);
+        Assert.DoesNotContain("source=\"the product's stage", prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_valid_answer_is_done_in_one_attempt_and_logged()
     {
         var fake = new FakeRunner(ValidPlan);
@@ -697,15 +715,14 @@ public sealed class StageTests : IDisposable
 
         File.WriteAllText(env, "REPOS=\"me/shop\"\n");
         Assert.Equal(ProductStage.Production, Load().Stage);
-        Assert.Null(Load().StageBrief());   // production: the prompts judge as before
+        Assert.Null(Load().StageRules());   // production: the prompts judge as before
 
         File.WriteAllText(env, "REPOS=\"me/shop\"\nSTAGE=\"mvp\"\n");
         var mvp = Load();
         Assert.Equal(ProductStage.Mvp, mvp.Stage);
-        var brief = mvp.StageBrief()!;
-        Assert.True(brief.Trusted);
-        Assert.Contains("STAGE=mvp", brief.Source, StringComparison.Ordinal);
-        Assert.Contains("beta", brief.Text, StringComparison.Ordinal);
+        var brief = mvp.StageRules()!;
+        Assert.Contains("STAGE=mvp", brief, StringComparison.Ordinal);
+        Assert.Contains("beta", brief, StringComparison.Ordinal);
 
         File.WriteAllText(env, "REPOS=\"me/shop\"\nSTAGE=production\n");
         Assert.Equal(ProductStage.Production, Load().Stage);
