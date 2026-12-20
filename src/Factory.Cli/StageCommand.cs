@@ -170,7 +170,12 @@ public static class StageCommand
         var runner = new IncusAgentRunner();
         // a trial (--as-status) tells no phone: nothing in it waits for Daniel (ADR-063)
         var notifier = o.ContainsKey("as-status") ? null : FactoryState.Notifier(http, Console.Error, paths);
-        var request = new StageRequest(role, product, issue, inputs, Labels: issueLabels, Title: issueTitle);
+        // ADR-107: the developer may run on any provider of its pool, so the PR's author is the provider it last ran on
+        var authorProvider = reviews
+            ? ProviderBalance.LastProvider(models, new EventReader(events.Path).All(), product.MainRepo, issue, DeveloperThread.Developer)
+                ?? (models.Roles.TryGetValue(DeveloperThread.Developer, out var author) ? author.Provider : null)
+            : null;
+        var request = new StageRequest(role, product, issue, inputs, Labels: issueLabels, Title: issueTitle, Avoid: authorProvider);
 
         // ADR-040: a ticket whose stages reached budgets.yml per_ticket_usd goes to a human before any gate or model runs
         if (issueStage is not null && budgets.PerTicketUsd > 0)
@@ -346,7 +351,7 @@ public static class StageCommand
 
         if (pr is not null)
         {
-            var review = new ReviewRun(issueStage!, gh!, events, tokens!.Login, authorProvider: models.Roles.TryGetValue(DeveloperThread.Developer, out var author) ? author.Provider : null);
+            var review = new ReviewRun(issueStage!, gh!, events, tokens!.Login, authorProvider: authorProvider);
             return await FinishReviewAsync(review, request, result, status!, pr, o.ContainsKey("post"), notifier, model, cancellationToken);
         }
 
