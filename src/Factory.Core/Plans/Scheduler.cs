@@ -67,7 +67,7 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
 
     private string To => _lane.To;
 
-    private sealed record IssueState(bool Open, IReadOnlyList<string> Statuses, string? Author = null, bool Own = false, bool Ui = false)
+    private sealed record IssueState(bool Open, IReadOnlyList<string> Statuses, string? Author = null, bool Own = false, bool Ui = false, bool Priority = false)
     {
         public string? Status => Statuses.Count == 1 ? Statuses[0] : null;
     }
@@ -87,45 +87,47 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
         var issues = await IssuesAsync(repo, cancellationToken);
         var wip = issues.Values.Count(i => i.Open && i.Status is { } s && _lane.Wip.Contains(s));
         var decisions = new List<ScheduleDecision>();
-        foreach (var record in plans.All(repo))
+        // ADR-123: tickets labelled priority:high go first, the rest keep the plans' order
+        var tickets = plans.All(repo)
+            .SelectMany(record => ApprovablePlan.Parse(record.Plan).Milestones.SelectMany(m => m.Tickets).Select(ticket => (record, ticket)))
+            .OrderByDescending(x => x.record.Tickets.TryGetValue(x.ticket.Key, out var n) && issues.TryGetValue(n, out var s) && s.Priority)
+            .ToList();
+        foreach (var (record, ticket) in tickets)
         {
-            foreach (var ticket in ApprovablePlan.Parse(record.Plan).Milestones.SelectMany(m => m.Tickets))
+            if (!record.Tickets.TryGetValue(ticket.Key, out var number)
+                || !issues.TryGetValue(number, out var state) || !state.Open || state.Status != From)
             {
-                if (!record.Tickets.TryGetValue(ticket.Key, out var number)
-                    || !issues.TryGetValue(number, out var state) || !state.Open || state.Status != From)
-                {
-                    continue;   // not created, closed, or not waiting in the lane's From
-                }
-
-                var waits = ticket.DependsOn.Select(d => Waiting(record, d, issues, _lane.DependencyMet)).OfType<string>().ToList();
-                if (waits.Count > 0)
-                {
-                    decisions.Add(new(number, ticket.Key, false, "waits for " + string.Join(", ", waits)));
-                    continue;
-                }
-
-                if (wip >= wipLimit)
-                {
-                    decisions.Add(new(number, ticket.Key, false, $"{string.Join(" and ", _lane.Wip.Order(StringComparer.Ordinal))} are full ({Num(wip)} of {Num(wipLimit)}, budgets.yml {_lane.LimitName})"));
-                    continue;
-                }
-
-                var (to, on) = Target(designs, repo, number, state);
-                if (apply)
-                {
-                    await MoveAsync(repo, number, to, on, cancellationToken);
-                }
-
-                wip++;
-                decisions.Add(new(number, ticket.Key, true, $"status:{From} → status:{to}"));
+                continue;   // not created, closed, or not waiting in the lane's From
             }
+
+            var waits = ticket.DependsOn.Select(d => Waiting(record, d, issues, _lane.DependencyMet)).OfType<string>().ToList();
+            if (waits.Count > 0)
+            {
+                decisions.Add(new(number, ticket.Key, false, "waits for " + string.Join(", ", waits)));
+                continue;
+            }
+
+            if (wip >= wipLimit)
+            {
+                decisions.Add(new(number, ticket.Key, false, $"{string.Join(" and ", _lane.Wip.Order(StringComparer.Ordinal))} are full ({Num(wip)} of {Num(wipLimit)}, budgets.yml {_lane.LimitName})"));
+                continue;
+            }
+
+            var (to, on) = Target(designs, repo, number, state);
+            if (apply)
+            {
+                await MoveAsync(repo, number, to, on, cancellationToken);
+            }
+
+            wip++;
+            decisions.Add(new(number, ticket.Key, true, $"status:{From} → status:{to}"));
         }
 
         // then what the factory opened itself and no plan lists (ADR-056), Daniel's accepted drafts too (ADR-064)
         if (factoryLogin is { Length: > 0 } login)
         {
             var planned = plans.All(repo).SelectMany(r => r.Tickets.Values).ToHashSet();
-            foreach (var (number, state) in issues.OrderBy(i => i.Key))
+            foreach (var (number, state) in issues.OrderByDescending(i => i.Value.Priority).ThenBy(i => i.Key))
             {
                 if (!state.Open || state.Status != From || !state.Own || planned.Contains(number)
                     || !string.Equals(state.Author, login, StringComparison.OrdinalIgnoreCase))
@@ -217,7 +219,8 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
                     i.TryGetProperty("author", out var a) && a.ValueKind == JsonValueKind.Object && a.TryGetProperty("login", out var l)
                         ? l.GetString() : null,
                     Labels(i).Any(OwnSources.Contains),
-                    Labels(i).Contains(UiLabel)));
+                    Labels(i).Contains(UiLabel),
+                    Labels(i).Contains(OpenIssue.PriorityLabel)));
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {

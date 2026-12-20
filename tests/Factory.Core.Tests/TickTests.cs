@@ -415,6 +415,16 @@ public sealed class TickTests : IDisposable
         new(running ?? [], ranAt ?? [], parallel);
 
     [Fact]
+    public void An_issue_labelled_priority_high_takes_a_slot_before_lower_numbers()
+    {
+        // ADR-123: Daniel put the offer sources ahead of older milestones
+        var steps = PlanWhile(State(1), Issue(1, "status:refining"), Issue(2, "status:refining"), Issue(3, "status:refining", OpenIssue.PriorityLabel));
+
+        Assert.Equal([3], steps.Where(s => s.Role is not null).Select(s => s.Issue));
+        Assert.Equal([3, 1, 2], steps.Select(s => s.Issue));
+    }
+
+    [Fact]
     public void Stages_on_different_issues_start_together_up_to_the_parallel_cap()
     {
         var steps = PlanWhile(State(2), Issue(1, "status:refining"), Issue(2, "status:critique"), Issue(3, "status:refining"));
