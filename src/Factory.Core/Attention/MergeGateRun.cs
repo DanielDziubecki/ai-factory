@@ -30,6 +30,9 @@ public sealed class MergeGateRun(IGh gh, IJev jev, AttentionConfig attention, Ri
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
+    /// <summary>A product in its MVP (ADR-109): a PR high by size alone may merge like a medium one.</summary>
+    public bool SizeExempt { get; init; }
+
     public async Task<IReadOnlyList<MergeGateStep>> RunAsync(string repo, IReadOnlyList<OpenIssue> issues, bool apply, CancellationToken cancellationToken)
     {
         var steps = new List<MergeGateStep>();
@@ -116,7 +119,7 @@ public sealed class MergeGateRun(IGh gh, IJev jev, AttentionConfig attention, Ri
             steps.Add(new(issue, pr.Number, GateKind.Advance, review.Reason, MergeGate.InReview, MergeGate.ReadyToMerge));
         }
 
-        var riskResult = MergeGate.Risk(pr, risk);
+        var riskResult = MergeGate.Risk(pr, risk, SizeExempt);
         var now = _clock.GetUtcNow();
         var brakes = MergeGate.Brakes(repo, pr, approval, riskResult, attention, MergeGate.MergedToday(new EventReader(events.Path).All(), now), dailyCap);
         if (brakes.Kind == GateKind.Wait)
