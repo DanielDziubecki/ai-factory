@@ -2972,3 +2972,23 @@ stays 4, so at most three builds run at once beside one quick stage.
 
 Consequences: ready tickets start while earlier PRs wait for review. More PRs open at once can
 conflict more often; a conflict goes back to the developer (ADR-099).
+
+## ADR-110 A developer's first failed check goes back to the developer by itself — amends ADR-026
+
+Status: accepted (2026-12-20), Daniel's decision
+
+Context: when the executor's own checks failed (a `make check` that failed in the sandbox, commits
+not on main), the issue went straight to needs-human with "send it back with a hint". On
+2026-12-20 job-radar #117 and #118 went to Daniel that way, and the answer was each time only
+"fix it and run `make check` again". #118 failed only because another test run in the same
+sandbox held a port. Daniel asked that what he would answer anyway happens without him.
+
+Decision: the first failed check since a human last answered is commented on the issue, with the
+check's output, and the issue stays in `status:in-dev`; the next tick runs the developer again,
+which reads that comment as its own failed check. The event records `checks_failed_retry` and no
+push goes to the phone. A second failed check goes to needs-human as before (ADR-026), as does
+any failure after it until a human answers. This is ADR-053's one retry for a missing output,
+applied to the checks.
+
+Consequences: one more developer run where a failure is real, and no wait for Daniel where it
+isn't. Nothing is ever pushed without passing the checks.

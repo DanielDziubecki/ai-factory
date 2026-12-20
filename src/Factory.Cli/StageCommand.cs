@@ -545,7 +545,7 @@ public static class StageCommand
         }
 
         Console.Error.WriteLine(outcome.PrUrl is { } url ? $"{repo}#{request.Issue}: {url}, {move}" : $"{repo}#{request.Issue}: commented, {move}");
-        if (!outcome.Check.Passed)
+        if (!outcome.Check.Passed && !outcome.Retried)
         {
             var link = new Uri($"https://github.com/{repo}/issues/{request.Issue.ToString(CultureInfo.InvariantCulture)}");
             var failed = new Diagnosis(request.Product.Name, repo, request.Role, DevelopmentRun.ChecksFailed, result.Attempts, model, outcome.Check.Reason, null, null, null, result.TraceId, []);
