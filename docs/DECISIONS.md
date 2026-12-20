@@ -3195,3 +3195,21 @@ says the same. The `/approve` refusal of a flagged plan stays.
 Consequences: a thread that went through several planner and critic rounds no longer flags itself.
 The same text from an account without write access keeps its plain source and stays untrusted,
 and the injection gate still reads it.
+
+## ADR-119 The panel counts a stage whose issue lock is held as running — amends ADR-089
+
+Status: accepted (2026-12-20)
+
+Context: on 2026-12-20 the panel said "Idle, 0/4" while four stages worked. Two of them ran their
+developer checks under ticks that no longer listed them (ADR-089). Their run files were quiet,
+because the model had answered and only `make check` was running. The panel counted only the tick's
+list and run files written in the last 2 minutes, while the tick itself counts held issue locks as
+busy slots.
+
+Decision: `factory ui` probes the issue locks with the same cadence as the tick lock. An open issue
+whose lock another process holds counts as running, with the role and start of its last run (or of
+its last model event). The tick's list and growing run files still count as before.
+
+Consequences: the panel's running count, its headline and the pipeline rows agree with the slots
+the tick sees. A stage that crashed without releasing its lock can't hold it, because flock locks
+end with their process.
