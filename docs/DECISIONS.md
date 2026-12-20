@@ -2928,3 +2928,31 @@ Decision: the MVP brief (ADR-097), which every issue stage of an MVP reads, adds
 
 Consequences: fewer stops; the choices taken show in each output. A product in production is
 judged as before. The guardrails stay: risk tiers, Jev, tests, CI and the merge gate.
+
+## ADR-107 The developer and the reviewer run on the least loaded provider of a pool
+
+Status: accepted (2026-12-20)
+
+Context: on 2026-12-20 Daniel's Claude subscription was at 65% of its limit while ChatGPT and
+Qwen sat mostly idle. The developer always ran on Claude (ADR-026), and the other providers only
+took work when Claude hit its limit (ADR-085, ADR-100).
+
+Decision:
+- **Pools:** a role may list `pool: [a, b, …]` in models.yml. Each run takes the pool's provider
+  with the fewest tokens in the factory's own events of the last 7 days, divided by the
+  provider's `share`. A provider the sandbox doesn't list is skipped.
+- **Fallbacks:** when the picked provider hits its limit, the rest of the pool comes first, then
+  the provider's own fallbacks.
+- **Which roles:** the developer gets `pool: [claude, codex, qwen]` and the reviewer
+  `pool: [codex, claude, qwen]`. Shares are claude 1, codex 1 and qwen 0.5.
+- **Model:** a role's own `model:` belongs to its `provider:`; on another pool provider the run
+  uses that provider's model.
+- **Independence (ADR-030):** the PR's author is the provider the developer last ran on for the
+  issue, from its events. The reviewer never picks it. A review that only reaches the author's
+  provider through a fallback is recorded with `fallback_from` and never merges by itself
+  (ADR-085).
+
+Consequences: work spreads across the subscriptions instead of waiting on one. The load is the
+factory's own token count, not the providers' real meters, so `share` is a hand-set estimate of
+each plan's size. A developer round can run on another provider than the round before; the next
+review then avoids that one.

@@ -728,6 +728,109 @@ public sealed class StageTests : IDisposable
         message = new { role = "assistant", content = Array.Empty<object>(), stopReason = "error", errorMessage = "Codex error: The usage limit has been reached", provider = "openai-codex", model = "gpt-6.2-sol" },
     }) + "\n";
 
+    /// <summary>The shipped models.yml with the planner on a pool of claude and codex (ADR-107).</summary>
+    private static ModelsConfig PlannerPool() => ModelsConfig.Parse(File.ReadAllText(Path.Combine(Paths.Config, "models.yml")).Replace("\r\n", "\n", StringComparison.Ordinal)
+        .Replace("  planner:       {provider: claude,", "  planner:       {provider: claude, pool: [claude, codex],", StringComparison.Ordinal));
+
+    private static void Load(EventLog events, string family, long tokens) => events.Append(new StageEvent
+    {
+        Ts = DateTimeOffset.UtcNow.AddHours(-1),
+        Repo = "o/other",
+        Issue = 1,
+        Stage = "developer",
+        Actor = "developer",
+        Outcome = "done",
+        Family = family,
+        TokensIn = tokens,
+        TokensOut = 0,
+    });
+
+    [Fact]
+    public async Task A_pool_runs_on_its_least_loaded_provider()
+    {
+        // ADR-107: Claude did most of the week's work, so ChatGPT takes this run
+        var fake = new FakeRunner(ValidPlan);
+        var (runner, events) = Runner(fake, PlannerPool());
+        Load(events, "claude-code", 900_000);
+        Load(events, "openai-codex", 100_000);
+
+        var result = await runner.RunAsync(Planner(), CancellationToken.None);
+
+        Assert.Equal(StageOutcome.Done, result.Outcome);
+        Assert.Contains("openai-codex/gpt-6.2-sol", fake.Calls.Single().PiArguments);
+        Assert.Null(result.FallbackFrom);   // a pick, not a fallback
+    }
+
+    [Fact]
+    public async Task A_pool_never_picks_the_provider_to_avoid()
+    {
+        // the reviewer of a PR that codex wrote runs on claude, however busy claude is
+        var fake = new FakeRunner(ValidPlan);
+        var (runner, events) = Runner(fake, PlannerPool());
+        Load(events, "claude-code", 900_000);
+
+        await runner.RunAsync(Planner() with { Avoid = "codex" }, CancellationToken.None);
+
+        Assert.Contains("claude-code/claude-opus-5-5", fake.Calls.Single().PiArguments);
+    }
+
+    [Fact]
+    public async Task The_picked_provider_s_limit_hands_the_run_to_the_rest_of_the_pool()
+    {
+        var fake = new FakeRunner(ValidPlan) { FirstStdout = UsageLimit() };
+        var (runner, events) = Runner(fake, PlannerPool());
+        Load(events, "claude-code", 900_000);
+
+        var result = await runner.RunAsync(Planner(), CancellationToken.None);
+
+        Assert.Equal(StageOutcome.Done, result.Outcome);
+        Assert.Equal(("openai-codex", "claude"), (result.FallbackFrom, result.FallbackTo));
+        Assert.Contains("claude-code/claude-opus-5-5", fake.Calls[1].PiArguments);
+    }
+
+    [Fact]
+    public void Load_counts_a_week_of_tokens_against_each_provider_s_share()
+    {
+        var models = ModelsConfig.Load(Path.Combine(Paths.Config, "models.yml"));
+        var now = DateTimeOffset.UtcNow;
+        JsonObject Run(string family, long tokens, double daysAgo) => new()
+        {
+            ["ts"] = now.AddDays(-daysAgo),
+            ["family"] = family,
+            ["tokens_in"] = tokens,
+            ["tokens_out"] = 0,
+        };
+
+        // qwen's share is 0.5: its 300k weigh like 600k, more than codex's 500k
+        Assert.Equal(["codex", "qwen", "claude"], ProviderBalance.Order(models, ["claude", "codex", "qwen"],
+            [Run("claude-code", 900_000, 1), Run("openai-codex", 500_000, 2), Run("qwen-token-plan-individual", 300_000, 3)], now));
+        // older than a week: forgotten, so the pool's order decides
+        Assert.Equal(["claude", "codex"], ProviderBalance.Order(models, ["claude", "codex"], [Run("claude-code", 900_000, 8)], now));
+        Assert.Equal(["claude"], ProviderBalance.Order(models, ["claude", "codex"], [], now, avoid: "codex"));
+    }
+
+    [Fact]
+    public void The_author_is_the_provider_the_developer_last_ran_on()
+    {
+        var models = ModelsConfig.Load(Path.Combine(Paths.Config, "models.yml"));
+        JsonObject Dev(int issue, string family) => new() { ["repo"] = "o/shop", ["issue"] = issue, ["stage"] = "developer", ["family"] = family };
+        var events = new[] { Dev(7, "claude-code"), Dev(7, "openai-codex"), Dev(8, "claude-code") };
+        Assert.Equal("codex", ProviderBalance.LastProvider(models, events, "o/shop", 7, "developer"));
+        Assert.Null(ProviderBalance.LastProvider(models, events, "o/shop", 9, "developer"));
+    }
+
+    [Fact]
+    public void A_pool_names_known_providers_and_its_own_provider()
+    {
+        var yaml = File.ReadAllText(Path.Combine(Paths.Config, "models.yml")).Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.Throws<FormatException>(() => ModelsConfig.Parse(yaml.Replace("pool: [claude, codex, qwen]", "pool: [codex, qwen]", StringComparison.Ordinal)));
+        Assert.Throws<FormatException>(() => ModelsConfig.Parse(yaml.Replace("pool: [claude, codex, qwen]", "pool: [claude, gemini]", StringComparison.Ordinal)));
+        Assert.Throws<FormatException>(() => ModelsConfig.Parse(yaml.Replace("    share: 0.5 ", "    share: 0 ", StringComparison.Ordinal)));
+        var models = ModelsConfig.Parse(yaml);
+        Assert.Equal(["claude", "codex", "qwen"], models.Roles["developer"].Pool);
+        Assert.Equal(["codex", "claude", "qwen"], models.Roles["reviewer"].Pool);
+    }
+
     /// <summary>The shipped models.yml with the planner on codex, whose fallback is claude.</summary>
     private static ModelsConfig PlannerOnCodex(string? fallback = "claude")
     {
