@@ -2956,3 +2956,22 @@ Consequences: work spreads across the subscriptions instead of waiting on one. T
 factory's own token count, not the providers' real meters, so `share` is a hand-set estimate of
 each plan's size. A developer round can run on another provider than the round before; the next
 review then avoids that one.
+
+## ADR-109 In an MVP, size alone doesn't keep a PR from merging — amends ADR-013, ADR-035
+
+Status: accepted (2026-12-20), Daniel's decision
+
+Context: risk-rules.yml makes a PR over 800 changed lines `high`, and only low and medium merge
+without Daniel. On 2026-12-20 job-radar PRs #99 and #144 reached Daniel only for that: the review
+approved them, CI passed and nothing in their paths was high. Daniel asked that what he would merge
+anyway merges without him while job-radar is an MVP.
+
+Decision: for a product whose registration says `STAGE="mvp"`, the merge gate computes the risk tier
+without the size rules. Paths, deleted files and new packages count as before, and a `risk:*` label
+on the PR raises the tier only when it is above what the rules give with size (a label the size
+alone earned doesn't count). The reason names the size and this ADR. Every other brake stays: the
+approved review of the head, green required checks, Jev reading the whole diff (`max_diff_chars`),
+the daily cap, the factory's own repository never merging this way.
+
+Consequences: large MVP PRs merge on their review and Jev. A production product judges size as
+before. Daniel turns it off by setting `STAGE="production"`.
