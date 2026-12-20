@@ -154,6 +154,34 @@ public static class HumanBrief
         Clean($"The deploy of {sha} failed in production and rolling it back failed too ({Clean(reason, ReasonMax)}), so production may be down or run broken code. "
             + "Fix production in Railway (redeploy the last good deployment), then /approve to let the next deploy take this issue again, or /reject.", Stored);
 
+    /// <summary>
+    /// What a critic or reviewer found, on one line (ADR-103): the count of findings per severity, then the
+    /// most severe one's text. Every list of objects with a `severity` in the output counts. null: nothing found.
+    /// Model text: masked, cut, and shown by the judge as data, never as instructions.
+    /// </summary>
+    public static string? Findings(JsonObject? output)
+    {
+        if (output is null)
+        {
+            return null;
+        }
+
+        var findings = output.Select(p => p.Value).OfType<JsonArray>().SelectMany(a => a.OfType<JsonObject>())
+            .Where(o => o["severity"] is JsonValue).ToList();
+        if (findings.Count == 0)
+        {
+            return null;
+        }
+
+        string[] order = ["blocker", "major", "minor", "nit"];
+        static string Severity(JsonObject o) => o["severity"]!.ToString();
+        var counts = findings.GroupBy(Severity).OrderBy(g => Array.IndexOf(order, g.Key) is var i and >= 0 ? i : order.Length)
+            .Select(g => $"{g.Count().ToString(CultureInfo.InvariantCulture)} {g.Key}");
+        var top = findings.OrderBy(o => Array.IndexOf(order, Severity(o)) is var i and >= 0 ? i : order.Length).First();
+        var text = (top["issue"] ?? top["finding"])?.ToString();
+        return Clean(string.Join(", ", counts) + (string.IsNullOrWhiteSpace(text) ? "" : $"; {Severity(top)}: {text}"), 300);
+    }
+
     /// <summary>Untrusted text for an event or the page: secrets masked, one line without control characters, cut.</summary>
     public static string Clean(string text, int max = Stored)
     {

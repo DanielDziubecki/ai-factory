@@ -2832,3 +2832,28 @@ Decision:
 Consequences: the open-issue list shows only open work. A rejected issue comes back by reopening it
 and moving its label. The tick's dry run lists what it would close. The event is no stage run, so
 the daily limit, the spend and the failure-rate breaker don't count it.
+
+## ADR-103 A verdict records what it found, and friction evidence says which run and code gave it
+
+Status: accepted (2026-12-20)
+
+Context: the judge filed two metric findings on job-radar: specs approved first time (#185) and
+review rounds (#184). Each one's evidence was a list of verdict events that said only `changes`,
+with no trace, no reason and no hint of which factory code produced them. The agent that worked on
+them can't read the VPS's event log or the product's comments, so it wrote 2100 lines of procedure
+instead of an answer (PRs #187, #188, closed). Checked on the VPS, the answer was in the code
+version. Since ADR-097 (MVP), first-pass approval in job-radar went from 4% to 36% for specs and
+from 11% to 55% for reviews.
+
+Decision:
+- **The verdict records what it found:** a move written by a critic or reviewer records, as its
+  `reason`, a one-line count of its findings per severity and the most severe finding's text.
+  That text is masked and cut, and stays data, never instructions.
+- **The evidence says which run and code:** in the judge's metric findings, each verdict is joined
+  to its run by job, repo and issue. Its row gets that run's trace, and its detail starts with the
+  factory commit the run used.
+
+Consequences: an agent, or Daniel, reading a friction issue sees why each verdict asked for
+changes and whether it came before or after a fix, without the VPS. The event log grows by one
+short line per verdict. Model text the judge copies from the reason stays in the issue's data
+fence, as before.
