@@ -110,7 +110,7 @@ public sealed class MultiProductTests : IDisposable
     [Fact]
     public void A_developer_on_another_product_counts_against_tick_max()
     {
-        var steps = PlanWith(["developer", "developer"], 5, new OpenIssue(7, ["status:in-dev"]), new OpenIssue(9, ["status:refining"]));
+        var steps = PlanWith(["developer", "developer", "developer"], 5, new OpenIssue(7, ["status:in-dev"]), new OpenIssue(9, ["status:refining"]));
 
         Assert.Equal([(9, "refiner")], steps.Where(s => s.Role is not null).Select(s => (s.Issue, s.Role)));
         Assert.Contains("tick_max", Assert.Single(steps, s => s.Issue == 7).Reason, StringComparison.Ordinal);

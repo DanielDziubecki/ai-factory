@@ -56,7 +56,7 @@ public sealed class TickTests : IDisposable
         var roles = Models.Roles.Where(r => r.Value.Tick).Select(r => r.Key).Order(StringComparer.Ordinal);
 
         Assert.Equal(["developer", "idea_planner", "plan_critic", "refiner", "reviewer", "spec_critic", "triage", "ux_designer"], roles);
-        Assert.Equal(2, Models.Roles["developer"].TickMax);   // up to an hour per attempt: two at once across all products (ADR-077)
+        Assert.Equal(3, Models.Roles["developer"].TickMax);   // up to an hour per attempt: three at once across all products (ADR-077, ADR-108)
         Assert.Equal(1, Models.Roles["ux_designer"].TickMax);   // installs its tools and takes screenshots: one per tick (ADR-063)
     }
 
@@ -241,11 +241,11 @@ public sealed class TickTests : IDisposable
     // ADR-032: development and review run from the tick too
 
     [Fact]
-    public void Two_development_runs_per_tick_after_the_quick_stages()
+    public void Three_development_runs_per_tick_after_the_quick_stages()
     {
-        var steps = Plan(Issue(7, "status:in-dev"), Issue(8, "status:in-dev"), Issue(10, "status:in-dev"), Issue(9, "status:refining"));
+        var steps = Plan(Issue(7, "status:in-dev"), Issue(8, "status:in-dev"), Issue(11, "status:in-dev"), Issue(10, "status:in-dev"), Issue(9, "status:refining"));
 
-        Assert.Equal([(9, "refiner"), (7, "developer"), (8, "developer")], steps.Where(s => s.Role is not null).Select(s => (s.Issue, s.Role)));
+        Assert.Equal([(9, "refiner"), (7, "developer"), (8, "developer"), (11, "developer")], steps.Where(s => s.Role is not null).Select(s => (s.Issue, s.Role)));
         var waits = Assert.Single(steps, s => s.Issue == 10);
         Assert.Null(waits.Role);
         Assert.Contains("tick_max", waits.Reason, StringComparison.Ordinal);
@@ -483,7 +483,7 @@ public sealed class TickTests : IDisposable
     [Fact]
     public void A_running_developer_counts_against_tick_max()
     {
-        var steps = PlanWhile(State(5, running: new() { [6] = "developer", [7] = "developer" }), Issue(6, "status:in-dev"), Issue(7, "status:in-dev"), Issue(8, "status:in-dev"), Issue(9, "status:refining"));
+        var steps = PlanWhile(State(5, running: new() { [5] = "developer", [6] = "developer", [7] = "developer" }), Issue(5, "status:in-dev"), Issue(6, "status:in-dev"), Issue(7, "status:in-dev"), Issue(8, "status:in-dev"), Issue(9, "status:refining"));
 
         Assert.Equal([(9, "refiner")], steps.Where(s => s.Role is not null).Select(s => (s.Issue, s.Role)));
         Assert.Contains("tick_max", Assert.Single(steps, s => s.Issue == 8).Reason, StringComparison.Ordinal);
