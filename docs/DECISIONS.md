@@ -3196,7 +3196,6 @@ Consequences: a thread that went through several planner and critic rounds no lo
 The same text from an account without write access keeps its plain source and stays untrusted,
 and the injection gate still reads it.
 
-<<<<<<< HEAD
 ## ADR-119 The panel counts a stage whose issue lock is held as running — amends ADR-089
 
 Status: accepted (2026-12-20)
@@ -3214,7 +3213,7 @@ its last model event). The tick's list and growing run files still count as befo
 Consequences: the panel's running count, its headline and the pipeline rows agree with the slots
 the tick sees. A stage that crashed without releasing its lock can't hold it, because flock locks
 end with their process.
-=======
+
 ## ADR-120 A provider's "quota exceeded" is a limit, not a failure — amends ADR-038
 
 Status: accepted (2026-12-20)
@@ -3230,4 +3229,3 @@ and the tick retries after the pause (ADR-038).
 
 Consequences: a provider's spent quota no longer reaches Daniel or trips the breaker. A test failing on
 "line 429" is still a failure, because the match needs the `error: 429` shape.
->>>>>>> origin/main
