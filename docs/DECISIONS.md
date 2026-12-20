@@ -3061,3 +3061,24 @@ applied to the checks.
 
 Consequences: one more developer run where a failure is real, and no wait for Daniel where it
 isn't. Nothing is ever pushed without passing the checks.
+
+## ADR-113 In an MVP, a loop's last round with a blocker gets one more round, and authors build no operator tooling up front — amends ADR-053, ADR-097
+
+Status: accepted (2026-12-20), Daniel's decision
+
+Context: on 2026-12-20 job-radar #72 ("Final staging check (M1): checklist, helper and owner-row
+backup SQL") reached Daniel when the reviewer's third round still found a blocker. The answer was
+only "fix the findings". The findings were about a helper script and restore SQL that an MVP with
+one user on an empty staging didn't need: the ticket itself was over-built.
+
+Decision, for a product with `STAGE="mvp"` only:
+- In a bounded loop (review_rounds, spec_rounds), the round that reaches the limit and still finds
+  a blocker sends the work back to its author once more instead of escalating. The round after that
+  escalates as before (flag:budget-exceeded). A last round without a blocker already goes on
+  (ADR-053, ADR-097).
+- The MVP brief tells authors that operator tooling (helper scripts, backups, restore SQL,
+  rehearsals) waits for the beta unless the milestone asks for it, and that a check of staging is a
+  short markdown checklist, not code.
+
+Consequences: one more author and reviewer round on a loop that still disagrees, and less to
+review in the first place. A production product is unchanged.
