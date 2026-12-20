@@ -220,7 +220,7 @@ public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceCo
         if ((await git.RunAsync(["-C", bare, "merge-base", "--is-ancestor", baseSha, "refs/heads/main"], null, cancellationToken)).ExitCode != 0
             || (await git.RunAsync(["-C", bare, "merge-base", "--is-ancestor", baseSha, head], null, cancellationToken)).ExitCode != 0)
         {
-            return Fail("the commits don't build on main");
+            return Fail("the branch doesn't start from the worktree's main commit (was it reset or rebased onto another branch?)");
         }
 
         var diff = await RequireLocalAsync(["-C", bare, "diff", "--name-only", "--no-renames", "-z", baseSha, head], "git diff", cancellationToken);
