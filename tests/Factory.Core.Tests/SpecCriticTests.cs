@@ -62,6 +62,17 @@ public sealed class SpecCriticTests : IDisposable
     private static StageResult Result(string verdict, bool injection = false) =>
         new(verdict == "escalate" ? StageOutcome.Escalate : StageOutcome.Done, Critique(verdict, injection), 1, null, null, "t");
 
+    [Fact]
+    public void A_verdict_records_what_it_found_for_the_judge()
+    {
+        // ADR-103: counts per severity, most severe first, then the worst finding
+        var d = Stage().Decide("o/shop", 7, "critique", "spec_critic", Result("changes"));
+        Assert.Equal("1 blocker, 1 major, 1 minor; blocker: No test covers AC1 | AC3", d.Verdict);
+
+        Assert.Null(HumanBrief.Findings(JsonNode.Parse("""{"verdict": "approve", "findings": []}""")!.AsObject()));
+        Assert.Null(HumanBrief.Findings(null));
+    }
+
     private void Moved(string from, string to, int issue = 7, string repo = "o/shop") => Events.Append(new StageEvent
     {
         Ts = DateTimeOffset.UtcNow,
