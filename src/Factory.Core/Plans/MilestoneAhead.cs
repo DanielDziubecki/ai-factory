@@ -121,7 +121,7 @@ public static partial class MilestoneAhead
         }
 
         var milestones = await Need(gh, repo, ["api", $"repos/{repo}/milestones?state=all&per_page=100"], cancellationToken);
-        var issues = await Need(gh, repo, ["issue", "list", "--repo", repo, "--state", "all", "--limit", "200", "--search", $"\"{TitlePrefix}\" in:title", "--json", "title,state"], cancellationToken);
+        var issues = await Need(gh, repo, ["issue", "list", "--repo", repo, "--state", "all", "--limit", "1000", "--json", "title,state"], cancellationToken);
         var titles = (JsonNode.Parse(milestones) as JsonArray ?? []).Select(m => m?["title"]?.ToString() ?? "").ToList();
         var planIssues = (JsonNode.Parse(issues) as JsonArray ?? [])
             .Select(i => (Title: i?["title"]?.ToString() ?? "", Open: i?["state"]?.ToString() == "OPEN")).ToList();

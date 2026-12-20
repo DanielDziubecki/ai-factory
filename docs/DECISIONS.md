@@ -2885,17 +2885,20 @@ approved. A rejected plan is skipped, and the next milestone opens. A milestone 
 current one is merged reads main as it is then, so the plan critic and the spec loop catch tickets
 that assume unmerged work.
 
-## ADR-105 Plan-ahead trusts its own record before GitHub's search — amends ADR-104
+## ADR-105 Plan-ahead lists its plans instead of searching for them — amends ADR-104
 
 Status: accepted (2026-12-20)
 
-Context: ADR-104 found its open `Plan M…` issues with GitHub's issue search, which indexes a new
-issue minutes late. On its first morning the tick opened Plan M2 as job-radar #105. Two minutes
-later the next round found no open plan and opened it again as #106.
+Context: ADR-104 found its `Plan M…` issues with a GitHub issue search, and that search found
+none, so every round opened Plan M2 again: job-radar #105 to #109, two minutes apart.
 
-Decision: before it searches, plan-ahead reads its own events. An issue it opened that is still in
-the tick's open-issue list (a listing, not a search) means it waits. Its event now records the
-milestone (`reason: M2`), so a closed plan counts even before search finds it.
+Decision:
+- **No search:** plan-ahead lists the repo's issues (open and closed) and matches `Plan M<n>:` titles
+  itself.
+- **Its own record first:** an issue it opened that is still in the tick's open-issue list means it
+  waits.
+- **The milestone is recorded:** its event now says which one (`reason: M2`), so a closed plan counts
+  from the record too.
 
-Consequences: one plan per milestone, whatever the search index says. The search stays for plans
-opened before ADR-105, which have no milestone in their event.
+Consequences: one plan per milestone. The duplicates #106 to #109 are rejected by hand; #105 is the
+plan of M2.
