@@ -94,6 +94,63 @@ public sealed class ModelsLimitsTests
 
     private static ProviderRow P(ModelsLimitsView v, string name) => v.Providers.Single(p => p.Name == name);
 
+    private static JsonObject Dev(double hoursAgo, string model, int issue, string outcome = "done", long ms = 600_000)
+    {
+        var e = Run(hoursAgo, model, outcome: outcome);
+        e["repo"] = "o/shop";
+        e["issue"] = issue;
+        e["duration_ms"] = ms;
+        return e;
+    }
+
+    // the reviewer's move of the issue: an event without a model, as the stage writes it
+    private static JsonObject Review(double hoursAgo, int issue, string to) => new()
+    {
+        ["ts"] = Now.AddHours(-hoursAgo).ToString("o"),
+        ["repo"] = "o/shop",
+        ["issue"] = issue,
+        ["stage"] = "reviewer",
+        ["outcome"] = "done",
+        ["to_status"] = to,
+    };
+
+    [Fact]
+    public void A_provider_s_developer_quality_counts_its_results_and_the_reviews_that_sent_its_work_back()
+    {
+        // ADR-122: #1 and #2 by qwen, #3 by claude; qwen's #1 is sent back once, then approved after claude fixed it
+        var events = new List<JsonObject>
+        {
+            Dev(10, "qwen-token-plan-individual/qwen4-max", 1, ms: 1_200_000),
+            Review(9.5, 1, "in-dev"),
+            Dev(9, "claude-code/claude-opus-5-5", 1, ms: 600_000),
+            Review(8.5, 1, "ready-to-merge"),
+            Dev(8, "qwen-token-plan-individual/qwen4-max", 2, outcome: "escalate", ms: 1_800_000),
+            Dev(7, "claude-code/claude-opus-5-5", 3, ms: 600_000),
+            Review(6.5, 3, "in-dev"),
+            Review(6, 3, "ready-to-merge"),
+            Run(5, "openai-codex/gpt-6.2-sol", stage: "reviewer"),
+        };
+
+        var v = ModelsLimits.Build(M(), B(), events, Now);
+        var qwen = v.Providers.Single(p => p.Name == "qwen").Developer!;
+        var claude = v.Providers.Single(p => p.Name == "claude").Developer!;
+
+        Assert.Equal((2, 1, 1, 1, 25.0), (qwen.Runs, qwen.Results, qwen.Reviews, qwen.SentBack, qwen.MeanMinutes));
+        Assert.Equal(50, qwen.ResultPct);
+        Assert.Equal(100, qwen.SentBackPct);
+        Assert.Equal((2, 2, 3, 1, 10.0), (claude.Runs, claude.Results, claude.Reviews, claude.SentBack, claude.MeanMinutes));
+        Assert.Equal(33.3, claude.SentBackPct);
+        Assert.Null(v.Providers.Single(p => p.Name == "codex").Developer);   // it reviewed, it wrote no code
+    }
+
+    [Fact]
+    public void Developer_quality_leaves_out_runs_older_than_7_days()
+    {
+        var v = ModelsLimits.Build(M(), B(), [Dev(24 * 8, "qwen-token-plan-individual/qwen4-max", 1), Review(24 * 8 - 1, 1, "in-dev")], Now);
+
+        Assert.Null(v.Providers.Single(p => p.Name == "qwen").Developer);
+    }
+
     [Fact]
     public void Every_provider_shows_its_model_share_fallbacks_and_the_roles_that_may_run_on_it()
     {

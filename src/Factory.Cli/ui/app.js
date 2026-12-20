@@ -1411,25 +1411,62 @@ function renderModels() {
   const v = modelsView;
   const hit = v.providers.filter((p) => p.limit_hit_recently).map((p) => p.name);
   $("models-sum").textContent = hit.length ? `limit hit lately: ${hit.join(", ")}` : `${v.providers.length} providers · no limit hit in the last 5 hours`;
-  const providers = v.providers.map((p) => el("div", { class: "run" },
-    el("div", {},
-      el("strong", {}, p.name), " ", el("span", { class: "muted" }, `${p.provider} / ${p.model || "its default"} · share ${fmtNum(p.share)}`),
-      p.limit_hit_recently ? el("span", { class: "pill blocked", style: "margin-left:8px" }, `limit hit ${ago(p.last_limit_hit, v.now)} ago`) : null),
-    shareBar(p.load_pct / 100, `${p.load_pct}% of the factory's tokens in the last 7 days`),
-    el("div", { class: "muted small" },
-      `${fmtTokens(p.tokens7d)} tokens in 7 days (${p.load_pct}% of all) · ${p.runs_today} runs today · last limit hit: ${p.last_limit_hit ? ago(p.last_limit_hit, v.now) + " ago" : "none seen"}`),
-    el("div", { class: "muted small" }, `roles: ${p.roles.length ? p.roles.join(", ") : "none"}${p.fallback.length ? ` · on its limit goes to: ${p.fallback.join(", ")}` : ""}`)));
-  const limits = v.limits.map((l) => {
-    const share = l.used === null || l.used === undefined || !(l.limit > 0) ? null : l.used / l.limit;
-    return el("div", { class: "run" },
-      el("div", {}, el("strong", {}, l.name), " ",
-        share === null ? `${fmtNum(l.limit)} ${l.unit}` : `${fmtNum(l.used)} of ${fmtNum(l.limit)} ${l.unit}`,
-        " ", el("span", { class: "muted small" }, `(budgets.yml ${l.key})`)),
-      share === null ? null : shareBar(share));
+
+  // one card per provider (ADR-122): its load, its limit state, how its code fared in review, the roles it may run
+  const pct = (x) => `${fmtNum(x)}%`;
+  const q = (label, big, foot, title) => el("div", { class: "ml-q", title },
+    el("div", { class: "m-kpi-label" }, label), el("div", { class: "ml-q-v" }, big), el("div", { class: "m-kpi-foot muted" }, foot));
+  const cards = v.providers.map((p) => {
+    const d = p.developer;
+    const quality = d
+      ? el("div", { class: "ml-qs" },
+        q("results", pct(d.result_pct), `${d.results} of ${d.runs} runs`,
+          "Developer runs of the last 7 days that ended with a result, not an escalation, a timeout or no output."),
+        q("sent back", d.reviews ? pct(d.sent_back_pct) : "–", d.reviews ? `${d.sent_back} of ${d.reviews} reviews` : "no review yet",
+          "Reviews that followed one of its results and moved the issue back to in-dev: the reviewer asked for changes."),
+        q("per run", `${fmtNum(d.mean_minutes)} min`, "mean", "Mean time of its developer runs in the last 7 days."))
+      : el("div", { class: "muted small" }, "wrote no code in the last 7 days");
+    const chips = p.roles.length
+      ? p.roles.map((r) => {
+        const m = /^(.*) \((.*)\)$/.exec(r);
+        return el("span", { class: "chip", title: m ? `${m[1]} runs ${m[2]} here` : null }, m ? m[1] : r, m ? el("span", { class: "chip-sub" }, m[2].replace(/^claude-/, "")) : null);
+      })
+      : [el("span", { class: "muted small" }, "no roles")];
+    return el("article", { class: `ml-card${p.limit_hit_recently ? " ml-hot" : ""}` },
+      el("div", { class: "ml-head" },
+        el("div", {}, el("strong", { class: "ml-name" }, p.name), el("div", { class: "muted small" }, `${p.model || "its default"} · share ${fmtNum(p.share)}`)),
+        p.limit_hit_recently
+          ? el("span", { class: "pill blocked", title: "The provider answered with its usage or rate limit; the factory pauses it and uses a fallback." }, `limit · ${ago(p.last_limit_hit, v.now)} ago`)
+          : el("span", { class: "pill idle" }, "ok")),
+      el("div", { class: "ml-load" },
+        el("div", { class: "ml-load-top" }, el("span", { class: "m-big" }, pct(p.load_pct)), el("span", { class: "muted small" }, `of tokens · ${fmtTokens(p.tokens7d)} in 7 days`)),
+        shareBar(p.load_pct / 100, `${p.load_pct}% of the factory's tokens in the last 7 days`),
+        el("div", { class: "muted small" }, `${p.runs_today} runs today · last limit: ${p.last_limit_hit ? ago(p.last_limit_hit, v.now) + " ago" : "none seen"}`)),
+      el("div", { class: "m-kpi-label ml-sub" }, "as developer · 7 days"),
+      quality,
+      el("div", { class: "m-kpi-label ml-sub" }, "roles"),
+      el("div", { class: "ml-chips" }, ...chips),
+      p.fallback.length ? el("div", { class: "muted small" }, `on its limit → ${p.fallback.join(", ")}`) : null);
   });
+
+  // limits with a meter as tiles; the fixed settings as a compact grid, their budgets.yml key on hover
+  const used = v.limits.filter((l) => l.used !== null && l.used !== undefined && l.limit > 0);
+  const fixed = v.limits.filter((l) => !used.includes(l));
+  const tiles = used.map((l) => {
+    const frac = l.used / l.limit;
+    return el("div", { class: "m-kpi ml-tile", title: `budgets.yml ${l.key}` },
+      el("div", { class: "m-kpi-label" }, l.name),
+      el("div", { class: "m-big" }, fmtNum(l.used), el("span", { class: "m-unit" }, ` / ${fmtNum(l.limit)} ${l.unit}`)),
+      shareBar(frac),
+      el("div", { class: "m-kpi-foot muted" }, `${Math.round(frac * 100)}% used`));
+  });
+  const settings = fixed.map((l) => el("div", { class: "ml-set", title: `budgets.yml ${l.key}` },
+    el("span", { class: "muted small" }, l.name), el("strong", {}, `${fmtNum(l.limit)} ${l.unit}`)));
+
   $("models").replaceChildren(
-    section("Providers", "· the factory's own use; the subscriptions' meters aren't readable from here", ...providers),
-    section("Limits", "· from budgets.yml, against what is used now", ...limits));
+    section("Providers", "· the factory's own use; the subscriptions' meters aren't readable from here", el("div", { class: "ml-grid" }, ...cards)),
+    section("Used today", "· against budgets.yml", el("div", { class: "m-kpis" }, ...tiles)),
+    section("Settings", "· budgets.yml; hover for the key", el("div", { class: "ml-sets" }, ...settings)));
 }
 
 $("models-box").addEventListener("toggle", () => { modelsAt = 0; loadModels(); });
