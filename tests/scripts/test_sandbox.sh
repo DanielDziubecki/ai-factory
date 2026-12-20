@@ -41,6 +41,8 @@ product inject 'REPOS=x/y;touch /tmp/pwned\n'; refuses "sandbox.env with shell s
 product badkey 'PATH=/tmp\n';                 refuses "sandbox.env with an unknown key is refused" sb load_product badkey
 product mvp 'REPOS="a/app"\nSTAGE="mvp"\n';   check   "STAGE=mvp is accepted (ADR-097)" sb load_product mvp
 product badstage 'REPOS="a/app"\nSTAGE=beta\n'; refuses "STAGE other than mvp or production is refused" sb load_product badstage
+product ahead 'REPOS="a/app"\nPLAN_AHEAD="yes"\n';   check   "PLAN_AHEAD=yes is accepted (ADR-104)" sb load_product ahead
+product badahead 'REPOS="a/app"\nPLAN_AHEAD=soon\n'; refuses "PLAN_AHEAD other than yes or no is refused" sb load_product badahead
 refuses "product names with .. are refused" sb load_product '../x'
 printf '.*\n' > "$FIX/allowlist.txt";         refuses "allowlist line .* is refused" sb allowlist
 printf 'a.com|b.com\n' > "$FIX/allowlist.txt"; refuses "allowlist line with | is refused" sb allowlist
