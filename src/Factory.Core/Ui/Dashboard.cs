@@ -560,6 +560,7 @@ public static class Dashboard
             (Deploy.DeployRun.Stage, Deploy.DeployRun.OnFailed) => "its deploy failed; production runs what it ran before",
             (Deploy.DeployRun.Stage, Deploy.DeployRun.OnError) => "its deploy didn't run (Railway or the sandbox)" + (text is null ? "" : ": " + text),
             (Deploy.DeployRun.Stage, Deploy.DeployRun.OnRollbackFailed) => "its deploy failed and the rollback failed",
+            ("command", _) when e["reason"]?.ToString() == Commands.CommandHandler.MvpDefaultReason => "the factory took the recommended option for you (MVP default)",
             ("command", _) when e["started_by"]?.ToString() == EventLog.ByUi => $"you decided /{outcome} in the panel's chat",
             ("command", _) => $"{actor} typed /{outcome}",
             (Chat.IssueChat.Role, Chat.IssueChat.Replied) => "the issue chat answered you",
