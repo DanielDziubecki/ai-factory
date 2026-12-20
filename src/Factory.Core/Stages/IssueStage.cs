@@ -439,9 +439,19 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
     /// answered: the issue keeps its status and the next tick runs the stage again, with no comment
     /// and no push (ADR-053). False once that retry was used: the issue goes to needs-human (ADR-046).
     /// </summary>
-    public bool RetryOnce(string repo, int issue, string role, string? error)
+    public bool RetryOnce(string repo, int issue, string role, string? error) =>
+        RetryOnce(repo, issue, role, NoOutputRetryOutcome, HumanBrief.NoOutput(role, error));
+
+    /// <summary>The event a first failed check of a developer run records instead of a move (ADR-110).</summary>
+    public const string ChecksRetryOutcome = "checks_failed_retry";
+
+    /// <summary>
+    /// True, and recorded as <paramref name="outcome"/>, the first time since a human last answered: the
+    /// issue keeps its status and the next tick runs the stage again. False once that retry was used.
+    /// </summary>
+    public bool RetryOnce(string repo, int issue, string role, string outcome, string summary)
     {
-        if (new EventReader(events.Path).OutcomesSinceHuman(repo, issue, role, NoOutputRetryOutcome) > 0)
+        if (new EventReader(events.Path).OutcomesSinceHuman(repo, issue, role, outcome) > 0)
         {
             return false;
         }
@@ -453,8 +463,8 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
             Issue = issue,
             Stage = role,
             Actor = TransitionRules.SystemActor,
-            Outcome = NoOutputRetryOutcome,
-            Summary = HumanBrief.NoOutput(role, error),
+            Outcome = outcome,
+            Summary = summary,
         });
         return true;
     }
@@ -565,6 +575,14 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
             HeadSha = decision.HeadSha,
             Reason = decision.Verdict,
         });
+    }
+
+    /// <summary>A comment from the stage with no move: the issue keeps its status (a retry, ADR-110).</summary>
+    public async Task CommentAsync(string repo, int issue, string role, string comment, CancellationToken cancellationToken)
+    {
+        var now = await ReadAsync(repo, issue, cancellationToken);
+        var marker = PostedComment.Marker(role, issue, PostedComment.Turn(new EventReader(events.Path).All(), repo, issue));
+        await PostedComment.PostAsync(gh, repo, "issue", issue, comment, marker, now.Comments, factoryLogin, cancellationToken);
     }
 
     /// <summary>

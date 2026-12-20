@@ -410,19 +410,40 @@ public sealed class DevelopmentTests : IDisposable
     }
 
     [Fact]
-    public async Task Failed_checks_push_nothing_and_go_to_needs_human_by_system()
+    public async Task A_first_failed_check_goes_back_to_the_developer_by_itself()
     {
         var (box, git) = Good(".github/workflows/x.yml");
         var gh = new Gh();
 
         var outcome = await Run(box, git, gh).FinishAsync(Request, Done(), "in-dev", post: true, CancellationToken.None);
 
+        Assert.True(outcome.Retried);
+        Assert.Null(outcome.Decision.To);
+        Assert.DoesNotContain(git.Calls, c => c.Args.Contains("push"));
+        Assert.DoesNotContain(gh.Calls, c => c.Args[0] == "issue" && c.Args[1] == "edit");
+        var comment = gh.Calls.Single(c => c.Args[1] == "comment").Stdin!;
+        Assert.Contains("Nothing was pushed", comment, StringComparison.Ordinal);
+        Assert.Contains("runs the developer again", comment, StringComparison.Ordinal);
+        var e = JsonNode.Parse(File.ReadAllLines(Events.Path).Single())!.AsObject();
+        Assert.Equal(IssueStage.ChecksRetryOutcome, e["outcome"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Failed_checks_push_nothing_and_go_to_needs_human_by_system()
+    {
+        var (box, git) = Good(".github/workflows/x.yml");
+        var gh = new Gh();
+        await Run(box, git, gh).FinishAsync(Request, Done(), "in-dev", post: true, CancellationToken.None);   // the one retry (ADR-110)
+
+        var outcome = await Run(box, git, gh).FinishAsync(Request, Done(), "in-dev", post: true, CancellationToken.None);
+
+        Assert.False(outcome.Retried);
         Assert.Null(outcome.PrUrl);
         Assert.Equal("needs-human", outcome.Decision.To);
         Assert.DoesNotContain(git.Calls, c => c.Args.Contains("push"));
         Assert.DoesNotContain(gh.Calls, c => c.Args[0] == "pr");
-        Assert.Contains("Nothing was pushed", gh.Calls.Single(c => c.Args[1] == "comment").Stdin, StringComparison.Ordinal);
-        var e = JsonNode.Parse(File.ReadAllLines(Events.Path).Single())!.AsObject();
+        Assert.Contains("/answer", gh.Calls.Last(c => c.Args[1] == "comment").Stdin, StringComparison.Ordinal);
+        var e = JsonNode.Parse(File.ReadAllLines(Events.Path).Last())!.AsObject();
         Assert.Equal("system", e["actor"]!.GetValue<string>());
         Assert.Equal("checks_failed", e["outcome"]!.GetValue<string>());
         Assert.Equal("in-dev", new EventReader(Events.Path).OriginOf("o/shop", 7));   // /answer sends it back to development
