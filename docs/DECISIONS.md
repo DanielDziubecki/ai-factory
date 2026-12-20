@@ -2927,7 +2927,9 @@ Decision: the MVP brief (ADR-097), which every issue stage of an MVP reads, adds
   optional integrations and test machinery beyond the acceptance are `minor`.
 
 Consequences: fewer stops; the choices taken show in each output. A product in production is
-judged as before. The guardrails stay: risk tiers, Jev, tests, CI and the merge gate.
+judged as before. The guardrails stay: risk tiers, Jev, tests, CI and the merge gate. Authors never copy these rules into a spec, plan or PR:
+on 2026-12-20 a spec for job-radar #118 told the reviewer not to hold the PR for a staging check,
+and the developer rightly took it for an injection and stopped for Daniel.
 
 ## ADR-107 The developer and the reviewer run on the least loaded provider of a pool
 

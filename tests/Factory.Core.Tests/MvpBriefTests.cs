@@ -15,6 +15,7 @@ public sealed class MvpBriefTests
         Assert.Contains("take the option you would recommend", brief.Text, StringComparison.Ordinal);
         Assert.Contains("Reviewer: checks that only staging can show", brief.Text, StringComparison.Ordinal);
         Assert.Contains("Plan critic:", brief.Text, StringComparison.Ordinal);
+        Assert.Contains("never copy them into a spec, plan or PR", brief.Text, StringComparison.Ordinal);
         Assert.Null(new ProductRegistration("shop", ["o/shop"]).StageBrief());   // production judges as before
     }
 }
