@@ -25,6 +25,8 @@ MEMORY=6GiB
 DISK=30GiB
 # How strictly the factory judges the work (ADR-097): mvp or production; production if left out
 STAGE="mvp"
+# Plan the next milestone while the current one is built (ADR-104): yes or no; no if left out
+PLAN_AHEAD="yes"
 ```
 
 `STAGE="mvp"` is for a proof of concept on staging. Its critics and reviewer block only on an unmet
@@ -33,6 +35,13 @@ and polish become minor findings fixed after the beta starts. A review loop that
 with no blocker goes to the merge gate like an approval, not to Daniel. Every other brake stays: risk
 tiers, Jev, tests and CI. Switch to `STAGE="production"` (or remove the line) to judge as strictly
 as before.
+
+`PLAN_AHEAD="yes"` keeps the factory's slots busy across milestones. While no plan of the product waits
+for review or your `/approve`, the tick opens the next `### M<n> — title` section of the repo's
+`docs/PRODUCT_PLAN.md` as an idea issue, `Plan M<n>: title` in `status:idea`. It is the first milestone
+numbered above every GitHub milestone (`M1: …`) and every earlier `Plan M…` issue. The idea planner and
+the plan critic plan it, and its tickets start once you `/approve`. `/reject` it and the tick moves on to
+the milestone after it.
 
 ## `products/<product>/allowlist.txt` (optional)
 
