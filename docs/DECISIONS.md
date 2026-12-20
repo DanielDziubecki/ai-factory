@@ -3195,3 +3195,19 @@ says the same. The `/approve` refusal of a flagged plan stays.
 Consequences: a thread that went through several planner and critic rounds no longer flags itself.
 The same text from an account without write access keeps its plain source and stays untrusted,
 and the injection gate still reads it.
+
+## ADR-120 A provider's "quota exceeded" is a limit, not a failure — amends ADR-038
+
+Status: accepted (2026-12-20)
+
+Context: on 2026-12-20 Qwen ran out of quota. Pi reported it as `pi's provider stopped with error: 429:
+{"message":"Allocated quota exceeded, …"}`. `Tick.IsThrottledError` knew only `status 429`, "rate limit"
+and "usage limit", so three developer runs (#128, #136, #138) counted as failures. Their issues went to
+needs-human, no fallback provider was tried, and the breaker stopped the factory.
+
+Decision: `IsThrottledError` also matches `error: 429`, "quota exceeded" (any case) and `insufficient_quota`.
+Such a run is a limit hit: the runner tries the role's fallback provider, the issue keeps its status,
+and the tick retries after the pause (ADR-038).
+
+Consequences: a provider's spent quota no longer reaches Daniel or trips the breaker. A test failing on
+"line 429" is still a failure, because the match needs the `error: 429` shape.
