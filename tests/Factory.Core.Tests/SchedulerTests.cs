@@ -49,6 +49,8 @@ public sealed class SchedulerTests : IDisposable
         public Dictionary<int, (string Author, bool Agent)> By { get; init; } = [];
         /// <summary>Issues that carry source:human (ADR-064).</summary>
         public HashSet<int> Human { get; init; } = [];
+        /// <summary>Issues that carry priority:high (ADR-123).</summary>
+        public HashSet<int> Priority { get; init; } = [];
         public int FailEditOf { get; init; }
 
         public Task<AgentResult> RunAsync(string repo, IReadOnlyList<string> args, string? stdin, CancellationToken cancellationToken)
@@ -67,6 +69,11 @@ public sealed class SchedulerTests : IDisposable
                         ["state"] = p.Length > 2 ? "CLOSED" : "OPEN",
                         ["labels"] = labels,
                     };
+                    if (Priority.Contains(number))
+                    {
+                        labels.Add(new JsonObject { ["name"] = OpenIssue.PriorityLabel });
+                    }
+
                     if (By.TryGetValue(number, out var by))
                     {
                         o["author"] = new JsonObject { ["login"] = by.Author };
@@ -97,6 +104,31 @@ public sealed class SchedulerTests : IDisposable
 
     private async Task<IReadOnlyList<ScheduleDecision>> Run(Gh gh, int wip = 3, bool apply = true, string? login = null, SchedulerLane? lane = null) =>
         await new Scheduler(Rules, Store, gh, Events, wip, lane: lane, factoryLogin: login).RunAsync("o/shop", apply, CancellationToken.None);
+
+    [Fact]
+    public async Task A_ticket_labelled_priority_high_is_picked_before_the_plans_earlier_tickets()
+    {
+        // ADR-123: #101 jumps the queue; the rest keep the plan's order and the WIP limit still holds
+        var plan = Plans.Valid();
+        plan["milestones"]![0]!["tickets"]![1]!["depends_on"] = new JsonArray();   // #101 no longer waits for #100
+        Approved(plan);
+        var gh = new Gh("100:planned", "101:planned") { Priority = { 101 } };
+
+        var d = await Run(gh, wip: 1);
+
+        Assert.Equal([(101, true), (100, false)], d.Select(x => (x.Issue, x.Picked)));
+        Assert.Equal(["101"], gh.Edits.Select(e => e[2]));
+    }
+
+    [Fact]
+    public async Task A_priority_high_issue_the_factory_opened_itself_is_picked_before_its_older_ones()
+    {
+        var gh = new Gh("40:planned", "41:planned") { By = { [40] = ("factory-bot", true), [41] = ("factory-bot", true) }, Priority = { 41 } };
+
+        var d = await Run(gh, wip: 1, login: "factory-bot");
+
+        Assert.Equal([(41, true), (40, false)], d.Select(x => (x.Issue, x.Picked)));
+    }
 
     [Fact]
     public async Task An_issue_the_factory_opened_itself_is_picked_after_the_plan_s_tickets()

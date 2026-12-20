@@ -33,6 +33,8 @@ labels:
   - {name: "type:spike",   color: "d876e3", description: "Time-boxed investigation, no production code"}
   # area (ADR-063): set by the refiner when the spec changes what users see; Daniel may add or remove it
   - {name: "area:ui", color: "f7c6e0", description: "Changes a screen: the UX designer drafts it and Daniel approves before development"}
+  # priority (ADR-123): Daniel, or the triage acting for him, puts an issue ahead of the rest; it only reorders
+  - {name: "priority:high", color: "5319e7", description: "The scheduler and the tick take it before the rest"}
   # attention (ADR-012): set by Jev, can only add attention
   - {name: "attention:needs-human", color: "b60205", description: "Daniel should look at this now (push)"}
   - {name: "attention:fyi",         color: "fbca04", description: "In Daniel's daily summary"}
