@@ -1383,6 +1383,58 @@ function renderMetrics() {
 $("metrics-box").addEventListener("toggle", () => { metricsAt = 0; loadMetrics(); });
 setInterval(loadMetrics, 15_000);
 
+// ---- models and limits (ADR-115): fetched when the box is open, at most once a minute
+let modelsView = null;
+let modelsAt = 0;
+
+async function loadModels() {
+  if (!$("models-box").open || Date.now() - modelsAt < 60_000) return;
+  modelsAt = Date.now();
+  try {
+    const res = await fetch("/api/models");
+    if (res.ok) modelsView = await res.json();
+  } catch { /* the box keeps the last numbers */ }
+  renderModels();
+}
+
+// a bar of a share: its width set through the CSSOM, which the CSP allows (a style attribute it doesn't)
+function shareBar(frac, title) {
+  const fill = el("i", { class: frac >= 1 ? "full" : null });
+  fill.style.width = `${Math.max(0, Math.min(100, Math.round(frac * 100)))}%`;
+  return el("div", { class: "bar", title: title || null }, fill);
+}
+
+const fmtNum = (x) => (Number.isInteger(x) ? x.toLocaleString("en") : x.toLocaleString("en", { maximumFractionDigits: 2 }));
+
+function renderModels() {
+  if (!modelsView) { $("models").replaceChildren(el("div", { class: "empty" }, "Loading…")); return; }
+  const v = modelsView;
+  const hit = v.providers.filter((p) => p.limit_hit_recently).map((p) => p.name);
+  $("models-sum").textContent = hit.length ? `limit hit lately: ${hit.join(", ")}` : `${v.providers.length} providers · no limit hit in the last 5 hours`;
+  const providers = v.providers.map((p) => el("div", { class: "run" },
+    el("div", {},
+      el("strong", {}, p.name), " ", el("span", { class: "muted" }, `${p.provider} / ${p.model || "its default"} · share ${fmtNum(p.share)}`),
+      p.limit_hit_recently ? el("span", { class: "pill blocked", style: "margin-left:8px" }, `limit hit ${ago(p.last_limit_hit, v.now)} ago`) : null),
+    shareBar(p.load_pct / 100, `${p.load_pct}% of the factory's tokens in the last 7 days`),
+    el("div", { class: "muted small" },
+      `${fmtTokens(p.tokens7d)} tokens in 7 days (${p.load_pct}% of all) · ${p.runs_today} runs today · last limit hit: ${p.last_limit_hit ? ago(p.last_limit_hit, v.now) + " ago" : "none seen"}`),
+    el("div", { class: "muted small" }, `roles: ${p.roles.length ? p.roles.join(", ") : "none"}${p.fallback.length ? ` · on its limit goes to: ${p.fallback.join(", ")}` : ""}`)));
+  const limits = v.limits.map((l) => {
+    const share = l.used === null || l.used === undefined || !(l.limit > 0) ? null : l.used / l.limit;
+    return el("div", { class: "run" },
+      el("div", {}, el("strong", {}, l.name), " ",
+        share === null ? `${fmtNum(l.limit)} ${l.unit}` : `${fmtNum(l.used)} of ${fmtNum(l.limit)} ${l.unit}`,
+        " ", el("span", { class: "muted small" }, `(budgets.yml ${l.key})`)),
+      share === null ? null : shareBar(share));
+  });
+  $("models").replaceChildren(
+    section("Providers", "· the factory's own use; the subscriptions' meters aren't readable from here", ...providers),
+    section("Limits", "· from budgets.yml, against what is used now", ...limits));
+}
+
+$("models-box").addEventListener("toggle", () => { modelsAt = 0; loadModels(); });
+setInterval(loadModels, 15_000);
+
 
 // ---- dictation (ADR-065): a 🎤 button beside each chat's box. The browser's own speech recognition turns
 // Daniel's voice into text in the box, where he reads and edits it before he sends; the server only ever
