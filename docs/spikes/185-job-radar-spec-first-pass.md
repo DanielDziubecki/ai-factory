@@ -18,6 +18,8 @@ read-only command that prints it. No number here is estimated.
 
 This spike changed no prompt, schema, threshold, budget, detector, script or code. Nothing under
 `factory/`, `src/`, `scripts/`, `tests/` or `products/` changed. The only file it adds is this one.
+Merging it must not close #185: closing it is a non-goal, so the PR refers to #185 without a
+closing keyword.
 
 ## How "14% on 37" and "count 32" are computed
 
@@ -121,13 +123,18 @@ writes `lists-ok`:
 - when the anchor can't be found or isn't a commit;
 - when `git merge-base --is-ancestor` exits with anything but 0 (yes) or 1 (no). A git error is
   never taken as "no";
+- when a tree lookup fails. Whether `products/job-radar/sandbox.env` exists at a sha is decided by
+  reading the sha's trees one level at a time with `git cat-file -p` (root, `products`,
+  `job-radar`), each listing written to a file first. A failed `git cat-file` stops the step. Only
+  a listing that was read and has no such entry is a **confirmed absent** path. A lookup error is
+  never taken as "absent", so it can't leave an empty `STAGE` and put the sha in `before.txt`;
 - when `git show` fails for a sandbox.env that the sha's tree lists. The blob is written to a file
   first and parsed only after `git show` succeeded, so a failed `git show` can't hide behind a
   successful `awk` and leave an empty `STAGE`.
 
 A sha the checkout doesn't have (`git rev-parse --verify --quiet <sha>^{commit}` finds nothing) goes
-to `unknown.txt`. A sha whose tree has no job-radar sandbox.env has no `STAGE`, so it fails the mvp
-test. The replay runs only when `lists-ok` exists. `STAGE` is read the way `ProductRegistration.Load`
+to `unknown.txt`. A sha whose tree confirmably has no job-radar sandbox.env has no `STAGE`, so it
+fails the mvp test. The replay runs only when `lists-ok` exists. `STAGE` is read the way `ProductRegistration.Load`
 (`src/Factory.Core/Stages/ProductRegistration.cs`) reads it: each line trimmed, comments and blank
 lines skipped, the last `STAGE=` line wins, and the value's surrounding double quotes are stripped
 (`Trim('"')`).
@@ -177,8 +184,18 @@ PY
       echo "$sha" >> "$D/unknown.txt"; continue                      # not in this checkout: unknown
     fi
     # STAGE at that sha, as ProductRegistration reads it: trimmed line, last STAGE wins, quotes stripped
-    stage=
-    if git rev-parse --verify --quiet "$sha:products/job-radar/sandbox.env" > /dev/null; then
+    # does products/job-radar/sandbox.env exist? walk the trees; a git error stops, only a read listing proves absence
+    stage=; found=yes; tree="$sha^{tree}"
+    for step in "products tree" "job-radar tree" "sandbox.env blob"; do
+      set -- $step
+      git cat-file -p "$tree" > "$D/tree.txt" || exit 1          # a lookup error, not an absent path
+      awk -F '\t' -v n="$1" '$2 == n { split($1, a, " "); print a[2], a[3] }' "$D/tree.txt" > "$D/entry.txt"
+      t=; o=; read -r t o < "$D/entry.txt" || true
+      if [ "$t" != "$2" ]; then found=no; break; fi                # confirmed: no such entry of that type
+      printf '%s\n' "$o" | grep -Eqx '[0-9a-f]{40}'
+      tree=$o
+    done
+    if [ "$found" = yes ]; then
       git show "$sha:products/job-radar/sandbox.env" > "$D/sandbox.env"   # a failure stops the step here
       stage=$(awk '
         { sub(/^[ \t\r]+/, ""); sub(/[ \t\r]+$/, "") }
@@ -217,12 +234,15 @@ and published minute; the product; 37, 5 and 14%; and the 12 evidence ids with t
 Its checks, in order. The first that fails stops the replay with exit status 1 and one line on
 stdout starting `the historical snapshot could not be verified:`. Nothing is printed before every
 check has passed, so a late mismatch (the evidence order, say) leaves that one line and no judge
-line and no table. The shell block prints the file, then `replay exit status <n>`, and returns that
-status, so a rejected replay never reads as success.
-0. **Reading the log**, as `EventReader.All` does: blank lines, invalid JSON and the
+line and no table. The shell block prints the file to stdout, and nothing else: it writes
+`replay exit status <n>` to **stderr** and returns that status, so a rejected replay never reads as
+success and its stdout stays the one diagnostic line.
+0. **Reading the inputs**, as `EventReader.All` does: blank lines, invalid JSON and the
    `NaN`/`Infinity` constants are skipped. A valid line past one of Python's decoder limits stops
-   the replay (spike #150's rule). A line in the sha lists that isn't 40 hex digits stops it too, and
-   so does a sha that is in both lists.
+   the replay (spike #150's rule). A log or sha list that can't be opened or read, a log that isn't
+   valid UTF-8, and a sha list that isn't ASCII stop it with the same one-line diagnostic, never a
+   traceback. A line in the sha lists that isn't 40 hex digits stops it too, and so does a sha that
+   is in both lists.
 1. **The judge event.** Exactly one event with `stage` `judge`, `repo` `DanielDziubecki/ai-factory`,
    `issue` 185, `outcome` `friction_opened` or `friction_updated`, `reason`
    `metric:spec_critic_first_pass:DanielDziubecki/job-radar count 32`, and a `ts` in the minute
@@ -345,8 +365,11 @@ def no_constant(c):   # System.Text.Json rejects NaN and Infinity: the line is s
     raise Constant(c)
 
 def shas(path):
-    with open(path, "r", encoding="ascii") as f:
-        out = {line.strip() for line in f if line.strip()}
+    try:
+        with open(path, "r", encoding="ascii") as f:
+            out = {line.strip() for line in f if line.strip()}
+    except (OSError, UnicodeDecodeError) as x:   # unreadable or not ASCII: the same one-line diagnostic
+        stop(f"{path} could not be read ({type(x).__name__})")
     bad = [s for s in out if not SHA.fullmatch(s)]
     if bad:
         stop(f"{path} holds a line that is not a 40-hex sha")
@@ -364,19 +387,24 @@ if MVP & BEFORE:
 LINE, TSK = "\0line", "\0ts"
 events = []
 # EventReader.All: blank lines and lines JsonNode.Parse rejects are skipped; a decoder limit on valid JSON stops
-with open(args.log, "r", encoding="utf-8") as f:
-    for n, line in enumerate(f, 1):
-        if not line.strip():
-            continue
-        try:
-            e = json.loads(line, parse_constant=no_constant)
-        except (json.JSONDecodeError, Constant):
-            continue
-        except ValueError:
-            stop(f"line {n} could not be decoded safely, so the record is unknown")
-        if isinstance(e, dict):
-            e[LINE] = n
-            events.append(e)
+try:   # an unreadable log or a byte that isn't UTF-8 stops with the same one-line diagnostic, never a traceback
+    with open(args.log, "r", encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            if not line.strip():
+                continue
+            try:
+                e = json.loads(line, parse_constant=no_constant)
+            except (json.JSONDecodeError, Constant):
+                continue
+            except ValueError:
+                stop(f"line {n} could not be decoded safely, so the record is unknown")
+            if isinstance(e, dict):
+                e[LINE] = n
+                events.append(e)
+except UnicodeDecodeError:
+    stop("the log is not valid UTF-8, so the record is unknown")
+except OSError as x:
+    stop(f"the log could not be read ({type(x).__name__})")
 
 # 1. the judge event that wrote the body #185 shows (FrictionIssues.Event: its ts is the judge's `now`)
 judge = [e for e in events if text(e.get("stage")) == "judge" and text(e.get("repo")) == JUDGE_REPO and issue_of(e) == JUDGE_ISSUE
@@ -470,7 +498,7 @@ for mark, (a, t) in marks.items():
     print(f"{mark} | {a} | {t} | {'-' if t == 0 else shown(a / t)}")
 print(f"all | {sum(a for a, _ in marks.values())} | {sum(t for _, t in marks.values())} | {shown(approved / len(firsts))}")
 PY
-cat "$D/replay.txt"; echo "replay exit status $rc"; test "$rc" -eq 0
+cat "$D/replay.txt"; echo "replay exit status $rc" >&2; test "$rc" -eq 0
 }
 ```
 
@@ -536,8 +564,13 @@ does. The statuses are mutually exclusive, and the first that applies wins:
 - `matched`: both sides found. A matched critique that says `No findings.` is matched with zero
   findings, which is not the same as missing.
 
-The findings table is parsed from its `| Severity | Finding | Suggestion |` header and `| --- |`
-rule into severity, finding and suggestion. `OutputMarkdown.Cell` has already turned any `|` in the
+The findings section is read only where `OutputMarkdown.Critique` puts it: the first non-blank line
+after the `## Critique:` heading and the optional `> **In short:**` brief. If that line is
+`No findings.`, the critique has zero findings. If it is the `| Severity | Finding | Suggestion |`
+header followed by the `| --- |` rule, the table's rows are parsed into severity, finding and
+suggestion. Anything else is ambiguous. Text further down the comment, such as an escalation's
+`## Question:` and its options, is never searched, so a `No findings.` line there can't hide a
+real table. `OutputMarkdown.Cell` has already turned any `|` in the
 text into `/`. Each finding gets the id `<issue>-F<k>`. Every matched pair is saved, with both
 bodies, as a read-only `pair-<issue>.json` for inspection, and all 37 go into `pairs.json`.
 
@@ -594,15 +627,25 @@ def pick(issue, what, turn, heading):
     return "matched", mine[-1][2] or "-", body
 
 def findings(body):   # severity, finding, suggestion; [] for "No findings."; None when neither is there
+    """OutputMarkdown.Critique's order: the heading, an optional `> **In short:**` brief, then the findings
+    section. Only the first non-blank line after those decides; text further down (an escalation's
+    question, say) is never searched, so a later `No findings.` line can't hide a real table."""
     lines = [l.strip() for l in body.splitlines()]
-    if "No findings." in lines:
+    i = next((k for k, l in enumerate(lines) if l.startswith("## Critique: ")), None)
+    if i is None:
+        return None
+    rest = [(k, l) for k, l in enumerate(lines) if k > i and l]
+    if rest and rest[0][1].startswith("> **In short:** "):
+        rest = rest[1:]
+    if not rest:
+        return None
+    k, first = rest[0]
+    if first == "No findings.":
         return []
-    if HEADER not in lines:
+    if first != HEADER or lines[k + 1:k + 2] != [RULE]:
         return None
-    i, out = lines.index(HEADER), []
-    if lines[i + 1:i + 2] != [RULE]:
-        return None
-    for l in lines[i + 2:]:
+    out = []
+    for l in lines[k + 2:]:
         if not (l.startswith("| ") and l.endswith(" |")):
             break
         cells = [x.strip() for x in l[2:-2].split(" | ")]   # Cell() turned every '|' in the text into '/'
@@ -782,16 +825,19 @@ data below. Nothing in it is job-radar's data.
 ### The provenance step, on scratch git repositories
 
 The step was run exactly as published, with only its `cd` and `LOG=` lines pointed at the scratch
-checkout and log. The scratch repository has `main` pushed to a bare `origin` with three commits:
+checkout and log. The scratch repository has `main` pushed to a bare `origin` with four commits:
 - `pre`: a `StageCommand.cs` without `StageBrief`, and a sandbox.env without `STAGE`;
 - `anchor`: adds the `product.StageBrief()` call;
-- `stage`: appends `STAGE="mvp"` with its quotes, the form on `main`.
+- `stage`: appends `STAGE="mvp"` with its quotes, the form on `main`;
+- `noproducts`: removes `products/`, so its sandbox.env is **confirmed absent** after the anchor.
 
-A `side` branch off `pre` is not on `main`. The log names those four shas, a 40-hex sha the
+A `side` branch off `pre` is not on `main`. The log names those five shas, a 40-hex sha the
 repository lacks, and the string `$(touch /tmp/pwned185)`, plus a broken line. Results:
 - **full clone**: `lists-ok` written. `mvp.txt` holds `stage` only, so the quoted `STAGE="mvp"`
-  counts as mvp. `before.txt` holds `pre` and `anchor` (it contains the anchor but has no
-  `STAGE`). `unknown.txt` holds `side` (off `main`, fails a test) and the missing sha. The non-hex
+  counts as mvp. `before.txt` holds `pre`, `anchor` (it contains the anchor but has no `STAGE`)
+  and `noproducts` (the tree listing was read and has no `products` entry, so the path is
+  confirmed absent and there is no `STAGE`). `unknown.txt` holds `side` (off `main`, fails a test)
+  and the missing sha. The non-hex
   string never reaches git, and `/tmp/pwned185` was not created. `anchor.txt` names the `anchor`
   commit, and the directory's mode is `drwx------`;
 - **shallow clone** (`git clone --depth=1`): the subshell stops at the `--is-shallow-repository`
@@ -801,6 +847,16 @@ repository lacks, and the string `$(touch /tmp/pwned185)`, plus a broken line. R
 - **no `origin/main`** (the full clone with `refs/remotes/origin/main` deleted): `git rev-parse
   --verify` finds nothing, the step stops before the anchor lookup, and no list is written. The
   previous round's step wrote `lists-ok` here, and put every sha that failed the mvp test in no list;
+- **a failing tree lookup at `stage`'s root** (a `git` wrapper first on the `PATH` that exits 128
+  for `git cat-file -p <stage>^{tree}` and runs the real git otherwise): the step stops with
+  `fatal: simulated tree lookup failure` and `stopped: no lists-ok`, so the error can't put `stage`
+  in `before.txt`. The previous round's step, with its `git rev-parse --verify --quiet
+  <sha>:products/job-radar/sandbox.env` failing the same way (exit 128), wrote `lists-ok` and put
+  `stage` in `before.txt` next to `pre`, `anchor` and `noproducts` (checked): a lookup error read as
+  an absent path;
+- **a failing lookup one level down** (the wrapper exits 128 for every `git cat-file -p` of a
+  subtree, `products` or `job-radar`): the step stops the same way, at the first commit, with
+  `fatal: simulated subtree failure`;
 - **a failing `git show`** (a `git` wrapper first on the `PATH` that exits 128 for `show` and runs the
   real git otherwise): the step stops at the first sandbox.env with `fatal: simulated show failure`
   and `stopped: no lists-ok`. The previous round's step wrote `lists-ok` with an empty `mvp.txt`,
@@ -1020,9 +1076,22 @@ pick, the escalation, the answer and the `done` move (the status repair doesn't 
 `T_c` = 4. Three of them come before the `done` move, so `T_r` = 3, and the later re-refine is not
 paired. Every other issue has `T_r` = 1 (after the pick) and `T_c` = 2.
 
-Each variant changes the baseline in one way. **V** is the output above, unchanged. Every stop
-below is the whole of `replay.txt`: one line, and exit status 1, which the block prints as
-`replay exit status 1` and returns. Every result that isn't a stop ends with `replay exit status 0`.
+Each variant changes the baseline in one way. **V** is the output above, unchanged. For every
+stop below, the **whole stdout of the published block** (not only `replay.txt`) is that one line,
+and the block's exit status is 1. Its stderr is `replay exit status 1`. Every result that isn't a
+stop exits 0, with `replay exit status 0` on stderr. The previous round's block echoed the status
+line to stdout, so a stop gave two stdout lines (checked on `ids-swapped`).
+
+The read errors, run the same way:
+
+| Input | stdout (the whole of it) | exit |
+| --- | --- | --- |
+| the baseline with its non-JSON line replaced by the bytes `ff fe` | `the historical snapshot could not be verified: the log is not valid UTF-8, so the record is unknown` | 1 |
+| `LOG` naming a file that doesn't exist | `the historical snapshot could not be verified: the log could not be read (FileNotFoundError)` | 1 |
+| `mvp.txt` with a line `é` appended | `the historical snapshot could not be verified: …/mvp.txt could not be read (UnicodeDecodeError)` | 1 |
+
+The previous round's block raised a `UnicodeDecodeError` and a `FileNotFoundError` traceback on the
+first two, and printed only `replay exit status 1` on stdout (checked).
 
 | Variant | Change | Expected | Why |
 | --- | --- | --- | --- |
@@ -1126,6 +1195,11 @@ for line in open(REPLAY, encoding="utf-8"):
                                                ("minor", "Hm, consider this / that.", "Think again.")))
     if issue == 66:    # a refiner escalation (## Question) that carries the spec's marker: not taken as the spec
         cs[0] = c(F, f"## Question: which source?\n\n{mk('refiner', issue, t_r)}\n", 1)
+    if issue == 83:    # an escalation as OutputMarkdown renders it: brief, a real table, then a question whose text has a `No findings.` line
+        cs[1] = c(F, "## Critique: escalate\n\n> **In short:** Which source wins?\n\n| Severity | Finding | Suggestion |\n| --- | --- | --- |\n"
+                  "| blocker | AC1 and AC3 contradict each other. | Pick one. |\n| major | AC2 has no test. | Add one. |\n\n"
+                  "Answer with `/answer <text>` (or `/pick <n>`).\n\n## Question: what if the critic says\n\nNo findings.\n\n1. Keep AC1\n2. Keep AC3\n\n"
+                  f"**Why it matters:** scope.\n\n<sub>Written by the factory's `spec_critic` stage.</sub>\n\n{mk('spec_critic', issue, t_c)}\n", 2)
     if issue == 43:    # an approve with a finding
         cs[1] = critique(issue, t_c, 2, "approved", (("minor", "README is not in affected areas.", "Add it."),))
     json.dump({"comments": cs}, open(os.path.join(DIR, f"{issue}.json"), "x", encoding="utf-8"))
@@ -1147,6 +1221,7 @@ PY
 | #68 | no critique at all | `missing (critique missing: no comment carries the marker)` |
 | #69 | two factory critiques with the marker | `matched`, the last one's finding (`minor`, "Second copy.") |
 | #65 | an overlapping finding, and one with a `/` from `Cell` | `matched`, 2 findings |
+| #83 | an escalation as `OutputMarkdown.Critique` renders it: heading, brief, a 2-row table (`blocker`, `major`), then a `## Question:` whose text holds a standalone `No findings.` line | `matched`, 2 findings: both rows reach `pair-83.json` and the tally. The previous round's parser, run on the same fixture, printed `matched, findings 0` (checked) |
 | #72 with `spec-move-gone` | the replay printed `T_r` `unmatched` | `unmatched (…; spec unmatched: the replay found no refining -> critique done move)` |
 
 The baseline's summary line: `32 of 37 pairs matched`.
@@ -1160,6 +1235,8 @@ The labels were coded with the rubric:
 - #69-F1, "Second copy.", the last factory critique of #69, names no criterion, path or check, so
   it fits none of labels 1 to 7 and is `unclear`;
 - #43-F1, an approve's "README is not in affected areas.", is `affected-areas`;
+- #83-F1, the `blocker` "AC1 and AC3 contradict each other.", is `ac-vague` (the ACs can't both be
+  met as written); #83-F2, the `major` "AC2 has no test.", is `ac-untested`;
 - every other synthetic finding is "AC2 says 'fast' with no bound.", a vague AC, so `ac-vague`.
 
 The first two blocks the tally printed:
@@ -1167,8 +1244,8 @@ The first two blocks the tally printed:
 ```
 == not approved: 32 verdicts; matched 27, missing 3, ambiguous 2, unmatched 0
 severity | ac-vague | ac-untested | affected-areas | scope-creep | risk-raise | open-question | injection-note | unclear | total
-blocker | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0
-major | 26 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 26
+blocker | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1
+major | 25 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 26
 minor | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2 | 2
 matched with no findings: 0
 == not approved, mvp-live: 3 verdicts; matched 2, missing 0, ambiguous 1, unmatched 0
@@ -1180,7 +1257,8 @@ matched with no findings: 0
 == not approved, before-mvp: 28 verdicts; matched 24, missing 3, ambiguous 1, unmatched 0
 ```
 
-The per-mark blocks follow, for both groups. The approved block reads: `5 verdicts; matched 5,
+The per-mark blocks follow, for both groups; `not approved, unknown` (#83 alone) has blocker
+`ac-vague` 1 and major `ac-untested` 1. The approved block reads: `5 verdicts; matched 5,
 missing 0, ambiguous 0, unmatched 0`, minor `affected-areas` 1, `matched with no findings: 4`.
 With #65-F2's line removed from the labels file, the tally stops with `finding 65-F2 has no label:
 code it, or label it unclear`. With its label changed to `weak spec`, it stops with `finding 65-F2
