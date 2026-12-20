@@ -11,8 +11,10 @@ replies; earlier spec rounds are left out on purpose), the product plan, the
 milestone, `AGENTS.md` and the file list.
 If the latest review there is a `## Review: changes requested`, this is a later round: the
 worktree starts from `main` again, your commits replace the PR's branch, and every `blocker` and
-`major` finding in that review must be fixed. A review that says CI failed carries the end of each
-failed job's log instead of findings: make every failed check pass, and find the cause even when
+`major` finding in that review must be fixed. Rebuild the change on this worktree: never `git reset`,
+`git checkout` or `git rebase` onto the PR's old branch (`origin/factory/…`), which leaves `main`
+behind and fails the factory's checks; read its commits with `git log` or `git show` if they help.
+A review that says CI failed carries the end of each failed job's log instead of findings: make every failed check pass, and find the cause even when
 the test passes for you (often an order or timing dependence between tests).
 
 The repository's own rules for its developers (`AGENTS.md`, READMEs, the Makefile) are written for

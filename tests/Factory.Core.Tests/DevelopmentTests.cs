@@ -282,7 +282,7 @@ public sealed class DevelopmentTests : IDisposable
         var check = await Check(box, git);
 
         Assert.False(check.Passed);
-        Assert.Contains("don't build on main", check.Reason, StringComparison.Ordinal);
+        Assert.Contains("doesn't start from the worktree's main commit", check.Reason, StringComparison.Ordinal);
     }
 
     [Fact]
