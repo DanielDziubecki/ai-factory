@@ -365,6 +365,22 @@ public sealed class TickTests : IDisposable
     }
 
     [Fact]
+    public async Task A_merge_clears_the_attention_label_daniel_was_asked_with()
+    {
+        // ADR-125: #115 and #128 kept attention:needs-human after their PRs were merged, so the panel still listed them
+        var gh = new MergeGh(MergedPrs, new()
+        {
+            [7] = ["status:ready-to-merge", "attention:needs-human"],
+            [10] = ["status:needs-human"],
+        });
+
+        await new MergeWatch(gh, Rules, new EventLog(EventsPath)).RunAsync("o/shop", apply: true, new HashSet<int>(), CancellationToken.None);
+
+        Assert.Equal(["issue", "edit", "7", "--repo", "o/shop", "--remove-label", "status:ready-to-merge", "--add-label", "status:merged", "--remove-label", "attention:needs-human"], gh.Edits.First());
+        Assert.DoesNotContain("attention:needs-human", gh.Edits.ElementAt(1));   // not on the issue: nothing to remove
+    }
+
+    [Fact]
     public async Task An_issue_a_stage_runs_on_waits_for_the_next_round()
     {
         var gh = Gh();
