@@ -1,5 +1,6 @@
 using System.Globalization;
 using Factory.Core.Attention;
+using Factory.Core.Commands;
 using Factory.Core.GitHub;
 using Factory.Core.Notify;
 using Factory.Core.Plans;
@@ -352,7 +353,7 @@ public static class StageCommand
         if (pr is not null)
         {
             var review = new ReviewRun(issueStage!, gh!, events, tokens!.Login, authorProvider: authorProvider);
-            return await FinishReviewAsync(review, request, result, status!, pr, o.ContainsKey("post"), notifier, model, cancellationToken);
+            return await FinishReviewAsync(review, request, result, status!, pr, o.ContainsKey("post"), notifier, model, MvpDefault(paths, gh!, request, events), cancellationToken);
         }
 
         // ADR-061: a plan /approve couldn't build (a cycle, a key twice) stops at a human like no output
@@ -364,7 +365,7 @@ public static class StageCommand
 
         if (issueStage is not null)
         {
-            return await FinishIssueAsync(issueStage, request, result, status!, body, o.ContainsKey("post"), notifier, model, IdeaPlan.Plans(roleConfig), cancellationToken);
+            return await FinishIssueAsync(issueStage, request, result, status!, body, o.ContainsKey("post"), notifier, model, IdeaPlan.Plans(roleConfig), MvpDefault(paths, gh, request, events), cancellationToken);
         }
 
         if (gh is null)
@@ -617,7 +618,7 @@ public static class StageCommand
     }
 
     private static async Task<int> FinishReviewAsync(ReviewRun review, StageRequest request, StageResult result, string from, PullRequestSnapshot pr,
-        bool post, INotifier? notifier, string model, CancellationToken cancellationToken)
+        bool post, INotifier? notifier, string model, Func<StageResult, CancellationToken, Task<bool>>? takeDefault, CancellationToken cancellationToken)
     {
         var repo = request.Product.MainRepo;
         var outcome = await review.FinishAsync(request, result, from, pr, post, cancellationToken);
@@ -633,6 +634,11 @@ public static class StageCommand
         }
 
         Console.Error.WriteLine($"{pr.Url}: review posted; {repo}#{request.Issue}: {move}");
+        if (decision.To == TransitionRules.NeedsHuman && decision.On == "escalate" && takeDefault is not null && await takeDefault(result, cancellationToken))
+        {
+            return 0;
+        }
+
         if (decision.To == TransitionRules.NeedsHuman)
         {
             var link = new Uri($"https://github.com/{repo}/issues/{request.Issue.ToString(CultureInfo.InvariantCulture)}");
@@ -644,11 +650,38 @@ public static class StageCommand
     }
 
     /// <summary>
+    /// ADR-112: in an MVP, right after a stage escalated, the factory takes the recommended option of a question the
+    /// stage marked non-critical, by the same command path as Daniel's /pick. True when it was applied: no push then.
+    /// Null for a production product or without a GitHub client.
+    /// </summary>
+    private static Func<StageResult, CancellationToken, Task<bool>>? MvpDefault(FactoryPaths paths, IGh? gh, StageRequest request, EventLog events)
+    {
+        if (gh is null || request.Product.Stage != ProductStage.Mvp)
+        {
+            return null;
+        }
+
+        return async (result, cancellationToken) =>
+        {
+            var repo = request.Product.MainRepo;
+            if (MvpDefaults.Pick(result.Output) is not { } pick || !MvpDefaults.Allowed(new EventReader(events.Path).All(), repo, request.Issue))
+            {
+                return false;
+            }
+
+            var handler = new CommandHandler(TransitionRules.Load(paths), new HashSet<string>(), events, gh, plans: new PlanStore(FactoryState.PlansPath()));
+            var decided = await handler.HandleAsync(MvpDefaults.Request(repo, request.Issue, result.Output!, pick), apply: true, cancellationToken);
+            Console.Error.WriteLine($"{repo}#{request.Issue}: MVP default (ADR-112): /pick {pick.ToString(CultureInfo.InvariantCulture)} {decided.Status}, {decided.Reason}");
+            return decided.Status == CommandStatus.Applied;
+        };
+    }
+
+    /// <summary>
     /// An issue stage's result: shown (without --post), or commented on the issue with its label
     /// moved the way transitions.yml says, and a push when it now waits for a human.
     /// </summary>
     private static async Task<int> FinishIssueAsync(IssueStage stage, StageRequest request, StageResult result, string from, string body,
-        bool post, INotifier? notifier, string model, bool ideaPlan, CancellationToken cancellationToken)
+        bool post, INotifier? notifier, string model, bool ideaPlan, Func<StageResult, CancellationToken, Task<bool>>? takeDefault, CancellationToken cancellationToken)
     {
         var repo = request.Product.MainRepo;
         var decision = stage.Decide(repo, request.Issue, from, request.Role, result);
@@ -681,6 +714,11 @@ public static class StageCommand
 
         await stage.ApplyAsync(repo, request.Issue, request.Role, from, decision, body, cancellationToken);
         Console.Error.WriteLine($"{repo}#{request.Issue}: commented, status:{from} → status:{to}{flags} ({decision.Reason})");
+        if (to == TransitionRules.NeedsHuman && decision.On == "escalate" && takeDefault is not null && await takeDefault(result, cancellationToken))
+        {
+            return 0;
+        }
+
         if (to == TransitionRules.NeedsHuman)
         {
             var link = new Uri($"https://github.com/{repo}/issues/{request.Issue.ToString(CultureInfo.InvariantCulture)}");

@@ -341,18 +341,27 @@ public static class MergeGate
     /// path in the diff's headers, so a rename out of a protected folder counts as touching it. New
     /// packages count from the diff of project files only. A `risk:*` label on the PR (the risk
     /// check's) can only raise the tier.
+    /// With <paramref name="sizeExempt"/> (a product in its MVP, ADR-109) the size rules don't count: the
+    /// tier comes from the paths, deletions and new packages, and the PR's label raises it only when it
+    /// is above what these rules give with size, so a label the size alone earned doesn't either.
     /// </summary>
-    public static RiskResult Risk(PrFacts pr, RiskRules rules)
+    public static RiskResult Risk(PrFacts pr, RiskRules rules, bool sizeExempt = false)
     {
         var changes = pr.Files.Select(f => new FileChange(f.Path, f.Added, f.Deleted, IsDeletedFile: f.IsDeleted)).ToList();
         var listed = changes.Select(c => c.Path).ToHashSet(StringComparer.Ordinal);
         changes.AddRange(DiffPaths(pr.Diff).Where(listed.Add).Select(p => new FileChange(p, 0, 0)));
-        var result = RiskClassifier.Classify(changes, rules, addedDependencies: DependencyDiff.AddedPackages(ProjectFileDiff(pr.Diff)));
+        var added = DependencyDiff.AddedPackages(ProjectFileDiff(pr.Diff));
+        var full = RiskClassifier.Classify(changes, rules, addedDependencies: added);
+        var result = sizeExempt
+            ? RiskClassifier.Classify(changes, rules with { SizeRules = [] }, addedDependencies: added) is var bare && bare.Tier < full.Tier
+                ? bare with { Reasons = [.. bare.Reasons, $"{full.Tier.ToLabel()} by size alone ({Num(full.ChangedLines)} changed lines), which an MVP doesn't count (ADR-109)"] }
+                : full
+            : full;
 
         var labelled = pr.Labels.Where(l => l.StartsWith("risk:", StringComparison.Ordinal))
             .Select(l => l["risk:".Length..] switch { "low" => RiskTier.Low, "medium" => RiskTier.Medium, _ => RiskTier.High })
             .DefaultIfEmpty(RiskTier.Low).Max();
-        return labelled > result.Tier
+        return labelled > result.Tier && (!sizeExempt || labelled > full.Tier)
             ? result with { Tier = labelled, Reasons = [.. result.Reasons, $"{labelled.ToLabel()}: the PR's risk label"] }
             : result;
     }
