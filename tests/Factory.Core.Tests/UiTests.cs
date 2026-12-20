@@ -643,6 +643,40 @@ public sealed class DashboardTests
         Assert.Equal([62, 63, 70], view.Pipeline.Where(r => r.State == "running").Select(r => r.Issue).Order());
     }
 
+    [Fact]
+    public void A_stage_whose_issue_lock_is_held_counts_as_running_though_no_tick_lists_it_and_its_run_file_is_quiet()
+    {
+        // ADR-119: #72 and #115 ran their checks under ticks that no longer listed them; the panel said "Idle, 0/4" with 4 at work
+        LiveRun Run(int issue, string role) => new()
+        {
+            Issue = issue,
+            Role = role,
+            Model = "m",
+            Started = Now.AddMinutes(-30),
+            LastWrite = Now.AddMinutes(-20),
+            Product = "shop",
+        };
+        var view = Dashboard.Build(new DashboardInput
+        {
+            Repo = Repo,
+            Product = "shop",
+            Now = Now,
+            Issues = [I(72, "in-dev"), I(115, "in-dev"), I(116, "in-dev")],
+            Events = [],
+            Plan = [],
+            Running = [],
+            Runs = [Run(72, "developer"), Run(116, "developer")],   // 116 is quiet and its lock is free: done
+            Locked = new HashSet<int> { 72, 115 },
+            TickRunning = false,
+            StatusOrder = Order,
+            Limits = Limits,
+            TickLogWritten = Now.AddMinutes(-1),
+        });
+
+        Assert.Equal(2, view.Health.Running);
+        Assert.Equal([72, 115], view.Pipeline.Where(r => r.State == "running").Select(r => r.Issue).Order());
+    }
+
     private static Overall Overall(IReadOnlyList<JsonObject> events, bool paused = false, IReadOnlyList<RunningStage>? running = null,
         IReadOnlyList<StatusIssue>? issues = null, IReadOnlyList<TickStep>? plan = null, DashboardLimits? limits = null,
         DateTimeOffset? tickLog = null, string? githubError = null, bool noTickLog = false) =>
