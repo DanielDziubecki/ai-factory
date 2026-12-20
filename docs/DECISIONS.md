@@ -3110,3 +3110,26 @@ Consequences: Daniel sees the average ticket's spend without leaving the panel. 
 whose work began before the log did counts only its logged part (the log cannot tell), runs from
 before a field existed count as zero tokens or time, and a ticket reopened after a merge counts up
 to its first merge in the window.
+
+## ADR-115 The panel shows the models the factory runs on and its limits — amends ADR-043
+
+Status: accepted (2026-12-20)
+
+Context: Daniel couldn't see which models the factory can use, how the work spreads across his
+subscriptions, or how close the factory is to its own limits, without reading models.yml,
+budgets.yml and the event log.
+
+Decision: `factory ui` gets a "Models and limits" box, served by `GET /api/models`:
+- **Providers**, one row per models.yml provider: its model, its share, the roles that may run
+  on it (a role's own model in brackets), its fallbacks, and from the factory's own events: tokens
+  in the last 7 days and their share of all tokens (the load ADR-107 picks by), runs today, and
+  the last usage or rate limit hit. A hit is a run that went on with a fallback (`fallback_from`,
+  ADR-085) or one that failed on its own provider's limit. A hit in the last 5 hours is flagged.
+- **Limits**, from budgets.yml, each with what is used now where the events tell: model runs and
+  chat turns today, merges without Daniel today and the month's estimated spend. Agents at once,
+  WIP limits, the retry pause and the breaker's failure rate are shown as they are set.
+
+Consequences: one place shows what the factory runs on and how near it is to its own brakes.
+The numbers are the factory's own use; a subscription's real meter (how much of a plan is left)
+isn't readable through Pi, so a provider can hit its limit while its share looks small. The box
+only reads; it changes no setting.
