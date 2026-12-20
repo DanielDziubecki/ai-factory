@@ -76,7 +76,10 @@ public static class MergeGateCommand
         var budgets = BudgetsConfig.Load(Path.Combine(paths.Config, "budgets.yml"));
         var gate = new MergeGateRun(gh, new OpenRouterJev(http, attention, key), attention, RiskRules.Load(Path.Combine(paths.Config, "risk-rules.yml")),
             TransitionRules.Load(paths), new EventLog(FactoryState.EventsPath()), FactoryState.Notifier(http, Console.Error, paths), tokens.Login,
-            budgets.RateLimits.AutoMergesPerDay, Console.Error);
+            budgets.RateLimits.AutoMergesPerDay, Console.Error)
+        {
+            SizeExempt = product.Stage == ProductStage.Mvp,
+        };
         var steps = await gate.RunAsync(repo, issues, apply, cancellationToken);
         foreach (var s in steps)
         {
