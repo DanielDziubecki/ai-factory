@@ -43,6 +43,7 @@ public static class UiCommand
     private static readonly TimeSpan PushAnyway = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan LockEvery = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan BriefEvery = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan BacklogEvery = TimeSpan.FromMinutes(10);
     private const int RunsShown = 8;
     private const int LogBytes = 256 * 1024;
 
@@ -121,7 +122,7 @@ public static class UiCommand
         app.MapGet("/app.css", () => Results.Content(Asset("app.css"), "text/css; charset=utf-8"));
         app.MapGet("/api/state", async (CancellationToken ct) => Results.Content(Serialize(await source.ViewAsync(ct)), "application/json"));
         // ADR-083: how well the factory works, per product and for all of them, from the event log
-        app.MapGet("/api/metrics", () => Results.Content(JsonSerializer.Serialize(source.Metrics(), Json), "application/json"));
+        app.MapGet("/api/metrics", async (CancellationToken ct) => Results.Content(JsonSerializer.Serialize(await source.MetricsAsync(ct), Json), "application/json"));
         app.MapGet("/api/stream", async (HttpContext context) =>
         {
             context.Response.Headers.ContentType = "text/event-stream";
@@ -241,12 +242,17 @@ public static class UiCommand
         public IReadOnlyList<StatusIssue> Closed { get; set; } = [];
         public DateTimeOffset? Read { get; set; }
         public string? Error { get; set; }
+
+        /// <summary>Every issue, open and closed, with status and milestone, for the backlog's progress (ADR-111); read at most every 10 minutes.</summary>
+        public IReadOnlyList<BacklogIssue>? Backlog { get; set; }
+        public DateTimeOffset? BacklogRead { get; set; }
     }
 
     /// <summary>What the page shows, gathered: each product's GitHub at most every 30 seconds, the local files at every view.</summary>
     private sealed class Source(FactoryPaths paths, IReadOnlyList<ProductRegistration> products, GhCli gh) : IDisposable
     {
         private readonly SemaphoreSlim _gate = new(1, 1);
+        private readonly SemaphoreSlim _backlogGate = new(1, 1);
         private readonly TransitionRules _rules = TransitionRules.Load(paths);
         private readonly ModelsConfig _models = ModelsConfig.Load(Path.Combine(paths.Config, "models.yml"));
         private readonly DashboardLimits _limits = DashboardLimits.Parse(File.ReadAllText(Path.Combine(paths.Config, "budgets.yml")));
@@ -276,7 +282,11 @@ public static class UiCommand
         /// <summary>Reads GitHub again at the next view: after an Apply moved a label.</summary>
         public void Refresh() => _refresh = true;
 
-        public void Dispose() => _gate.Dispose();
+        public void Dispose()
+        {
+            _gate.Dispose();
+            _backlogGate.Dispose();
+        }
 
         public async Task<DashboardView> ViewAsync(CancellationToken cancellationToken)
         {
@@ -406,15 +416,52 @@ public static class UiCommand
             return Results.Ok(new { done = outcome });
         }
 
-        /// <summary>The last 7 days' numbers and the 7 before (ADR-083); follow-ups from the issues the page last read.</summary>
-        public IReadOnlyList<MetricsScope> Metrics()
+        /// <summary>
+        /// The last 7 days' numbers and the 7 before (ADR-083); follow-ups from the issues the page last read; the
+        /// backlog's progress (ADR-111) from every issue, read again only when the last read is 10 minutes old.
+        /// </summary>
+        public async Task<IReadOnlyList<MetricsScope>> MetricsAsync(CancellationToken cancellationToken)
         {
+            await ReadBacklogAsync(cancellationToken);
             var followUps = _products.SelectMany(p => p.Issues.Concat(p.Closed)
                 .Select(i => (i.Number, Parents: OpenIssue.Dependencies(i.Title, null)))
                 .Where(x => x.Parents.Count > 0)
                 .Select(x => new FollowUp(p.Product.MainRepo, x.Number, x.Parents[0]))).ToList();
-            return Factory.Core.Ui.Metrics.Build(new EventReader(_events.Path).All(), [.. _products.Select(p => (p.Product.Name, p.Product.MainRepo))],
+            var scopes = Factory.Core.Ui.Metrics.Build(new EventReader(_events.Path).All(), [.. _products.Select(p => (p.Product.Name, p.Product.MainRepo))],
                 followUps, DateTimeOffset.UtcNow, 7);
+            var backlog = _products.Where(p => p.Backlog is not null).ToDictionary(p => p.Product.MainRepo, p => p.Backlog!, StringComparer.Ordinal);
+            return Factory.Core.Ui.Metrics.WithBacklog(scopes, backlog);
+        }
+
+        /// <summary>Every product's issues, open and closed, when its last read is old; a failed read keeps the last one.</summary>
+        private async Task ReadBacklogAsync(CancellationToken cancellationToken)
+        {
+            await _backlogGate.WaitAsync(cancellationToken);
+            try
+            {
+                var now = DateTimeOffset.UtcNow;
+                foreach (var p in _products.Where(p => p.BacklogRead is null || now - p.BacklogRead > BacklogEvery))
+                {
+                    var repo = p.Product.MainRepo;
+                    p.BacklogRead = now;
+                    try
+                    {
+                        var all = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "all", "--limit", "1000", "--json", "number,title,state,labels,milestone"], null, cancellationToken);
+                        if (all.ExitCode == 0)
+                        {
+                            p.Backlog = Backlog.Parse(all.Stdout);
+                        }
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or IOException or System.ComponentModel.Win32Exception)
+                    {
+                        // the box shows the last backlog read, or none
+                    }
+                }
+            }
+            finally
+            {
+                _backlogGate.Release();
+            }
         }
 
         private async Task ReadGitHubAsync(ProductSource p, CancellationToken cancellationToken)
