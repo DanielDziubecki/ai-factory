@@ -30,6 +30,15 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
         + "security hole or a secret that leaks, lost or corrupted data, or a weakened brake. Everything else (a rare edge case, hardening, "
         + "a refactor, naming, tests beyond the acceptance, speed that doesn't matter yet) is `minor` or `nit` and never costs a round.\n"
         + "- Authors (refiner, planner, developer): the simplest thing that meets the acceptance; no machinery or hardening it doesn't ask for.\n"
+        + "- Every role: `escalate` (stop for Daniel) only for a security hole or a secret at risk, lost or corrupted data, spending beyond the "
+        + "budget, an irreversible outward action, or a product choice that neither the issue nor the plan answers. For any other choice (which "
+        + "of two reasonable designs, whether a fix goes back to review, whether evidence can wait for the deploy, an unclear detail) take the "
+        + "option you would recommend, say which in your output, and go on.\n"
+        + "- Developer: a fix for review findings goes back to review on its own; never ask whether it should.\n"
+        + "- Reviewer: checks that only staging can show (rehearsals, readbacks, smoke runs) are post-deploy checks, not a reason to hold the "
+        + "PR; `approve` with them as `minor`.\n"
+        + "- Plan critic: a plan whose tickets deliver the milestone's main path is approved; CI depth, optional integrations and test "
+        + "machinery beyond its acceptance are `minor`. Only a plan that misses the milestone or breaks security or data is `changes`.\n"
         + "- A review loop that runs out of rounds with no blocker goes to the merge gate like an approval; Daniel is not asked.";
 
     public string Sandbox => Name;
