@@ -97,13 +97,23 @@ public static partial class MilestoneAhead
     /// Opens the next milestone as an idea when one is due; the URL of the issue it opened, or null. Reads the plan,
     /// the repo's milestones and its `Plan M…` issues; with <paramref name="apply"/> false it opens nothing and says what it would.
     /// </summary>
-    public static async Task<(PlanSection? Section, string? Url)> RunAsync(IGh gh, EventLog events, ProductRegistration product, bool apply,
+    public static async Task<(PlanSection? Section, string? Url)> RunAsync(IGh gh, EventLog events, ProductRegistration product, IReadOnlySet<int> openIssues, bool apply,
         TimeProvider? clock = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(gh);
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(product);
+        ArgumentNullException.ThrowIfNull(openIssues);
         var repo = product.MainRepo;
+        // its own record first: GitHub's search indexes a new issue late, so a plan opened a minute ago may not be found
+        var opened = new EventReader(events.Path).All()
+            .Where(e => e["repo"]?.ToString() == repo && e["stage"]?.ToString() == Stage && e["issue"] is JsonValue)
+            .Select(e => (Issue: e["issue"]!.GetValue<int>(), Milestone: e["reason"]?.ToString())).ToList();
+        if (opened.Any(o => openIssues.Contains(o.Issue)))
+        {
+            return (null, null);
+        }
+
         var plan = await gh.RunAsync(repo, ["api", $"repos/{repo}/contents/{PlanPath}", "-H", "Accept: application/vnd.github.raw"], null, cancellationToken);
         if (plan.ExitCode != 0)
         {
@@ -115,6 +125,7 @@ public static partial class MilestoneAhead
         var titles = (JsonNode.Parse(milestones) as JsonArray ?? []).Select(m => m?["title"]?.ToString() ?? "").ToList();
         var planIssues = (JsonNode.Parse(issues) as JsonArray ?? [])
             .Select(i => (Title: i?["title"]?.ToString() ?? "", Open: i?["state"]?.ToString() == "OPEN")).ToList();
+        planIssues.AddRange(opened.Where(o => o.Milestone is { Length: > 1 }).Select(o => (Title: $"{TitlePrefix}{o.Milestone![1..]}:", Open: false)));
         if (Next(Sections(plan.Stdout), titles, planIssues) is not { } next)
         {
             return (null, null);
@@ -137,6 +148,7 @@ public static partial class MilestoneAhead
             Stage = Stage,
             Actor = "factory",
             Outcome = Outcome,
+            Reason = "M" + next.Number.ToString(CultureInfo.InvariantCulture),
             ToStatus = IdeaPlan.IdeaStatus,
         });
         return (next, url.Split('\n')[^1].Trim());
