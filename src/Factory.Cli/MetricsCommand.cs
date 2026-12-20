@@ -13,7 +13,8 @@ namespace Factory.Cli;
 /// How well the factory turns issues into merged code (ADR-083), per product and for the whole
 /// factory, over the last N days (default 7) and the N days before: first-pass rates, why stages
 /// ran again, cost and time per merged ticket, how often Daniel was needed, work left after a merge
-/// and failed runs. Reads only the event log and the issue titles (for follow-ups). Exit 0.
+/// and failed runs, and how much of the backlog is done (ADR-111). Reads the event log and the issues
+/// (titles for follow-ups, statuses and milestones for the backlog). Exit 0.
 /// </summary>
 public static class MetricsCommand
 {
@@ -29,20 +30,22 @@ public static class MetricsCommand
             ?? throw new InvalidOperationException($"metrics reads issue titles with the factory's GitHub token in {FactoryState.GitHubEnvPath()} (bash scripts/setup-github.sh)");
         var gh = new GhCli(tokens);
         var followUps = new List<FollowUp>();
+        var backlog = new Dictionary<string, IReadOnlyList<BacklogIssue>>(StringComparer.Ordinal);
         foreach (var p in products)
         {
             var list = await gh.RunAsync(p.MainRepo,
-                ["issue", "list", "--repo", p.MainRepo, "--state", "all", "--limit", "1000", "--json", "number,title"], null, cancellationToken);
+                ["issue", "list", "--repo", p.MainRepo, "--state", "all", "--limit", "1000", "--json", "number,title,state,labels,milestone"], null, cancellationToken);
             if (list.ExitCode != 0)
             {
                 throw new InvalidOperationException($"gh issue list failed: {SecretMasker.Mask(list.Stderr.Trim())}");
             }
 
             followUps.AddRange(FollowUps(p.MainRepo, list.Stdout));
+            backlog[p.MainRepo] = Backlog.Parse(list.Stdout);
         }
 
-        var scopes = Metrics.Build(new EventReader(FactoryState.EventsPath()).All(), [.. products.Select(p => (p.Name, p.MainRepo))],
-            followUps, DateTimeOffset.UtcNow, days);
+        var scopes = Metrics.WithBacklog(Metrics.Build(new EventReader(FactoryState.EventsPath()).All(), [.. products.Select(p => (p.Name, p.MainRepo))],
+            followUps, DateTimeOffset.UtcNow, days), backlog);
         Console.Write(o.ContainsKey("json") ? JsonSerializer.Serialize(scopes, Json) + "\n" : Metrics.Render(scopes));
         return 0;
     }
