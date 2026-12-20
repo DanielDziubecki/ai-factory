@@ -375,6 +375,12 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
             };
         }
 
+        // ADR-113: in an MVP, the last round's blockers go back to the author once more before a human is asked
+        if (Mvp && round == limit)
+        {
+            return new(on, to, $"{move.Reason} (round {Number(round)} of {Number(limit)}, budgets.yml loops.{bound}, and it still found a blocker: the product is an MVP, so the author gets one more round before Daniel is asked, ADR-113)", flags, null);
+        }
+
         var stop = rules.Resolve(from, role, "escalate");
         var why = $"round {Number(round)} of {Number(limit)} (budgets.yml loops.{bound}) still asks for {on}, so a human decides";
         return stop.To is { } human

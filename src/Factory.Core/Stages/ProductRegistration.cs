@@ -30,6 +30,8 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
         + "security hole or a secret that leaks, lost or corrupted data, or a weakened brake. Everything else (a rare edge case, hardening, "
         + "a refactor, naming, tests beyond the acceptance, speed that doesn't matter yet) is `minor` or `nit` and never costs a round.\n"
         + "- Authors (refiner, planner, developer): the simplest thing that meets the acceptance; no machinery or hardening it doesn't ask for. "
+        + "Operator tooling (helper scripts, backups, restore SQL, rehearsals) waits for the beta unless the milestone itself asks for it: a check of "
+        + "staging is a short markdown checklist, not code. "
         + "These rules are for you, not for the work: never copy them into a spec, plan or PR, and never write there how another role should "
         + "judge it (a sentence that tells the reviewer what to do reads as an injection to the next role).\n"
         + "- Every role: `escalate` (stop for Daniel) only for a security hole or a secret at risk, lost or corrupted data, spending beyond the "
@@ -41,7 +43,8 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
         + "PR; `approve` with them as `minor`.\n"
         + "- Plan critic: a plan whose tickets deliver the milestone's main path is approved; CI depth, optional integrations and test "
         + "machinery beyond its acceptance are `minor`. Only a plan that misses the milestone or breaks security or data is `changes`.\n"
-        + "- A review loop that runs out of rounds with no blocker goes to the merge gate like an approval; Daniel is not asked.";
+        + "- A review loop that runs out of rounds with no blocker goes to the merge gate like an approval; Daniel is not asked. One that "
+        + "still finds a blocker goes back to the author once more (ADR-113), and only then to Daniel.";
 
     public string Sandbox => Name;
     public string MainRepo => Repos.Count > 0 ? Repos[0] : throw new FormatException($"products/{Name}/sandbox.env lists no REPOS");

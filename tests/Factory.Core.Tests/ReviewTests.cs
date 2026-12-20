@@ -474,6 +474,26 @@ public sealed class ReviewRunTests : IDisposable
     }
 
     [Fact]
+    public void For_an_mvp_a_last_round_with_a_blocker_goes_back_to_the_developer_once_more()
+    {
+        // ADR-113: the extra round is the fourth move back; the round after it escalates as before
+        Moved("in-review", "in-dev");
+        Moved("in-review", "in-dev");
+        var gh = new Gh();
+        var run = new ReviewRun(new IssueStage(Rules, IssueStageTests.Loops, gh, Events, stage: ProductStage.Mvp), gh, Events, "ddagents-ai");
+
+        var third = run.Decide("o/shop", 7, "in-review", "reviewer", Blocking);
+        Assert.Equal(("changes", "in-dev"), (third.On, third.To));
+        Assert.Empty(third.Flags);
+        Assert.Contains("ADR-113", third.Reason, StringComparison.Ordinal);
+
+        Moved("in-review", "in-dev");
+        var fourth = run.Decide("o/shop", 7, "in-review", "reviewer", Blocking);
+        Assert.Equal(("escalate", "needs-human"), (fourth.On, fourth.To));
+        Assert.Equal([IssueStage.BudgetLabel], fourth.Flags);
+    }
+
+    [Fact]
     public void A_human_s_answer_starts_the_rounds_again()
     {
         Moved("in-review", "in-dev");
