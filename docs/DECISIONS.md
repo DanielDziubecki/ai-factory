@@ -1,7 +1,9 @@
 # Decisions
 
 Format: short ADRs. Status is `accepted`, `proposed` or `open`.
-Add new decisions at the bottom; never rewrite an accepted one, supersede it.
+Never rewrite an accepted decision; supersede it.
+This file holds ADR-001 to ADR-120. From ADR-121 each decision is its own file in
+[`decisions/`](decisions/) (ADR-121), so open pull requests no longer collide at this file's end.
 
 ## ADR-001 GitHub is the system of record — accepted
 Issues are tickets, one `status:*` label is the state, PRs are deliverables, a

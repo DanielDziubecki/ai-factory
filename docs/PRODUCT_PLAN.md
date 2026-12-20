@@ -10,7 +10,8 @@ A software factory: GitHub issues in product repos become specs, PRs, merges and
 deterministic brakes around every model. Owner and only user: Daniel.
 
 - What it is built of: [`docs/ARCHITECTURE.md`](ARCHITECTURE.md).
-- What is decided and why: [`docs/DECISIONS.md`](DECISIONS.md). A change that contradicts an
+- What is decided and why: [`docs/DECISIONS.md`](DECISIONS.md) (ADR-001 to ADR-120) and
+  [`docs/decisions/`](decisions/) (one file per ADR from ADR-121). A change that contradicts an
   accepted ADR comes with a new ADR that supersedes it.
 - What is built and what is next: [`docs/BUILD_PLAN.md`](BUILD_PLAN.md).
 - The rules for agents in this repo: [`AGENTS.md`](../AGENTS.md).
