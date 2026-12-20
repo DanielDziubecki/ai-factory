@@ -91,6 +91,7 @@ public static class StageCommand
         PullRequestSnapshot? pr = null;
         IReadOnlyList<string> issueLabels = [];
         List<StageInput> inputs;
+        string? stageRules = null;
         switch (roleConfig.Input)
         {
             case "plan":
@@ -132,11 +133,7 @@ public static class StageCommand
                 }
 
                 inputs.Add(await sources.FileListAsync(product, cancellationToken));
-                if (product.StageBrief() is { } stageBrief)
-                {
-                    inputs.Add(stageBrief);   // ADR-097: an MVP's judges keep a round for what breaks the main path, security or data
-                }
-
+                stageRules = product.StageRules();   // ADR-097, ADR-117: an MVP's judges keep a round for what breaks the main path, security or data
                 if (reviews)
                 {
                     // ADR-030: the one open PR the factory opened for the issue, its diff and its comments
@@ -157,6 +154,11 @@ public static class StageCommand
         {
             var common = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, "_common.md"), cancellationToken);
             var rolePrompt = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, roleConfig.Prompt), cancellationToken);
+            if (stageRules is { Length: > 0 })
+            {
+                rolePrompt = rolePrompt.TrimEnd() + "\n\n" + stageRules;
+            }
+
             var skills = SkillLibrary.For(paths.Skills, roleConfig, issueLabels);
             var prompt = PromptBuilder.Build(common, rolePrompt, roleConfig.Schema is null ? null : schemas.Text(roleConfig.Schema), inputs, skills: skills);
             var args = PiArguments.For(models.Harness, provider, model, roleConfig.Tools is { } set ? models.Tools[set] : null, "<prompt>", models.McpToolsOf(roleConfig));
@@ -176,7 +178,7 @@ public static class StageCommand
             ? ProviderBalance.LastProvider(models, new EventReader(events.Path).All(), product.MainRepo, issue, DeveloperThread.Developer)
                 ?? (models.Roles.TryGetValue(DeveloperThread.Developer, out var author) ? author.Provider : null)
             : null;
-        var request = new StageRequest(role, product, issue, inputs, Labels: issueLabels, Title: issueTitle, Avoid: authorProvider);
+        var request = new StageRequest(role, product, issue, inputs, Labels: issueLabels, Title: issueTitle, Avoid: authorProvider, Rules: stageRules);
 
         // ADR-040: a ticket whose stages reached budgets.yml per_ticket_usd goes to a human before any gate or model runs
         if (issueStage is not null && budgets.PerTicketUsd > 0)
