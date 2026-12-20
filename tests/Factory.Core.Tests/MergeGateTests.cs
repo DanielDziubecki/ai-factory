@@ -314,6 +314,42 @@ public sealed class MergeGateTests
         Assert.Equal(GateKind.Hold, Brakes(Facts(labels: ["risk:high"])).Kind);
     }
 
+    // ---------- ADR-109: in an MVP, size alone doesn't hold a PR ----------
+
+    private static PrFacts Large(IReadOnlyList<string>? labels = null, string path = "src/Shop.Api/Health/HealthEndpoint.cs") =>
+        Facts(files: [new(path, 1200, 40, "MODIFIED")], labels: labels,
+            diff: $"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-a\n+b\n");
+
+    [Fact]
+    public void A_large_pr_is_high_by_size_without_the_mvp_exemption()
+    {
+        Assert.Equal(RiskTier.High, MergeGate.Risk(Large(), Rules).Tier);
+    }
+
+    [Fact]
+    public void In_an_mvp_size_alone_doesnt_make_a_pr_high()
+    {
+        var risk = MergeGate.Risk(Large(), Rules, sizeExempt: true);
+
+        Assert.Equal(RiskTier.Medium, risk.Tier);
+        Assert.Contains(risk.Reasons, r => r.Contains("ADR-109", StringComparison.Ordinal));
+        Assert.Equal(GateKind.AskJev, MergeGate.Brakes(Repo, Large(), Approved, risk, Config, 0, 5).Kind);
+    }
+
+    [Fact]
+    public void In_an_mvp_a_risk_label_the_size_alone_earned_doesnt_count()
+    {
+        Assert.Equal(RiskTier.Medium, MergeGate.Risk(Large(labels: ["risk:high"]), Rules, sizeExempt: true).Tier);
+        // a small PR labelled high: the label says more than these rules, so it still counts
+        Assert.Equal(RiskTier.High, MergeGate.Risk(Facts(labels: ["risk:high"]), Rules, sizeExempt: true).Tier);
+    }
+
+    [Fact]
+    public void In_an_mvp_a_high_path_stays_high()
+    {
+        Assert.Equal(RiskTier.High, MergeGate.Risk(Large(path: ".github/workflows/ci.yml"), Rules, sizeExempt: true).Tier);
+    }
+
     [Fact]
     public void A_rename_out_of_a_protected_folder_counts_as_touching_it()
     {
