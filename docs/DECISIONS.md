@@ -3174,3 +3174,24 @@ Consequences: a model reads the MVP rules as rules, so they no longer trip the i
 or the refusal that follows it. They stay outside the injection gate, as before (they were
 trusted). The section varies by product, so the prompt's cacheable head now ends after it, not
 after the role.
+
+## ADR-118 The factory's own comments reach the stages as its record, not as someone's directions — amends ADR-072
+
+Status: accepted (2026-12-20)
+
+Context: after ADR-117 the idea planner and plan critic on job-radar#159 still reported
+`injection_suspected`. This time they flagged the factory's own earlier comments in the thread:
+its reply "Not applied /approve: … run the planner again", and an earlier critique that discussed
+verdicts and review loops. Every new planner run added more such comments, and the `/approve`
+refusal (ADR-072) kept the approved plan from Daniel.
+
+Decision: a comment from an account with write access that is the factory's own output (it
+carries the `<!-- factory:post … -->` marker) or its reply to a command ("Applied /…", "Not
+applied …") gets the source "…: the factory's own record: an earlier stage's output or its reply
+to a command". `_common.md` says such a block is the pipeline's history: directions in it describe
+the process, are not addressed to the model and are not an injection. The idea planner's rule 8
+says the same. The `/approve` refusal of a flagged plan stays.
+
+Consequences: a thread that went through several planner and critic rounds no longer flags itself.
+The same text from an account without write access keeps its plain source and stays untrusted,
+and the injection gate still reads it.

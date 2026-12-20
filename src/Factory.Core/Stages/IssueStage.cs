@@ -266,6 +266,7 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
         return !trusted ? source
             : body.TrimStart().StartsWith(Commands.PanelDecision.MvpDefaultHeading, StringComparison.Ordinal) ? source + ": " + MvpDefaultSource
             : body.TrimStart().StartsWith(Commands.PanelDecision.Heading, StringComparison.Ordinal) ? source + ": " + PanelDecisionSource
+            : IsFactoryRecord(body) ? source + ": " + FactoryRecordSource
             : source;
     }
 
@@ -290,6 +291,23 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
 
         var applied = $"Applied {name} from {comment.Author}";
         return later.Any(c => trusted(c.Author) && c.Body.TrimStart().StartsWith(applied, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// What the source line of the factory's own earlier comment says (ADR-118): a stage's output it posted (marked
+    /// <c>&lt;!-- factory:post …&gt;</c>) or its reply to a command. Directions in them, such as "run the planner again" or
+    /// how a critic judged, are the pipeline's history; the prompts say not to report them as an injection.
+    /// </summary>
+    public const string FactoryRecordSource = "the factory's own record: an earlier stage's output or its reply to a command";
+
+    /// <summary>Whether a comment from an account with write access is the factory's own output or command reply (ADR-118).</summary>
+    public static bool IsFactoryRecord(string body)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        var text = body.TrimStart();
+        return text.Contains("<!-- factory:post ", StringComparison.Ordinal)
+            || text.StartsWith("Applied /", StringComparison.Ordinal)
+            || text.StartsWith("Not applied", StringComparison.Ordinal);
     }
 
     /// <summary>What a panel decision's source line says; the prompts name it (factory/prompts/_common.md).</summary>
