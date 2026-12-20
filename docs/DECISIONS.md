@@ -2900,8 +2900,10 @@ Decision:
 - **The milestone is recorded:** its event now says which one (`reason: M2`), so a closed plan counts
   from the record too.
 
-Consequences: one plan per milestone. The duplicates #106 to #109 are rejected by hand; #105 is the
-plan of M2.
+Consequences: one plan per milestone. The duplicates (job-radar #106 to #113) were rejected by hand;
+#105 is the plan of M2. The idea planner keeps the milestone's number for a `Plan M<n>:` idea: key
+`M<n>`, tickets `M<n>-T1`…, and the plan's title without the prefix, so GitHub gets `M2: <title>`
+and not `M1: M2: <title>`.
 
 ## ADR-106 An MVP stops for Daniel only on what is critical — amends ADR-097
 
