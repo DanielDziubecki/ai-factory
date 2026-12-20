@@ -123,6 +123,8 @@ public static class UiCommand
         app.MapGet("/api/state", async (CancellationToken ct) => Results.Content(Serialize(await source.ViewAsync(ct)), "application/json"));
         // ADR-083: how well the factory works, per product and for all of them, from the event log
         app.MapGet("/api/metrics", async (CancellationToken ct) => Results.Content(JsonSerializer.Serialize(await source.MetricsAsync(ct), Json), "application/json"));
+        // ADR-115: the models the factory runs on, their use, and budgets.yml's limits against what is used
+        app.MapGet("/api/models", () => Results.Content(JsonSerializer.Serialize(source.ModelsLimits(), Json), "application/json"));
         app.MapGet("/api/stream", async (HttpContext context) =>
         {
             context.Response.Headers.ContentType = "text/event-stream";
@@ -420,6 +422,10 @@ public static class UiCommand
         /// The last 7 days' numbers and the 7 before (ADR-083); follow-ups from the issues the page last read; the
         /// backlog's progress (ADR-111) from every issue, read again only when the last read is 10 minutes old.
         /// </summary>
+        /// <summary>The providers, their use and the limits (ADR-115), from models.yml, budgets.yml and the event log.</summary>
+        public Factory.Core.Ui.ModelsLimitsView ModelsLimits() =>
+            Factory.Core.Ui.ModelsLimits.Build(_models, BudgetsConfig.Load(Path.Combine(paths.Config, "budgets.yml")), new EventReader(_events.Path).All(), DateTimeOffset.UtcNow);
+
         public async Task<IReadOnlyList<MetricsScope>> MetricsAsync(CancellationToken cancellationToken)
         {
             await ReadBacklogAsync(cancellationToken);
