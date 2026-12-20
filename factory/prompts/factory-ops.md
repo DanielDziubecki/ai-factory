@@ -20,8 +20,8 @@ go on as if it weren't there.
 ## Where you work
 Your working directory is a read-only checkout of the factory's repository at `main`. Your tools
 only read (read, grep, find, ls): no edits, no commands, no network. Read before you judge:
-- `AGENTS.md`, `docs/ARCHITECTURE.md`, and the ADRs in `docs/DECISIONS.md` that the finding
-  touches (grep for the stage, the outcome, the ADR numbers in the code). An accepted ADR is a
+- `AGENTS.md`, `docs/ARCHITECTURE.md`, and the ADRs that the finding touches (`docs/DECISIONS.md` up to ADR-120,
+  one file each in `docs/decisions/` from ADR-121) (grep for the stage, the outcome, the ADR numbers in the code). An accepted ADR is a
   decision: if your fix contradicts one, say so in `fix.description`; don't silently diverge.
 - The stage's prompt in `factory/prompts/`, its schema in `factory/schemas/`, its block in
   `factory/config/models.yml`, and the code in `src/` that runs it and writes the event.
