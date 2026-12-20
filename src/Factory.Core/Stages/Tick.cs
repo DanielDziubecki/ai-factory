@@ -13,6 +13,11 @@ namespace Factory.Core.Stages;
 /// </summary>
 public sealed partial record OpenIssue(int Number, IReadOnlyList<string> Labels, DateTimeOffset? CreatedAt = null)
 {
+    /// <summary>The label that puts an issue ahead of the rest in the scheduler and the tick (ADR-123); it only reorders, it skips no brake.</summary>
+    public const string PriorityLabel = "priority:high";
+
+    public bool Priority => Labels.Contains(PriorityLabel);
+
     /// <summary>
     /// The issues this one waits for (ADR-079): a follow-up waits for the issue it follows (its title
     /// starts "Follow-up to #N"), and an idea or ticket for each line "Waits for: #N", or the related
@@ -339,7 +344,7 @@ public static class Tick
         var tickRoles = models.Roles.Where(r => r.Value.Tick && r.Value.ReadsIssue).Select(r => r.Key).ToHashSet(StringComparer.Ordinal);
         var events = history.All().Where(e => e["repo"]?.ToString() == repo).ToList();
         var steps = new List<TickStep>();
-        foreach (var issue in issues)
+        foreach (var issue in issues.OrderByDescending(i => i.Priority))   // ADR-123: priority:high first, then the given order
         {
             var statuses = issue.Statuses;
             var roles = statuses
