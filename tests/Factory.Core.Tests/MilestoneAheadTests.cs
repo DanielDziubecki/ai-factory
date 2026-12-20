@@ -95,19 +95,29 @@ public sealed class MilestoneAheadTests : IDisposable
     [Fact]
     public async Task A_plan_it_opened_counts_before_github_s_search_finds_it()
     {
-        // 2026-12-20: search indexed #105 late and a second round opened Plan M2 again as #106
+        // 2026-12-20: a search found no plan, so every round opened Plan M2 again (#105 to #109)
         var events = new EventLog(Path.Combine(_tmp, "events.jsonl"));
         var first = new Gh(Plan, """[{"title": "M1: Walking skeleton"}]""", "[]");
         await MilestoneAhead.RunAsync(first, events, Product, new HashSet<int>(), apply: true);
 
-        var again = new Gh(Plan, """[{"title": "M1: Walking skeleton"}]""", "[]");   // search still finds nothing
+        var again = new Gh(Plan, """[{"title": "M1: Walking skeleton"}]""", "[]");   // the listing doesn't show it yet
         Assert.Equal((null, null), await MilestoneAhead.RunAsync(again, events, Product, new HashSet<int> { 42 }, apply: true));
         Assert.DoesNotContain(again.Calls, c => c[0] == "issue" && c[1] == "create");
 
-        // closed (approved or rejected), and still not found by search: the event log says M2 was done, so M3 is next
+        // closed (approved or rejected) and not in the listing: the event log says M2 was done, so M3 is next
         var after = new Gh(Plan, """[{"title": "M1: Walking skeleton"}]""", "[]");
         var (next, _) = await MilestoneAhead.RunAsync(after, events, Product, new HashSet<int>(), apply: false);
         Assert.Equal(3, next?.Number);
+    }
+
+    [Fact]
+    public async Task It_lists_issues_instead_of_searching_them()
+    {
+        var gh = new Gh(Plan, """[{"title": "M1: x"}]""", """[{"title": "Plan M2: Ranking and evals", "state": "OPEN"}]""");
+        Assert.Equal((null, null), await MilestoneAhead.RunAsync(gh, new EventLog(Path.Combine(_tmp, "e.jsonl")), Product, new HashSet<int>(), apply: true));
+        var list = gh.Calls.Single(c => c[0] == "issue" && c[1] == "list");
+        Assert.DoesNotContain("--search", list);
+        Assert.Contains("all", list);
     }
 
     [Fact]
