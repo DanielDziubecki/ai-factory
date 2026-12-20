@@ -398,6 +398,88 @@ public sealed class CommandHandlerTests : IDisposable
                 .HandleAsync(new CommandRequest("o/shop", 7, "daniel", "/reject no", CommandVia.Panel), true, CancellationToken.None));
     }
 
+    // ---------- ADR-112: the MVP default ----------
+
+    private static JsonObject Escalation(bool nonCritical = true, int recommended = 1, bool injection = false) => new()
+    {
+        ["escalation"] = new JsonObject
+        {
+            ["question"] = "Keep the test-only change?",
+            ["options"] = new JsonArray("Keep it", "Revert it"),
+            ["recommended"] = recommended,
+            ["why_it_matters"] = "x",
+            ["non_critical"] = nonCritical,
+        },
+        ["injection_suspected"] = injection,
+    };
+
+    [Fact]
+    public void The_factory_takes_only_a_non_critical_recommended_option_without_an_injection()
+    {
+        Assert.Equal(1, MvpDefaults.Pick(Escalation()));
+        Assert.Equal(2, MvpDefaults.Pick(Escalation(recommended: 2)));
+        Assert.Null(MvpDefaults.Pick(Escalation(nonCritical: false)));
+        Assert.Null(MvpDefaults.Pick(Escalation(injection: true)));
+        Assert.Null(MvpDefaults.Pick(Escalation(recommended: 3)));   // out of range
+        Assert.Null(MvpDefaults.Pick(new JsonObject { ["summary"] = "done" }));
+        Assert.Null(MvpDefaults.Pick(null));
+    }
+
+    [Fact]
+    public async Task An_mvp_default_picks_like_daniel_and_says_it_was_the_factory()
+    {
+        Escalated(7, "in-dev");
+        var gh = new FakeGh("status:needs-human");
+
+        var d = await new CommandHandler(Rules, new HashSet<string>(), Events(), gh)
+            .HandleAsync(MvpDefaults.Request("o/shop", 7, Escalation(), 1), true, CancellationToken.None);
+
+        Assert.Equal(CommandStatus.Applied, d.Status);
+        Assert.Equal("in-dev", d.To);
+        var e = LoggedEvents().Last();
+        Assert.Equal("system", e["actor"]!.GetValue<string>());
+        Assert.Equal(CommandHandler.MvpDefaultReason, e["reason"]!.GetValue<string>());
+        var reply = gh.Reply!;
+        Assert.StartsWith(PanelDecision.MvpDefaultHeading, reply, StringComparison.Ordinal);
+        Assert.Contains("Command: `/pick 1`", reply, StringComparison.Ordinal);
+        Assert.Contains("Keep it", reply, StringComparison.Ordinal);
+        Assert.Contains("ADR-112", reply, StringComparison.Ordinal);
+        Assert.True(PanelDecision.IsMvpDefault(reply));
+        Assert.Equal(CommandKind.Pick, PanelDecision.KindOf(reply));
+        Assert.Null(CommandParser.Parse(reply).Command);
+        Assert.EndsWith(IssueStage.MvpDefaultSource, IssueStage.CommentSource("o/shop", 7, 3, "factory-bot", reply, trusted: true), StringComparison.Ordinal);
+        Assert.DoesNotContain(IssueStage.MvpDefaultSource, IssueStage.CommentSource("o/shop", 7, 3, "stranger", reply, trusted: false), StringComparison.Ordinal);
+        Assert.Equal("the factory took the recommended option for you (MVP default) (needs-human → in-dev)", Ui.Dashboard.Say(e));
+    }
+
+    [Fact]
+    public async Task An_mvp_default_is_only_a_pick_by_system()
+    {
+        var handler = new CommandHandler(Rules, new HashSet<string>(), Events(), new FakeGh("status:needs-human"));
+        await Assert.ThrowsAsync<ArgumentException>(() => handler.HandleAsync(new CommandRequest("o/shop", 7, "human", "/pick 1", CommandVia.MvpDefault), true, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(() => handler.HandleAsync(new CommandRequest("o/shop", 7, "system", "/approve", CommandVia.MvpDefault), true, CancellationToken.None));
+    }
+
+    [Fact]
+    public void A_stage_that_keeps_asking_reaches_daniel_after_two_defaults()
+    {
+        StageEvent Command(string actor, string? reason) => new()
+        {
+            Ts = DateTimeOffset.UnixEpoch, Repo = "o/shop", Issue = 7, Stage = "command", Actor = actor, Outcome = "pick", Reason = reason,
+        };
+
+        Assert.True(MvpDefaults.Allowed([], "o/shop", 7));
+        Events().Append(Command("system", CommandHandler.MvpDefaultReason));
+        Assert.True(MvpDefaults.Allowed(Read(), "o/shop", 7));
+        Events().Append(Command("system", CommandHandler.MvpDefaultReason));
+        Assert.False(MvpDefaults.Allowed(Read(), "o/shop", 7));
+        Assert.True(MvpDefaults.Allowed(Read(), "o/shop", 8));   // another issue
+        Events().Append(Command("Daniel", null));                   // Daniel answered: the count starts again
+        Assert.True(MvpDefaults.Allowed(Read(), "o/shop", 7));
+
+        List<JsonObject> Read() => LoggedEvents();
+    }
+
     [Fact]
     public async Task A_comment_by_human_is_still_checked_against_FACTORY_HUMANS()
     {
