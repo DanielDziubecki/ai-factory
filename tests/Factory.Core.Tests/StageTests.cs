@@ -942,14 +942,14 @@ public sealed class StageTests : IDisposable
     [Fact]
     public void Light_roles_run_on_sonnet_and_the_rest_on_their_provider_s_model()
     {
-        // ADR-101
+        // ADR-101; ADR-116 adds the refiner
         var models = ModelsConfig.Load(Path.Combine(Paths.Config, "models.yml"));
-        foreach (var role in new[] { "idea_planner", "prod_triage", "issue_chat", "idea_chat", "inbox_brief", "inbox_chat" })
+        foreach (var role in new[] { "idea_planner", "refiner", "prod_triage", "issue_chat", "idea_chat", "inbox_brief", "inbox_chat" })
         {
             Assert.Equal("claude-code/claude-sonnet-5", models.Resolve(role).Model);
         }
 
-        foreach (var role in new[] { "developer", "refiner", "planner", "ux_designer", "factory_ops" })
+        foreach (var role in new[] { "developer", "planner", "ux_designer", "factory_ops" })
         {
             Assert.Equal("claude-code/claude-opus-5-5", models.Resolve(role).Model);
         }
