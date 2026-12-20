@@ -30,6 +30,9 @@ public sealed record IssueDecision(string? On, string? To, string Reason, IReadO
 
     /// <summary>The commit the move is about, recorded with it: a design's commit, which /approve approves (ADR-063).</summary>
     public string? HeadSha { get; init; }
+
+    /// <summary>What a critic or reviewer found, recorded with the move as its reason (ADR-103): the judge's friction evidence.</summary>
+    public string? Verdict { get; init; }
 }
 
 /// <summary>An issue as GitHub showed it when the stage started: all of it untrusted.</summary>
@@ -314,6 +317,12 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
     /// </summary>
     public IssueDecision Decide(string repo, int issue, string from, string role, StageResult result)
     {
+        ArgumentNullException.ThrowIfNull(result);
+        return DecideMove(repo, issue, from, role, result) with { Verdict = HumanBrief.Findings(result.Output) };
+    }
+
+    private IssueDecision DecideMove(string repo, int issue, string from, string role, StageResult result)
+    {
         if (On(result) is not { } on)
         {
             return new(null, null, "the stage has no valid output", [], null);
@@ -550,6 +559,7 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
             ToStatus = to,
             Summary = decision.Summary is { } summary ? HumanBrief.Clean(summary) : null,
             HeadSha = decision.HeadSha,
+            Reason = decision.Verdict,
         });
     }
 
