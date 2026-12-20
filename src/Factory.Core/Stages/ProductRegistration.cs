@@ -12,6 +12,9 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
     /// <summary>How strictly the factory judges the product's work (ADR-097): sandbox.env STAGE, production when unset.</summary>
     public ProductStage Stage { get; init; } = ProductStage.Production;
 
+    /// <summary>Whether the tick plans the next milestone while the current one is built (ADR-104): sandbox.env PLAN_AHEAD, no when unset.</summary>
+    public bool PlanAhead { get; init; }
+
     /// <summary>
     /// What an issue stage reads about the product's stage (ADR-097): for an MVP, which findings may cost a round and
     /// which wait for the beta; nothing for a product in production, whose work is judged as before.
@@ -51,6 +54,7 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
 
         var repos = new List<string>();
         var stage = ProductStage.Production;
+        var planAhead = false;
         foreach (var raw in File.ReadAllLines(file))
         {
             var line = raw.Trim();
@@ -78,6 +82,14 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
                     break;
                 case "MEMORY" or "DISK":
                     break;
+                case "PLAN_AHEAD":
+                    planAhead = value switch
+                    {
+                        "yes" => true,
+                        "no" => false,
+                        _ => throw new FormatException($"{file}: PLAN_AHEAD is yes or no, not {value}"),
+                    };
+                    break;
                 case "STAGE":
                     stage = value switch
                     {
@@ -91,7 +103,7 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
             }
         }
 
-        return new ProductRegistration(name, repos) { Stage = stage };
+        return new ProductRegistration(name, repos) { Stage = stage, PlanAhead = planAhead };
     }
 
     /// <summary>

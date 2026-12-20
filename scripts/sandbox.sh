@@ -90,7 +90,10 @@ load_product() {
             STAGE)
                 # read by the factory, not here (ADR-097)
                 [[ "$value" =~ ^(mvp|production)$ ]] || fail "$file: STAGE is mvp or production" ;;
-            *) fail "$file: unknown key $key (known: REPOS, MEMORY, DISK, STAGE)" ;;
+            PLAN_AHEAD)
+                # read by the factory, not here (ADR-104)
+                [[ "$value" =~ ^(yes|no)$ ]] || fail "$file: PLAN_AHEAD is yes or no" ;;
+            *) fail "$file: unknown key $key (known: REPOS, MEMORY, DISK, STAGE, PLAN_AHEAD)" ;;
         esac
     done < "$file"
 }
