@@ -376,6 +376,12 @@ public static class DevelopmentMarkdown
         {Footer(traceId)}
         """;
 
+    /// <summary>What a failed check asks Daniel for.</summary>
+    public const string AnswerLine = "Answer with `/answer <what to do>` to send it back to development, or `/reject <reason>`.";
+
+    /// <summary>What a first failed check says instead: the developer runs again by itself (ADR-110).</summary>
+    public const string RetryLine = "The factory runs the developer again by itself, once, with this output (ADR-110). If that run fails the checks too, the issue waits for you.";
+
     /// <summary>The issue comment when the executor's checks stopped the work: what failed, and the output fenced so it can't close its fence.</summary>
     public static string Failed(WorkCheck check, string branch, string? traceId)
     {
@@ -390,7 +396,7 @@ public static class DevelopmentMarkdown
             sb.AppendLine(fence + "text").AppendLine(text).AppendLine(fence).AppendLine();
         }
 
-        sb.AppendLine("Answer with `/answer <what to do>` to send it back to development, or `/reject <reason>`.").AppendLine();
+        sb.AppendLine(AnswerLine).AppendLine();
         sb.AppendLine(Footer(traceId));
         return sb.ToString();
     }
@@ -402,7 +408,11 @@ public static class DevelopmentMarkdown
 }
 
 /// <summary>What a developer run ended in: the PR when one was opened, the move, and the comment for the issue.</summary>
-public sealed record DevelopmentOutcome(WorkCheck Check, IssueDecision Decision, string Comment, string? PrUrl, bool Posted);
+public sealed record DevelopmentOutcome(WorkCheck Check, IssueDecision Decision, string Comment, string? PrUrl, bool Posted)
+{
+    /// <summary>A first failed check since a human answered: commented, no move, the next tick runs the developer again (ADR-110).</summary>
+    public bool Retried { get; init; }
+}
 
 /// <summary>
 /// The end of a developer run with a valid output (ADR-026). The executor checks the work; a
@@ -431,6 +441,14 @@ public sealed class DevelopmentRun(TransitionRules rules, IssueStage stage, IGh 
                 Summary = stop.To == TransitionRules.NeedsHuman ? HumanBrief.ChecksFailed(check.Reason) : null,
             };
             var comment = DevelopmentMarkdown.Failed(check, work.Branch, result.TraceId);
+            // ADR-110: the first failed check since a human answered goes back to the developer by itself
+            if (post && stage.RetryOnce(repo, request.Issue, request.Role, IssueStage.ChecksRetryOutcome, HumanBrief.ChecksFailed(check.Reason)))
+            {
+                var retry = comment.Replace(DevelopmentMarkdown.AnswerLine, DevelopmentMarkdown.RetryLine, StringComparison.Ordinal);
+                await stage.CommentAsync(repo, request.Issue, request.Role, retry, cancellationToken);
+                return new(check, new IssueDecision(null, null, "the first failed check since a human answered: the developer runs again (ADR-110)", [], null), retry, null, true) { Retried = true };
+            }
+
             if (post)
             {
                 await stage.ApplyAsync(repo, request.Issue, request.Role, from, decision, comment, cancellationToken, actor: TransitionRules.SystemActor);
