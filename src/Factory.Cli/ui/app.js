@@ -1397,6 +1397,13 @@ async function loadModels() {
   renderModels();
 }
 
+// a bar of a share: its width set through the CSSOM, which the CSP allows (a style attribute it doesn't)
+function shareBar(frac, title) {
+  const fill = el("i", { class: frac >= 1 ? "full" : null });
+  fill.style.width = `${Math.max(0, Math.min(100, Math.round(frac * 100)))}%`;
+  return el("div", { class: "bar", title: title || null }, fill);
+}
+
 const fmtNum = (x) => (Number.isInteger(x) ? x.toLocaleString("en") : x.toLocaleString("en", { maximumFractionDigits: 2 }));
 
 function renderModels() {
@@ -1408,7 +1415,7 @@ function renderModels() {
     el("div", {},
       el("strong", {}, p.name), " ", el("span", { class: "muted" }, `${p.provider} / ${p.model || "its default"} · share ${fmtNum(p.share)}`),
       p.limit_hit_recently ? el("span", { class: "pill blocked", style: "margin-left:8px" }, `limit hit ${ago(p.last_limit_hit, v.now)} ago`) : null),
-    el("div", { class: "bar", title: `${p.load_pct}% of the factory's tokens in the last 7 days` }, el("i", { style: `width:${Math.min(100, p.load_pct)}%` })),
+    shareBar(p.load_pct / 100, `${p.load_pct}% of the factory's tokens in the last 7 days`),
     el("div", { class: "muted small" },
       `${fmtTokens(p.tokens7d)} tokens in 7 days (${p.load_pct}% of all) · ${p.runs_today} runs today · last limit hit: ${p.last_limit_hit ? ago(p.last_limit_hit, v.now) + " ago" : "none seen"}`),
     el("div", { class: "muted small" }, `roles: ${p.roles.length ? p.roles.join(", ") : "none"}${p.fallback.length ? ` · on its limit goes to: ${p.fallback.join(", ")}` : ""}`)));
@@ -1418,7 +1425,7 @@ function renderModels() {
       el("div", {}, el("strong", {}, l.name), " ",
         share === null ? `${fmtNum(l.limit)} ${l.unit}` : `${fmtNum(l.used)} of ${fmtNum(l.limit)} ${l.unit}`,
         " ", el("span", { class: "muted small" }, `(budgets.yml ${l.key})`)),
-      share === null ? null : el("div", { class: "bar" }, el("i", { class: share >= 1 ? "full" : null, style: `width:${Math.min(100, Math.round(share * 100))}%` })));
+      share === null ? null : shareBar(share));
   });
   $("models").replaceChildren(
     section("Providers", "· the factory's own use; the subscriptions' meters aren't readable from here", ...providers),
