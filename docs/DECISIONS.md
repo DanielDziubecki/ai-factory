@@ -3133,3 +3133,24 @@ Consequences: one place shows what the factory runs on and how near it is to its
 The numbers are the factory's own use; a subscription's real meter (how much of a plan is left)
 isn't readable through Pi, so a provider can hit its limit while its share looks small. The box
 only reads; it changes no setting.
+
+## ADR-116 Claude takes half the work of the other subscriptions, and the refiner and idea planner join pools — amends ADR-101, ADR-107
+
+Status: accepted (2026-12-20)
+
+Context: on 2026-12-20, day 4 of 7, Daniel's Claude Max week was at 71%, set to run out a day
+before its reset. Over the last 3 days, 49% of the factory's Claude tokens came from two roles
+outside any pool: the refiner (28%, on Opus) and the idea planner (21%). The developer took 25%.
+
+Decision:
+- Claude's `share` in models.yml goes from 1 to 0.5, so the developer and reviewer pools send it
+  half the work of ChatGPT.
+- The refiner runs on Sonnet when it runs on Claude and gets `pool: [claude, codex, qwen]`.
+- The idea planner gets `pool: [claude, codex]`.
+
+Consequences: most of the refining and planning moves to ChatGPT and Qwen, and Claude's Opus is
+kept for development and the roles that stay on it. A refined spec can now come from the same
+family as the spec critic (codex); ADR-030's independence binds only a PR's author and its
+reviewer, and the critic's job, checking the spec against the issue and main, doesn't depend on
+which model wrote it. When ChatGPT hits its own limit, the pool's other providers take the run
+(ADR-107). Raise the share again once the week resets.
