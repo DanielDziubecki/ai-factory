@@ -2959,6 +2959,24 @@ factory's own token count, not the providers' real meters, so `share` is a hand-
 each plan's size. A developer round can run on another provider than the round before; the next
 review then avoids that one.
 
+## ADR-109 In an MVP, size alone doesn't keep a PR from merging — amends ADR-013, ADR-035
+
+Status: accepted (2026-12-20), Daniel's decision
+
+Context: risk-rules.yml makes a PR over 800 changed lines `high`, and only low and medium merge
+without Daniel. On 2026-12-20 job-radar PRs #99 and #144 reached Daniel only for that: the review
+approved them, CI passed and nothing in their paths was high. Daniel asked that what he would merge
+anyway merges without him while job-radar is an MVP.
+
+Decision: for a product whose registration says `STAGE="mvp"`, the merge gate computes the risk tier
+without the size rules. Paths, deleted files and new packages count as before, and a `risk:*` label
+on the PR raises the tier only when it is above what the rules give with size (a label the size
+alone earned doesn't count). The reason names the size and this ADR. Every other brake stays: the
+approved review of the head, green required checks, Jev reading the whole diff (`max_diff_chars`),
+the daily cap, the factory's own repository never merging this way.
+
+Consequences: large MVP PRs merge on their review and Jev. A production product judges size as
+before. Daniel turns it off by setting `STAGE="production"`.
 ## ADR-108 More tickets in development at once
 
 Status: accepted (2026-12-20)
@@ -2973,6 +2991,33 @@ stays 4, so at most three builds run at once beside one quick stage.
 Consequences: ready tickets start while earlier PRs wait for review. More PRs open at once can
 conflict more often; a conflict goes back to the developer (ADR-099).
 
+## ADR-112 In an MVP, the factory takes the recommended option of a non-critical escalation — amends ADR-087, ADR-106
+
+Status: accepted (2026-12-20), Daniel's decision
+
+Context: ADR-087 lets a spec's non-critical open questions take their recommended option, but an
+`escalation` always stopped for Daniel. On 2026-12-20 most of what reached him were escalations
+whose author had marked them `non_critical` and whose recommended option he (or the session acting
+for him) then picked anyway: job-radar #115 (keep a test-only change), #118 (go on to review), and
+the like. Daniel asked that what he would decide anyway is decided without him in an MVP.
+
+Decision: for a product with `STAGE="mvp"`, right after a stage's escalation moved the issue to
+needs-human, the executor posts `/pick <recommended>` as `system` through the command handler
+(`CommandVia.MvpDefault`), so every rule Daniel's own command meets applies: one status label,
+needs-human, the escalation's origin, transitions.yml. It does so only when:
+- the escalation is `non_critical` and its recommended option is one of its options;
+- the model didn't report `injection_suspected`;
+- fewer than two defaults were taken on the issue since someone other than the factory last
+  commanded it, so a stage that keeps asking reaches Daniel.
+The decision comment is headed "Decided by the factory (MVP default)" with the command, the
+question and the option taken, and says how to change it. Stages read it from the factory's
+account with the source "the factory's MVP default …" (_common.md), like Daniel's `/pick`. The
+event records the move by `system` with reason `mvp_default`; no push goes to the phone when it
+applied. A plan's escalation, a refused move, or anything else still waits for Daniel.
+
+Consequences: Daniel sees these decisions in the issue and on the panel after the fact, and
+changes one with `/answer`. The safety of `non_critical` rests on the stage's own judgement, as in
+ADR-087; a production product is unchanged.
 ## ADR-111 The metrics show how much of the backlog is done — amends ADR-083
 
 Status: accepted (2026-12-20)

@@ -34,6 +34,13 @@ public enum CommandVia
     /// stand where FACTORY_HUMANS stands for a comment. The author is <see cref="TransitionRules.HumanActor"/>.
     /// </summary>
     Panel,
+
+    /// <summary>
+    /// The factory itself, in an MVP (ADR-112): the recommended option of a stage's question the stage marked
+    /// non-critical. Only the executor makes such a request, right after the stage's own escalation; the
+    /// author is <see cref="TransitionRules.SystemActor"/>, and the move is the one Daniel's command would make.
+    /// </summary>
+    MvpDefault,
 }
 
 /// <summary>
@@ -55,6 +62,9 @@ public sealed record CommandDecision(CommandStatus Status, string? Command, stri
 public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> humans, EventLog events, IGh gh, TimeProvider? clock = null, PlanStore? plans = null)
 {
     private const string StatusPrefix = "status:";
+
+    /// <summary>What the event of an MVP default records as its reason (ADR-112).</summary>
+    public const string MvpDefaultReason = "mvp_default";
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<CommandDecision> HandleAsync(CommandRequest request, bool apply, CancellationToken cancellationToken)
@@ -71,6 +81,14 @@ public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> h
             if (request.Author != TransitionRules.HumanActor)
             {
                 throw new ArgumentException($"a command from the panel is by '{TransitionRules.HumanActor}'", nameof(request));
+            }
+        }
+        else if (request.Via == CommandVia.MvpDefault)
+        {
+            // ADR-112: the factory takes a recommended option only by /pick, as `system`
+            if (request.Author != TransitionRules.SystemActor || parsed.Command?.Kind != CommandKind.Pick)
+            {
+                throw new ArgumentException($"an MVP default is a /pick by '{TransitionRules.SystemActor}'", nameof(request));
             }
         }
         else if (!humans.Contains(request.Author))
@@ -147,6 +165,7 @@ public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> h
             Outcome = command.On,
             FromStatus = from,
             ToStatus = to,
+            Reason = request.Via == CommandVia.MvpDefault ? MvpDefaultReason : null,
         });
 
         var replied = await ReplyAsync(request, $"Applied {command.Name} from {Who(request)}: status:{from} → status:{to}.", cancellationToken);
@@ -262,16 +281,21 @@ public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> h
     private async Task<bool> ReplyAsync(CommandRequest request, string text, CancellationToken cancellationToken)
     {
         // a decision made in the panel: one comment that says so, with the command and its reason (ADR-054)
-        if (request.Via == CommandVia.Panel && CommandParser.Parse(request.Body).Command is { } command)
+        if (request.Via is CommandVia.Panel or CommandVia.MvpDefault && CommandParser.Parse(request.Body).Command is { } command)
         {
-            text = PanelDecision.Comment(command, request.Reason, text);
+            text = PanelDecision.Comment(command, request.Reason, text, mvpDefault: request.Via == CommandVia.MvpDefault);
         }
 
         var result = await gh.RunAsync(request.Repo, ["issue", "comment", Number(request), "--repo", request.Repo, "--body-file", "-"], text, cancellationToken);
         return result.ExitCode == 0;
     }
 
-    private static string Who(CommandRequest request) => request.Via == CommandVia.Panel ? "the factory panel" : request.Author;
+    private static string Who(CommandRequest request) => request.Via switch
+    {
+        CommandVia.Panel => "the factory panel",
+        CommandVia.MvpDefault => "the factory (MVP default)",
+        _ => request.Author,
+    };
 
     private static string Number(CommandRequest request) => request.Issue.ToString(System.Globalization.CultureInfo.InvariantCulture);
 }
