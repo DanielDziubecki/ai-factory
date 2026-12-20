@@ -45,8 +45,10 @@ t_cmd_guards() {
         && grep -q 'cancel-in-progress: false' "$CMD_WF"
 }
 check "factory-commands: main only, FACTORY_HUMANS only, one run per issue" t_cmd_guards
-t_cmd_body_on_stdin() { grep -q '"\$BODY" | dotnet run' "$CMD_WF" && grep -q -- '--body -' "$CMD_WF" && grep -q -- '--repo "\$REPO"' "$CMD_WF"; }
+t_cmd_body_on_stdin() { grep -q '"\$BODY" | dotnet run --no-build' "$CMD_WF" && grep -q -- '--body -' "$CMD_WF" && grep -q -- '--repo "\$REPO"' "$CMD_WF"; }
 check "factory-commands passes the comment on stdin and names the repo" t_cmd_body_on_stdin
+t_build_retry() { for f in "$CMD_WF" "$ROOT/templates/product-repo/.github/workflows/factory-tick.yml"; do grep -q 'for i in 1 2 3; do dotnet build src/Factory.Cli -v q && break' "$f" && grep -q 'dotnet run --no-build' "$f" || return 1; done; }
+check "factory-commands and factory-tick build with retries before they run (ADR-126)" t_build_retry
 
 TICK_WF="$ROOT/templates/product-repo/.github/workflows/factory-tick.yml"
 t_tick_triggers() {
