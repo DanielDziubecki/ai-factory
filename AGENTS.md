@@ -17,9 +17,10 @@ dotnet run --project src/Factory.Cli -- risk --numstat -   # classifier smoke te
 ```
 
 ## Rules
-1. Read `docs/ARCHITECTURE.md` and `docs/DECISIONS.md` before changing behavior. If a change
-   contradicts an accepted ADR, write a new ADR that supersedes it instead of silently
-   diverging.
+1. Read `docs/ARCHITECTURE.md` and the ADRs (`docs/DECISIONS.md` for ADR-001 to ADR-120,
+   `docs/decisions/` from ADR-121) before changing behavior. If a change contradicts an
+   accepted ADR, write a new ADR that supersedes it instead of silently diverging. A new ADR
+   is a new file, `docs/decisions/ADR-NNN-short-slug.md`; never append to `docs/DECISIONS.md`.
 2. Never weaken a brake to make something pass: tests, analyzers, `TreatWarningsAsErrors`,
    risk rules, budgets, transition rules, CI required checks.
 3. Every new behavior in `src/` comes with tests. Deterministic code (risk, transitions,

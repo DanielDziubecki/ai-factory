@@ -4,7 +4,7 @@ This page explains, in plain language, how an idea becomes a merged, deployed an
 It covers the stages, the life of a ticket, where Daniel decides, and the brakes that keep the
 factory safe. It should take about fifteen minutes to read. For the exact rules, names and numbers,
 see [the architecture](ARCHITECTURE.md); for why each rule exists, see
-[the decisions](DECISIONS.md).
+[the decisions](DECISIONS.md) and [the newer ones](decisions/).
 
 A few words used throughout:
 
@@ -443,6 +443,6 @@ instructions. The only way a fix reaches the running factory is Daniel reviewing
 ## Where to go next
 
 - [The architecture](ARCHITECTURE.md): the exact components, rules and limits.
-- [The decisions](DECISIONS.md): why each rule exists.
+- [The decisions](DECISIONS.md) and [the newer ones](decisions/), one file each: why each rule exists.
 - [Security](SECURITY.md): the threat model and its controls.
 - [Observability](OBSERVABILITY.md): events, traces, metrics and dashboards.

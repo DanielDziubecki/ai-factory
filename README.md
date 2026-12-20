@@ -35,7 +35,8 @@ product plan ─► tickets ─► refine ─► critique ─► develop ─► 
 | `START_HERE.md` | How to begin building this in a new session (includes the bootstrap prompt) |
 | `docs/ARCHITECTURE.md` | Pipeline, states, components, visibility |
 | `docs/BUILD_PLAN.md` | Phased build plan with acceptance criteria |
-| `docs/DECISIONS.md` | Architecture decision records and open decisions |
+| `docs/DECISIONS.md` | Architecture decision records ADR-001 to ADR-120 and open decisions |
+| `docs/decisions/` | Architecture decision records from ADR-121, one file each |
 | `docs/SECURITY.md` | Threat model and controls |
 | `docs/OBSERVABILITY.md` | Events, spans, metrics, dashboards |
 | `AGENTS.md` | Rules for any agent working on this repository |
