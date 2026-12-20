@@ -1,0 +1,208 @@
+using System.Text.Json.Nodes;
+using Factory.Core.Stages;
+using Factory.Core.Ui;
+
+namespace Factory.Core.Tests;
+
+public sealed class ModelsLimitsTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
+
+    private const string Models = """
+        providers:
+          claude:
+            provider: claude-code
+            model: claude-opus-5-5
+            share: 1
+          codex:
+            provider: openai-codex
+            model: gpt-6.2-sol
+            share: 1
+            fallback: [qwen, claude]
+          qwen:
+            provider: qwen-token-plan-individual
+            model: qwen4-max
+            share: 0.5
+        roles:
+          developer:
+            provider: claude
+            pool: [claude, codex, qwen]
+            prompt: developer.md
+            budget: dev
+          reviewer:
+            provider: codex
+            pool: [codex, claude, qwen]
+            prompt: reviewer.md
+            budget: review
+            input: pr
+          spec_critic:
+            provider: claude
+            model: claude-sonnet-5-5
+            prompt: spec-critic.md
+            budget: critique
+        """;
+
+    private const string Budgets = """
+        rate_limits:
+          stage_runs_per_day: 1000
+          auto_merges_per_day: 5
+          wip_in_dev: 5
+          wip_refining: 3
+          retry_after_minutes: 30
+          tick_parallel: 4
+          chat_turns_per_day: 500
+        per_ticket_usd: 100
+        monthly_usd: 1000
+        circuit_breakers:
+          stage_failure_rate_1h: 0.2
+        """;
+
+    private static ModelsConfig M() => ModelsConfig.Parse(Models);
+
+    private static BudgetsConfig B() => BudgetsConfig.Parse(Budgets);
+
+    private static JsonObject Run(double hoursAgo, string model, string stage = "developer", long tokensIn = 0, long tokensOut = 0,
+        string? fallbackFrom = null, string? error = null, string outcome = "done", double? cost = null)
+    {
+        var e = new JsonObject
+        {
+            ["ts"] = Now.AddHours(-hoursAgo).ToString("o"),
+            ["stage"] = stage,
+            ["model"] = model,
+            ["family"] = model.Split('/')[0],
+            ["outcome"] = outcome,
+            ["tokens_in"] = tokensIn,
+            ["tokens_out"] = tokensOut,
+        };
+        if (fallbackFrom is not null)
+        {
+            e["fallback_from"] = fallbackFrom;
+        }
+
+        if (error is not null)
+        {
+            e["error"] = error;
+        }
+
+        if (cost is not null)
+        {
+            e["cost_usd"] = cost;
+        }
+
+        return e;
+    }
+
+    private static ProviderRow P(ModelsLimitsView v, string name) => v.Providers.Single(p => p.Name == name);
+
+    [Fact]
+    public void Every_provider_shows_its_model_share_fallbacks_and_the_roles_that_may_run_on_it()
+    {
+        var v = ModelsLimits.Build(M(), B(), [], Now);
+
+        Assert.Equal(["claude", "codex", "qwen"], v.Providers.Select(p => p.Name));
+        var claude = P(v, "claude");
+        Assert.Equal("claude-code", claude.Provider);
+        Assert.Equal("claude-opus-5-5", claude.Model);
+        Assert.Equal(["developer", "reviewer", "spec_critic (claude-sonnet-5-5)"], claude.Roles);
+        Assert.Equal(["developer", "reviewer"], P(v, "codex").Roles);
+        Assert.Equal(["qwen", "claude"], P(v, "codex").Fallback);
+        Assert.Equal(0.5, P(v, "qwen").Share);
+    }
+
+    [Fact]
+    public void Tokens_count_the_last_seven_days_per_provider_and_their_share_of_all()
+    {
+        var events = new[]
+        {
+            Run(1, "claude-code/claude-opus-5-5", tokensIn: 600, tokensOut: 150),
+            Run(30, "openai-codex/gpt-6.2-sol", tokensIn: 200, tokensOut: 50),
+            Run(24 * 8, "claude-code/claude-opus-5-5", tokensIn: 1_000_000), // older than the window
+        };
+
+        var v = ModelsLimits.Build(M(), B(), events, Now);
+
+        Assert.Equal(750, P(v, "claude").Tokens7d);
+        Assert.Equal(250, P(v, "codex").Tokens7d);
+        Assert.Equal(75.0, P(v, "claude").LoadPct);
+        Assert.Equal(25.0, P(v, "codex").LoadPct);
+        Assert.Equal(0, P(v, "qwen").Tokens7d);
+        Assert.Equal(0, P(v, "qwen").LoadPct);
+    }
+
+    [Fact]
+    public void Runs_today_count_from_midnight_utc()
+    {
+        var events = new[]
+        {
+            Run(1, "claude-code/claude-opus-5-5"),
+            Run(11, "claude-code/claude-opus-5-5"),
+            Run(13, "claude-code/claude-opus-5-5"), // yesterday
+        };
+
+        Assert.Equal(2, P(ModelsLimits.Build(M(), B(), events, Now), "claude").RunsToday);
+    }
+
+    [Fact]
+    public void A_fallback_marks_the_provider_it_left_as_hitting_its_limit()
+    {
+        var events = new[] { Run(2, "claude-code/claude-opus-5-5", fallbackFrom: "openai-codex") };
+
+        var v = ModelsLimits.Build(M(), B(), events, Now);
+
+        Assert.Equal(Now.AddHours(-2), P(v, "codex").LastLimitHit);
+        Assert.True(P(v, "codex").LimitHitRecently);
+        Assert.Null(P(v, "claude").LastLimitHit);
+    }
+
+    [Fact]
+    public void A_run_that_failed_on_its_own_usage_limit_is_a_limit_hit_and_an_old_one_is_not_recent()
+    {
+        var events = new[]
+        {
+            Run(10, "qwen-token-plan-individual/qwen4-max", outcome: "failed", error: "pi's provider stopped with error: usage limit reached"),
+            Run(9, "qwen-token-plan-individual/qwen4-max", outcome: "failed", error: "a test failed"),
+        };
+
+        var qwen = P(ModelsLimits.Build(M(), B(), events, Now), "qwen");
+
+        Assert.Equal(Now.AddHours(-10), qwen.LastLimitHit);
+        Assert.False(qwen.LimitHitRecently);
+    }
+
+    [Fact]
+    public void Limits_come_from_budgets_yml_with_what_today_and_this_month_used()
+    {
+        var events = new[]
+        {
+            Run(1, "claude-code/claude-opus-5-5", cost: 1.25),
+            Run(2, "claude-code/claude-sonnet-5-5", stage: "issue_chat", cost: 0.5),
+            Run(24 * 3, "claude-code/claude-opus-5-5", cost: 2), // this month, not today
+        };
+
+        var limits = ModelsLimits.Build(M(), B(), events, Now).Limits.ToDictionary(l => l.Key);
+
+        Assert.Equal(1000, limits["rate_limits.stage_runs_per_day"].Limit);
+        Assert.Equal(2, limits["rate_limits.stage_runs_per_day"].Used);
+        Assert.Equal(500, limits["rate_limits.chat_turns_per_day"].Limit);
+        Assert.Equal(1, limits["rate_limits.chat_turns_per_day"].Used);
+        Assert.Equal(0, limits["rate_limits.auto_merges_per_day"].Used);
+        Assert.Equal(1000, limits["monthly_usd"].Limit);
+        Assert.Equal(3.75, limits["monthly_usd"].Used);
+        Assert.Equal(4, limits["rate_limits.tick_parallel"].Limit);
+        Assert.Null(limits["rate_limits.tick_parallel"].Used);
+        Assert.Equal(20, limits["circuit_breakers.stage_failure_rate_1h"].Limit);
+        Assert.Equal(30, limits["rate_limits.retry_after_minutes"].Limit);
+    }
+
+    [Fact]
+    public void A_run_without_a_family_counts_under_the_provider_before_the_slash_of_its_model()
+    {
+        var e = Run(1, "openai-codex/gpt-6.2-sol", tokensIn: 10);
+        e.Remove("family");
+
+        var codex = P(ModelsLimits.Build(M(), B(), [e], Now), "codex");
+
+        Assert.Equal(10, codex.Tokens7d);
+        Assert.Equal(1, codex.RunsToday);
+    }
+}
