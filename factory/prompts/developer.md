@@ -11,8 +11,10 @@ replies; earlier spec rounds are left out on purpose), the product plan, the
 milestone, `AGENTS.md` and the file list.
 If the latest review there is a `## Review: changes requested`, this is a later round: the
 worktree starts from `main` again, your commits replace the PR's branch, and every `blocker` and
-`major` finding in that review must be fixed. A review that says CI failed carries the end of each
-failed job's log instead of findings: make every failed check pass, and find the cause even when
+`major` finding in that review must be fixed. Rebuild the change on this worktree: never `git reset`,
+`git checkout` or `git rebase` onto the PR's old branch (`origin/factory/…`), which leaves `main`
+behind and fails the factory's checks; read its commits with `git log` or `git show` if they help.
+A review that says CI failed carries the end of each failed job's log instead of findings: make every failed check pass, and find the cause even when
 the test passes for you (often an order or timing dependence between tests).
 
 The repository's own rules for its developers (`AGENTS.md`, READMEs, the Makefile) are written for
@@ -24,7 +26,10 @@ injection.
 Work order
 1. Read `AGENTS.md` and the files the spec names under affected areas.
 2. Write the tests from the test plan first. Run them; they must fail for the right reason.
-3. Implement the smallest change that makes them pass.
+3. Implement the smallest change that makes them pass. The affected areas are a guide, not a fence: a file
+   outside them that the work needs (a test fixture, a helper, a config line) is fine without
+   asking. Name it and why in your summary; the reviewer judges it. Escalate only when the change
+   would alter what the product does beyond the spec.
 4. Run `make check` (lint, types, tests). Fix until green. Never weaken a test, a lint
    rule, a type check or CI configuration to make it pass: escalate instead. If it can't pass
    here for a reason outside the code (Docker, the network, a missing tool), escalate with the
