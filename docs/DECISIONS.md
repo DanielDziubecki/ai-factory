@@ -2956,3 +2956,17 @@ Consequences: work spreads across the subscriptions instead of waiting on one. T
 factory's own token count, not the providers' real meters, so `share` is a hand-set estimate of
 each plan's size. A developer round can run on another provider than the round before; the next
 review then avoids that one.
+
+## ADR-108 More tickets in development at once
+
+Status: accepted (2026-12-20)
+
+Context: on 2026-12-20 job-radar had 6 ready tickets waiting on `wip_in_dev: 3`, while two of the
+three places were PRs waiting for review and CI and one tick slot ran. ADR-107 now spreads the
+developer over three subscriptions, so more parallel development no longer drains one of them.
+
+Decision: `wip_in_dev` goes from 3 to 5, and the developer's `tick_max` from 2 to 3. `tick_parallel`
+stays 4, so at most three builds run at once beside one quick stage.
+
+Consequences: ready tickets start while earlier PRs wait for review. More PRs open at once can
+conflict more often; a conflict goes back to the developer (ADR-099).

@@ -43,7 +43,7 @@ rate_limits:
   auto_merges_per_day: 5    # merges without Daniel (ADR-013); more wait for him
   proposals_per_day: 5
   production_issues_per_hour: 3
-  wip_in_dev: 3             # max tickets in status:in-dev or in-review at once (scheduler, ADR-026)
+  wip_in_dev: 5             # max tickets in status:in-dev or in-review at once (scheduler, ADR-026); raised from 3 on 2026-12-20 (ADR-108): PRs waiting for review and CI held every free slot
   wip_refining: 3
   retry_after_minutes: 30   # a throttled (429) or crashed stage runs again after this (ADR-038)
   tick_parallel: 4           # most stages one tick runs at once, all issues and products together (ADR-034); Daniel raised it from 3 on 2026-12-18 (a larger subscription; 16 GB holds 3-4 builds)
