@@ -38,7 +38,7 @@ public sealed record StageResult(StageOutcome Outcome, JsonObject? Output, int A
 /// started, which choose the role's conditional skills (ADR-028).
 /// </summary>
 public sealed record StageRequest(string Role, ProductRegistration Product, int Issue, IReadOnlyList<StageInput> Inputs, string? WorkingDirectory = null,
-    IReadOnlyCollection<string>? Labels = null, string? Title = null);
+    IReadOnlyCollection<string>? Labels = null, string? Title = null, string? Avoid = null);
 
 /// <summary>
 /// Runs one stage: prompt, model, validation, one retry, event, trace. Generic: the role's
@@ -54,8 +54,8 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
     public async Task<StageResult> RunAsync(StageRequest request, CancellationToken cancellationToken)
     {
         var (role, provider, model) = models.Resolve(request.Role);
-        var configured = provider;   // its fallbacks, in order (ADR-100)
         var tried = new HashSet<string>(StringComparer.Ordinal);
+        List<string> fallbacks = [.. provider.Fallback];
         var timeout = budgets.Timeout(role.Budget);
         var common = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, "_common.md"), cancellationToken);
         var rolePrompt = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, role.Prompt), cancellationToken);
@@ -79,6 +79,27 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
         stage?.SetTag("langfuse.trace.metadata.job_id", record.JobId);
         stage?.SetTag("langfuse.trace.metadata.started_by", record.StartedBy);
         var traceId = stage?.TraceId.ToString();
+
+        // ADR-107: a role with a pool runs on its least loaded provider the sandbox lists; the rest of the pool
+        // comes before the provider's own fallbacks when that one hits its limit
+        if (role.Pool.Count > 0)
+        {
+            var order = ProviderBalance.Order(models, role.Pool, new Notify.EventReader(events.Path).All(), _clock.GetUtcNow(), request.Avoid);
+            foreach (var (name, index) in order.Select((n, i) => (n, i)))
+            {
+                var (_, candidate, candidateModel) = models.Resolve(request.Role, name);
+                if (PiArguments.Listed(await runner.ListModelsAsync(request.Product.Sandbox, PiArguments.ListModels(models.Harness, candidate), cancellationToken), candidateModel))
+                {
+                    (provider, model) = (candidate, candidateModel);
+                    tried.Add(name);
+                    fallbacks = [.. order.Skip(index + 1).Concat(candidate.Fallback).Distinct(StringComparer.Ordinal)];
+                    Console.Error.WriteLine($"{request.Role}: runs on {name} ({model}), the least loaded of its pool (ADR-107)");
+                    break;
+                }
+
+                Console.Error.WriteLine($"{request.Role}: {candidateModel} isn't listed in sandbox {request.Product.Sandbox}; skipped");
+            }
+        }
 
         var listArguments = PiArguments.ListModels(models.Harness, provider);
         var listed = await runner.ListModelsAsync(request.Product.Sandbox, listArguments, cancellationToken);
@@ -157,11 +178,11 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
                 var reason = $"pi's provider stopped with {pi.StopReason}: {Tail(SecretMasker.Mask(pi.ErrorMessage ?? "no error message"))}";
                 // ADR-085, ADR-100: its usage limit, and fallbacks in models.yml: the same attempt again on the next one
                 // the sandbox lists (one without a login isn't), each tried once
-                if (Tick.IsThrottledError(reason) && configured.Fallback.FirstOrDefault(f => !tried.Contains(f)) is not null)
+                if (Tick.IsThrottledError(reason) && fallbacks.FirstOrDefault(f => !tried.Contains(f)) is not null)
                 {
-                    var from = record.FallbackFrom ?? configured.Provider;
+                    var from = record.FallbackFrom ?? provider.Provider;
                     string? next = null;
-                    foreach (var name in configured.Fallback.Where(f => !tried.Contains(f)))
+                    foreach (var name in fallbacks.Where(f => !tried.Contains(f)))
                     {
                         tried.Add(name);
                         var candidate = models.Providers[name];
