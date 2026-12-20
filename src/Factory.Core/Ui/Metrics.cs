@@ -21,9 +21,23 @@ public sealed record RoleSpend(string Role, int Runs, double Hours, long Tokens,
 /// </summary>
 public sealed record LoopStat(string Author, string Critic, int Issues, double? MedianRounds, double? P90Rounds, double? FirstPass, double? EndedWithYou);
 
+/// <summary>
+/// What a ticket closed in a window took (ADR-114): its stage runs' tokens (in, cache included, plus out),
+/// the wall clock from its first event to its merge, and the agents' busy time in that span; each as a mean
+/// and a median over <see cref="Tickets"/> tickets. Null with no ticket closed.
+/// </summary>
+public sealed record ClosedTicketCost(int Tickets, double? MeanTokens, double? MedianTokens, double? MeanHours, double? MedianHours,
+    double? MeanBusyHours, double? MedianBusyHours)
+{
+    public static readonly ClosedTicketCost None = new(0, null, null, null, null, null, null);
+}
+
 /// <summary>One scope's numbers (a product, or the whole factory) over one window.</summary>
 public sealed record MetricsWindow(DateTimeOffset From, DateTimeOffset To, IReadOnlyList<Metric> Numbers, IReadOnlyList<RerunCause> Reruns)
 {
+    /// <summary>The average closed ticket's tokens and time (ADR-114).</summary>
+    public ClosedTicketCost Closed { get; init; } = ClosedTicketCost.None;
+
     /// <summary>Every role's runs in the window, the longest first (ADR-095).</summary>
     public IReadOnlyList<RoleSpend> Roles { get; init; } = [];
 
@@ -144,9 +158,7 @@ public static class Metrics
             runs.Count, "Runs of a stage on an issue after its first run of that stage, and their share of the window's cost; the causes are below.", Share(againCost, allCost)));
 
         // 3. cost and time per ticket that merged in the window
-        var merged = byIssue.Where(kv => kv.Value.Any(e => In(e) && e["to_status"]?.ToString() == "merged"))
-            .Select(kv => (kv.Key, Events: kv.Value, MergedAt: Spend.Ts(kv.Value.First(e => In(e) && e["to_status"]?.ToString() == "merged"))!.Value))
-            .ToList();
+        var merged = Merged(byIssue, In);
         var costs = merged.Select(m => m.Events.Where(e => Spend.Ts(e) <= m.MergedAt).Sum(Cost)).ToList();
         var leads = merged.Select(m => (m.MergedAt - Spend.Ts(m.Events[0])!.Value).TotalHours).ToList();
         var work = merged.Select(m => m.Events.Where(e => Spend.Ts(e) <= m.MergedAt).Sum(e => Ms(e)) / 3_600_000d).ToList();
@@ -176,8 +188,56 @@ public static class Metrics
         numbers.Add(new("failed_runs", "Failed runs", Percent(failed, runs.Count), runs.Count,
             "Of the window's stage runs, the share that crashed, failed or gave no valid output.", Share(failed, runs.Count)));
 
-        return new MetricsWindow(from, to, numbers, reruns) { Roles = Roles(events, In), Loops = Loops(byIssue, In, to) };
+        return new MetricsWindow(from, to, numbers, reruns) { Roles = Roles(events, In), Loops = Loops(byIssue, In, to), Closed = Closed(merged) };
     }
+
+    /// <summary>The issues merged in the window: each issue's events in time order, and its first move to merged in the window.</summary>
+    private static List<(string Key, List<JsonObject> Events, DateTimeOffset MergedAt)> Merged(Dictionary<string, List<JsonObject>> byIssue, Func<JsonObject, bool> inWindow) =>
+        [.. byIssue.Where(kv => kv.Value.Any(e => inWindow(e) && e["to_status"]?.ToString() == "merged"))
+            .Select(kv => (kv.Key, kv.Value, Spend.Ts(kv.Value.First(e => inWindow(e) && e["to_status"]?.ToString() == "merged"))!.Value))];
+
+    /// <summary>
+    /// What a ticket closed in [from, to) took (ADR-114), from the events alone: a closed ticket is an issue
+    /// with a move to merged in the window. Its tokens are tokens_in (which holds the cache reads and writes)
+    /// plus tokens_out of every stage run on it, chats left out, up to its first such move; its time is the
+    /// wall clock from its first event to that move; its busy time the stage runs' durations in that span.
+    /// Each repo's issue is its own ticket.
+    /// </summary>
+    public static ClosedTicketCost ClosedTickets(IReadOnlyList<JsonObject> events, DateTimeOffset from, DateTimeOffset to)
+    {
+        ArgumentNullException.ThrowIfNull(events);
+        bool In(JsonObject e) => Spend.Ts(e) is { } t && t >= from && t < to;
+        var byIssue = events.Where(e => IssueOf(e) is > 0 && Spend.Ts(e) is not null).OrderBy(e => Spend.Ts(e))
+            .GroupBy(Key).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
+        return Closed(Merged(byIssue, In));
+    }
+
+    private static ClosedTicketCost Closed(List<(string Key, List<JsonObject> Events, DateTimeOffset MergedAt)> merged)
+    {
+        if (merged.Count == 0)
+        {
+            return ClosedTicketCost.None;
+        }
+
+        var tokens = new List<double>();
+        var hours = new List<double>();
+        var busy = new List<double>();
+        foreach (var (_, list, at) in merged)
+        {
+            var runs = list.Where(e => Spend.Ts(e) <= at && IsRun(e)).ToList();
+            tokens.Add(runs.Sum(Tokens));
+            hours.Add((at - Spend.Ts(list[0])!.Value).TotalHours);
+            busy.Add(runs.Sum(RunMs) / 3_600_000d);
+        }
+
+        return new ClosedTicketCost(merged.Count, Math.Round(tokens.Average()), Median(tokens),
+            Math.Round(hours.Average(), 2), Rounded(Median(hours)), Math.Round(busy.Average(), 2), Rounded(Median(busy)));
+    }
+
+    private static double? Rounded(double? v) => v is { } x ? Math.Round(x, 2) : null;
+
+    /// <summary>A stage run's duration: a crash records one without a model, so <see cref="Ms"/> would miss it.</summary>
+    private static double RunMs(JsonObject e) => e["duration_ms"] is JsonValue v && v.TryGetValue<long>(out var ms) ? ms : 0;
 
     /// <summary>
     /// Runs of a stage on an issue after its first run of that stage, each named by the last thing that
@@ -383,6 +443,8 @@ public static class Metrics
                 }
             }
 
+            s.Append(CultureInfo.InvariantCulture, $"  Per closed ticket: {ClosedLine(scope.Now.Closed)}; before: {ClosedLine(scope.Before.Closed)}\n");
+            s.Append("      Tokens of its stage runs and the time from its first event to its merge, for the issues merged in the window (ADR-114).\n");
             for (var i = 0; i < scope.Now.Numbers.Count; i++)
             {
                 var now = scope.Now.Numbers[i];
@@ -419,6 +481,23 @@ public static class Metrics
 
         return s.ToString();
     }
+
+    /// <summary>One line for a window's closed tickets: means with their medians, and how many tickets.</summary>
+    public static string ClosedLine(ClosedTicketCost c)
+    {
+        ArgumentNullException.ThrowIfNull(c);
+        return c.Tickets == 0
+            ? "none closed (n=0)"
+            : $"avg {TokenCount(c.MeanTokens)} tokens (median {TokenCount(c.MedianTokens)}) · avg {Hours(c.MeanHours)} (median {Hours(c.MedianHours)}), agents busy avg {Hours(c.MeanBusyHours)} (median {Hours(c.MedianBusyHours)}) · n={Num(c.Tickets)}";
+    }
+
+    private static string TokenCount(double? t) => t switch
+    {
+        null => "–",
+        >= 1e6 => (t.Value / 1e6).ToString("0.0", CultureInfo.InvariantCulture) + "M",
+        >= 1e3 => (t.Value / 1e3).ToString("0", CultureInfo.InvariantCulture) + "k",
+        _ => t.Value.ToString("0", CultureInfo.InvariantCulture),
+    };
 
     private static string Day(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
 
