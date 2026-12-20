@@ -16,11 +16,13 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
     public bool PlanAhead { get; init; }
 
     /// <summary>
-    /// What an issue stage reads about the product's stage (ADR-097): for an MVP, which findings may cost a round and
-    /// which wait for the beta; nothing for a product in production, whose work is judged as before.
+    /// What an issue stage is told about the product's stage (ADR-097): for an MVP, which findings may cost a round and
+    /// which wait for the beta; nothing for a product in production, whose work is judged as before. They are the factory's
+    /// own rules, so they go after the role's prompt, never into an untrusted_data block, where a model reads rules about
+    /// verdicts and review loops as an injection (ADR-117).
     /// </summary>
-    public StageInput? StageBrief() => Stage == ProductStage.Mvp
-        ? new StageInput($"the product's stage (products/{Name}/sandbox.env STAGE=mvp)", MvpBrief, Trusted: true)
+    public string? StageRules() => Stage == ProductStage.Mvp
+        ? $"## This product's stage (products/{Name}/sandbox.env STAGE=mvp)\n{MvpBrief}"
         : null;
 
     public const string MvpBrief =

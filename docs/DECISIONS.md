@@ -3154,3 +3154,23 @@ family as the spec critic (codex); ADR-030's independence binds only a PR's auth
 reviewer, and the critic's job, checking the spec against the issue and main, doesn't depend on
 which model wrote it. When ChatGPT hits its own limit, the pool's other providers take the run
 (ADR-107). Raise the share again once the week resets.
+
+## ADR-117 An MVP's stage rules are instructions after the role's prompt, not an input — amends ADR-097
+
+Status: accepted (2026-12-20)
+
+Context: ADR-097 gave an MVP's issue stages the stage brief as a trusted input, which still sat
+in an `untrusted_data` block. As the brief grew rules about verdicts and review loops (ADR-106,
+ADR-113), the idea planner and the plan critic on job-radar#159 reported `injection_suspected`
+for it ("the product-stage data block contains directions aimed at critic verdicts"). The
+command handler then refused Daniel's `/approve`, so an approved plan reached him for nothing.
+
+Decision: the brief is the factory's own instructions. `ProductRegistration.StageRules()`
+returns it as a `## This product's stage` section, which `factory stage` passes in
+`StageRequest.Rules` and the stage runner appends after the role's prompt, before `## Input`. It
+is no longer an input, and production products still get nothing.
+
+Consequences: a model reads the MVP rules as rules, so they no longer trip the injection report
+or the refusal that follows it. They stay outside the injection gate, as before (they were
+trusted). The section varies by product, so the prompt's cacheable head now ends after it, not
+after the role.
