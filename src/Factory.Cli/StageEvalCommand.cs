@@ -14,6 +14,7 @@ namespace Factory.Cli;
 /// verdict (pass^k). A case that wants changes but got an approve is MISSED: a bad spec or PR let
 /// through. Events go to the evals' own log, so the runs count against no factory limit and move no
 /// issue. Only roles whose tools only read. Exit 0 when every case passed.
+/// The role gets the product's stage rules as the tick gives them (ADR-117, ADR-124), so an MVP's key judges the MVP's rules.
 ///
 /// With --capture it prints one case, as a JSONL line, from a real run's file in
 /// ~/.local/state/factory/runs/: the inputs that run got, and the commit, verdicts and reason given.
@@ -62,7 +63,7 @@ public static class StageEvalCommand
             var runs = new List<StageEvalRun>();
             for (var i = 0; i < k; i++)
             {
-                var result = await stages.RunAsync(new StageRequest(role, product, c.Issue, c.Inputs, EvalCheckout.Worktree(product)), cancellationToken);
+                var result = await stages.RunAsync(new StageRequest(role, product, c.Issue, c.Inputs, EvalCheckout.Worktree(product), Rules: product.StageRules()), cancellationToken);
                 runs.Add(new(StageEvalScore.VerdictOf(result.Output), result.Output));
             }
 

@@ -18,4 +18,16 @@ public sealed class MvpBriefTests
         Assert.Contains("never copy them into a spec, plan or PR", brief, StringComparison.Ordinal);
         Assert.Null(new ProductRegistration("shop", ["o/shop"]).StageRules());   // production judges as before
     }
+
+    [Fact]
+    public void An_mvp_blocks_only_security_or_data_findings_its_real_use_reaches_and_still_blocks_a_secret_a_normal_run_leaks()
+    {
+        // ADR-124: hard links outside Linux or a wrong manual rollback step cost rounds on a one-user MVP on Linux
+        var brief = new ProductRegistration("shop", ["o/shop"]) { Stage = ProductStage.Mvp }.StageRules()!;
+
+        Assert.Contains("only when it happens on the main path, on the product's real platform", brief, StringComparison.Ordinal);
+        Assert.Contains("unusual precondition (another OS, a crafted or aliased path or link", brief, StringComparison.Ordinal);
+        Assert.Contains("is `minor`, with the precondition named, for the beta", brief, StringComparison.Ordinal);
+        Assert.Contains("A secret that a normal run prints, logs or sends stays a `blocker`", brief, StringComparison.Ordinal);
+    }
 }
