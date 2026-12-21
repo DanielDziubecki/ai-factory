@@ -49,6 +49,10 @@ t_cmd_body_on_stdin() { grep -q '"\$BODY" | dotnet run --no-build' "$CMD_WF" && 
 check "factory-commands passes the comment on stdin and names the repo" t_cmd_body_on_stdin
 t_build_retry() { for f in "$CMD_WF" "$ROOT/templates/product-repo/.github/workflows/factory-tick.yml"; do grep -q 'for i in 1 2 3; do dotnet build src/Factory.Cli -v q && break' "$f" && grep -q 'dotnet run --no-build' "$f" || return 1; done; }
 check "factory-commands and factory-tick build with retries before they run (ADR-126)" t_build_retry
+# One `dotnet run` per workflow and no escaped pipe: a merged edit once left two commands glued
+# on one line, `-- \| dotnet run ...`, which passes "|" to the CLI as an argument.
+t_one_run() { for f in "$CMD_WF" "$ROOT/templates/product-repo/.github/workflows/factory-tick.yml"; do [ "$(grep -c "dotnet run" "$f")" = 1 ] && ! grep -q '\\|' "$f" || return 1; done; }
+check "factory-commands and factory-tick run the CLI once, with no glued second command" t_one_run
 
 TICK_WF="$ROOT/templates/product-repo/.github/workflows/factory-tick.yml"
 t_tick_triggers() {
