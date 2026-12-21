@@ -1971,7 +1971,7 @@ Decision:
   when he wants the full flow. *Superseded by ADR-071: they open as `status:proposed`.*
 - **Commands from comments wait.** The repo has no `factory-commands` workflow or runner (the
   template's are for product repos), so `/answer` and the rest go through the panel's chat (ADR-054),
-  which calls the same handler. Adding the workflow is its own decision.
+  which calls the same handler. Adding the workflow is its own decision. *Taken by ADR-128: the repo runs the template's `factory-commands.yml`.*
 
 Consequences: the factory can improve its own code with its own pipeline while the things that
 judge it (prompts, schemas, config, evals, CI, sandbox registrations) change only by Daniel's hand.
