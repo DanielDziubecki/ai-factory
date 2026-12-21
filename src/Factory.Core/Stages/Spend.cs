@@ -78,7 +78,8 @@ public static class Spend
                 && (e["outcome"]?.ToString() == Tick.Crashed
                     || (e["model"] is JsonValue && e["outcome"]?.ToString() is { } outcome && outcome != "budget_exceeded")))
             .ToList();
-        var failures = runs.Where(e => e["outcome"]?.ToString() is Tick.Crashed or Tick.FailedRun)
+        // ADR-127: a run a provider's usage limit stopped retries by itself after the pause: it isn't a failure
+        var failures = runs.Where(e => e["outcome"]?.ToString() is Tick.Crashed or Tick.FailedRun && !Tick.IsThrottled(e))
             .Select((e, i) => IssueOf(e) is { } issue ? $"{e["repo"]}#{issue}" : $"run {i}")   // a failure with no issue counts alone
             .Distinct(StringComparer.Ordinal)
             .Count();
