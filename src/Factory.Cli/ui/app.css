@@ -557,6 +557,9 @@ details[open] > summary::before { transform: rotate(45deg); }
 .ml-name { font-size: var(--font-size-title); }
 .ml-load .bar { margin-top: var(--space-xs); }
 .ml-load-top { display: flex; align-items: baseline; gap: var(--space-sm); flex-wrap: wrap; }
+.ml-wait { display: flex; align-items: baseline; gap: var(--space-xs); flex-wrap: wrap; margin-top: var(--space-xs); }
+.ml-wait .m-kpi-label { margin-right: var(--space-xs); }
+.ml-wait.hot strong { color: var(--bad); }
 .ml-sub { margin-top: var(--space-xs); }
 .ml-qs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-sm); }
 .ml-q { border-top: 1px solid var(--line); padding-top: var(--space-xs); }
