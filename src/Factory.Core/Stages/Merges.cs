@@ -48,6 +48,7 @@ public sealed partial class MergeWatch(IGh gh, TransitionRules rules, EventLog e
 {
     public const string Merged = "merged";
     public const string On = "pr_merged";
+    public const string NeedsHumanLabel = IssueStage.AttentionLabel;
 
     /// <summary>The newest merged PRs it looks at; older ones were seen by earlier ticks.</summary>
     public const int Recent = 50;
@@ -78,7 +79,7 @@ public sealed partial class MergeWatch(IGh gh, TransitionRules rules, EventLog e
                 continue;   // not the factory's PR, or a stage runs on its issue: the next round sees it
             }
 
-            var statuses = await StatusesAsync(repo, issue, cancellationToken);
+            var (statuses, attention) = await StatusesAsync(repo, issue, cancellationToken);
             if (statuses is not [var from] || !rules.Check(from, Merged, TransitionRules.SystemActor, On).Allowed)
             {
                 continue;   // already merged, moved by a human, or not one status: not the tick's
@@ -86,7 +87,7 @@ public sealed partial class MergeWatch(IGh gh, TransitionRules rules, EventLog e
 
             if (apply)
             {
-                await MoveAsync(repo, issue, pr.Number, from, cancellationToken);
+                await MoveAsync(repo, issue, pr.Number, from, attention, cancellationToken);
             }
 
             steps.Add(new(pr.Number, issue, from, $"PR #{Num(pr.Number)} was merged: status:{from} → status:{Merged}"));
@@ -95,19 +96,20 @@ public sealed partial class MergeWatch(IGh gh, TransitionRules rules, EventLog e
         return steps;
     }
 
-    private async Task<IReadOnlyList<string>> StatusesAsync(string repo, int issue, CancellationToken cancellationToken)
+    // the issue's statuses, and whether it still asks for Daniel's attention
+    private async Task<(IReadOnlyList<string> Statuses, bool Attention)> StatusesAsync(string repo, int issue, CancellationToken cancellationToken)
     {
         var view = await gh.RunAsync(repo, ["issue", "view", Num(issue), "--repo", repo, "--json", "labels"], null, cancellationToken);
         if (view.ExitCode != 0)
         {
-            return [];   // no such issue (a branch named by hand): nothing to move
+            return ([], false);   // no such issue (a branch named by hand): nothing to move
         }
 
         try
         {
             using var doc = JsonDocument.Parse(view.Stdout);
-            return new OpenIssue(issue, doc.RootElement.GetProperty("labels").EnumerateArray()
-                .Select(l => l.GetProperty("name").GetString() ?? "").ToList()).Statuses;
+            var labels = doc.RootElement.GetProperty("labels").EnumerateArray().Select(l => l.GetProperty("name").GetString() ?? "").ToList();
+            return (new OpenIssue(issue, labels).Statuses, labels.Contains(NeedsHumanLabel));
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
         {
@@ -115,10 +117,15 @@ public sealed partial class MergeWatch(IGh gh, TransitionRules rules, EventLog e
         }
     }
 
-    private async Task MoveAsync(string repo, int issue, int pr, string from, CancellationToken cancellationToken)
+    private async Task MoveAsync(string repo, int issue, int pr, string from, bool attention, CancellationToken cancellationToken)
     {
-        var edit = await gh.RunAsync(repo,
-            ["issue", "edit", Num(issue), "--repo", repo, "--remove-label", "status:" + from, "--add-label", "status:" + Merged], null, cancellationToken);
+        List<string> args = ["issue", "edit", Num(issue), "--repo", repo, "--remove-label", "status:" + from, "--add-label", "status:" + Merged];
+        if (attention)
+        {
+            args.AddRange(["--remove-label", NeedsHumanLabel]);   // ADR-125: the merge answered what Daniel was asked
+        }
+
+        var edit = await gh.RunAsync(repo, args, null, cancellationToken);
         if (edit.ExitCode != 0)
         {
             throw new InvalidOperationException($"gh issue edit failed for #{Num(issue)}: {SecretMasker.Mask(edit.Stderr.Trim())}");
