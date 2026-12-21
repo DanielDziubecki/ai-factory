@@ -70,8 +70,12 @@ public static class Metrics
         Tick.Crashed, Tick.FailedRun, IssueStage.NoOutputOutcome,
     };
 
+    /// <summary>
+    /// Each scope's numbers for the last <paramref name="days"/> days and the days before; with <paramref name="since"/>, for
+    /// [since, now) and a window as long before it, to see whether a change to the factory helped (ADR-134).
+    /// </summary>
     public static IReadOnlyList<MetricsScope> Build(IReadOnlyList<JsonObject> events, IReadOnlyList<(string Product, string Repo)> products,
-        IReadOnlyList<FollowUp> followUps, DateTimeOffset now, int days)
+        IReadOnlyList<FollowUp> followUps, DateTimeOffset now, int days, DateTimeOffset? since = null)
     {
         ArgumentNullException.ThrowIfNull(events);
         ArgumentNullException.ThrowIfNull(products);
@@ -81,7 +85,12 @@ public static class Metrics
             throw new ArgumentOutOfRangeException(nameof(days), "the window is at least one day");
         }
 
-        var span = TimeSpan.FromDays(days);
+        if (since is { } s0 && s0 >= now)
+        {
+            throw new ArgumentOutOfRangeException(nameof(since), "the split is before now");
+        }
+
+        var span = since is { } s ? now - s : TimeSpan.FromDays(days);
         var repos = products.Select(p => p.Repo).ToHashSet(StringComparer.Ordinal);
         var scopes = new List<MetricsScope>();
         if (products.Count > 1)
@@ -107,6 +116,24 @@ public static class Metrics
         return new MetricsScope(product, repo,
             Window(mine, follow, now - span, now),
             Window(mine, follow, now - span - span, now - span));
+    }
+
+    /// <summary>
+    /// When the factory first ran on a commit whose sha starts with <paramref name="shaPrefix"/> (at least 7 hex digits):
+    /// the time its events first name it as `factory_sha` (ADR-134). Null when no event does.
+    /// </summary>
+    public static DateTimeOffset? FirstRunOn(IEnumerable<JsonObject> events, string shaPrefix)
+    {
+        ArgumentNullException.ThrowIfNull(events);
+        ArgumentNullException.ThrowIfNull(shaPrefix);
+        var prefix = shaPrefix.Trim().ToLowerInvariant();
+        if (prefix.Length is < 7 or > 40 || !prefix.All(char.IsAsciiHexDigitLower))
+        {
+            throw new ArgumentException("a commit is 7 to 40 hex digits", nameof(shaPrefix));
+        }
+
+        return events.Where(e => e["factory_sha"]?.ToString() is { } sha && sha.StartsWith(prefix, StringComparison.Ordinal))
+            .Select(Spend.Ts).Where(t => t is not null).Min();
     }
 
     /// <summary>
@@ -196,6 +223,11 @@ public static class Metrics
         var failed = runs.Count(e => Failures.Contains(e["outcome"]?.ToString() ?? ""));
         numbers.Add(new("failed_runs", "Failed runs", Percent(failed, runs.Count), runs.Count,
             "Of the window's stage runs, the share that crashed, failed or gave no valid output.", Share(failed, runs.Count)));
+
+        // 7. answers the schema rejected (ADR-132): each one reran the whole stage, even when the run then ended well
+        var rejected = runs.Count(e => e["rejected"]?.ToString() is { Length: > 0 });
+        numbers.Add(new("rejected_answers", "Answers the schema rejected", Percent(rejected, runs.Count), runs.Count,
+            "Of the window's stage runs, the share whose first answer the schema rejected, so the stage ran again (ADR-132; recorded from 2026-12-21).", Share(rejected, runs.Count)));
 
         return new MetricsWindow(from, to, numbers, reruns) { Roles = Roles(events, In), Loops = Loops(byIssue, In, to), Closed = Closed(merged) };
     }
