@@ -668,6 +668,21 @@ gh variable set FACTORY_HUMANS --repo DanielDziubecki/job-radar --body '["Daniel
    factory-tick → **Run workflow**. Its log is the tick's output. GitHub turns schedules off after
    60 days without commits; running it by hand turns them back on.
 
+6. The factory's own repo takes commands too (ADR-128): its `.github/workflows/factory-commands.yml`
+   is the template's file. Register a runner on it the same way, with the token from
+   ai-factory → Settings → Actions → Runners → **New self-hosted runner**:
+
+```bash
+bash scripts/setup-runner.sh factory-self
+```
+
+   and set both variables (the repo's name isn't the product's):
+
+```bash
+gh variable set FACTORY_HUMANS --repo DanielDziubecki/ai-factory --body '["DanielDziubecki"]'
+gh variable set FACTORY_PRODUCT --repo DanielDziubecki/ai-factory --body factory-self
+```
+
 A command that moved a label wakes the tick at once (ADR-041): `factory command` starts
 `factory tick --apply --started-by command` in the background, with its output in
 `~/.local/state/factory/tick.log` like cron's. If a tick already runs, the new one does nothing
