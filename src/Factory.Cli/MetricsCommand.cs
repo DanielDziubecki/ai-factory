@@ -8,13 +8,15 @@ using Factory.Core.Ui;
 namespace Factory.Cli;
 
 /// <summary>
-/// factory metrics [--product NAME] [--days N] [--json] [--root DIR]
+/// factory metrics [--product NAME] [--days N | --since-commit SHA | --since TIME] [--json] [--root DIR]
 ///
 /// How well the factory turns issues into merged code (ADR-083), per product and for the whole
 /// factory, over the last N days (default 7) and the N days before: first-pass rates, why stages
 /// ran again, cost and time per merged ticket, how often Daniel was needed, work left after a merge
 /// and failed runs, and how much of the backlog is done (ADR-111). Reads the event log and the issues
-/// (titles for follow-ups, statuses and milestones for the backlog). Exit 0.
+/// (titles for follow-ups, statuses and milestones for the backlog). With --since-commit, the window starts when
+/// the factory first ran on that commit, and "before" is as long before it: did that change help (ADR-134)?
+/// --since takes the time itself (ISO 8601). Exit 0.
 /// </summary>
 public static class MetricsCommand
 {
@@ -44,8 +46,12 @@ public static class MetricsCommand
             backlog[p.MainRepo] = Backlog.Parse(list.Stdout);
         }
 
-        var scopes = Metrics.WithBacklog(Metrics.Build(new EventReader(FactoryState.EventsPath()).All(), [.. products.Select(p => (p.Name, p.MainRepo))],
-            followUps, DateTimeOffset.UtcNow, days), backlog);
+        var events = new EventReader(FactoryState.EventsPath()).All();
+        DateTimeOffset? since = o.TryGetValue("since-commit", out var sha)
+            ? Metrics.FirstRunOn(events, sha) ?? throw new InvalidOperationException($"no event names factory commit {sha}: the factory hasn't run on it yet")
+            : o.TryGetValue("since", out var at) ? DateTimeOffset.Parse(at, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal) : null;
+        var scopes = Metrics.WithBacklog(Metrics.Build(events, [.. products.Select(p => (p.Name, p.MainRepo))],
+            followUps, DateTimeOffset.UtcNow, days, since), backlog);
         Console.Write(o.ContainsKey("json") ? JsonSerializer.Serialize(scopes, Json) + "\n" : Metrics.Render(scopes));
         return 0;
     }
