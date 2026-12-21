@@ -93,8 +93,18 @@ public sealed partial class SchemaValidator
     [GeneratedRegex(@"^\S*: (properties|items|prefixItems|anyOf|oneOf|allOf|if|then|else|dependentSchemas|\$ref): ")]
     private static partial Regex ContainerError();
 
+    // ADR-130: an `if` that didn't hold only says its `then` doesn't apply. Its "errors" are no fault of the answer, and a
+    // retry note that lists them tells the model to add what the rule never asked for (an escalation, an open question).
+    private static bool IsCondition(EvaluationResults node) =>
+        node.EvaluationPath.ToString().Split('/').Contains("if", StringComparer.Ordinal);
+
     private static void Collect(EvaluationResults node, List<string> errors)
     {
+        if (IsCondition(node))
+        {
+            return;
+        }
+
         if (node.Errors is not null)
         {
             foreach (var (keyword, message) in node.Errors)
