@@ -169,13 +169,22 @@ public static class Metrics
 
         // 4. Daniel: escalations of the window's active issues, and how long they waited for him
         var active = byIssue.Where(kv => kv.Value.Any(e => In(e) && IsRun(e))).Select(kv => kv.Value).ToList();
-        var asked = active.Count(list => list.Any(e => In(e) && e["to_status"]?.ToString() == TransitionRules.NeedsHuman));
-        var asks = active.Sum(list => list.Count(e => In(e) && e["to_status"]?.ToString() == TransitionRules.NeedsHuman));
+        // a required plan or design sign-off is counted apart from every other move to needs-human (ADR-128)
+        bool Question(JsonObject e) => In(e) && IsNeedsHuman(e) && !IsRequiredApproval(e);
+        bool Approval(JsonObject e) => In(e) && IsRequiredApproval(e);
+        var asked = active.Count(list => list.Any(Question));
+        var asks = active.Sum(list => list.Count(Question));
+        var signed = active.Count(list => list.Any(Approval));
+        var requests = active.Sum(list => list.Count(Approval));
         var waits = byIssue.Values.SelectMany(list => Waits(list, from, to)).ToList();
         numbers.Add(new("needs_you", "Tickets that needed you", $"{Percent(asked, active.Count)} ({Num(asks)} questions)", active.Count,
-            "Of the issues a stage ran on in this window, the share that went to needs-human at least once.", Share(asked, active.Count)));
+            "Of the issues a stage ran on in this window, the share that went to needs-human at least once for anything but a required approval request (a plan or design sign-off, counted below).",
+            Share(asked, active.Count)));
+        numbers.Add(new("required_approvals", "Required approvals", $"{Percent(signed, active.Count)} ({Num(requests)} requests)", active.Count,
+            "Of the same issues, the share that stopped for a sign-off you give anyway: the plan critic approving a plan, or the UX designer finishing a design. Counted apart, never judged.",
+            Share(signed, active.Count)));
         numbers.Add(new("waited_for_you", "Waiting for you", $"median {Hours(Median(waits))}, p90 {Hours(P90(waits))}, total {Hours(waits.Sum())}", waits.Count,
-            "Each stay in needs-human or ready-to-merge that ended in this window, from the move there to the move out.", null, Median(waits), P90(waits)));
+            "Each stay in needs-human or ready-to-merge that ended in this window, from the move there to the move out; sign-off waits count too.", null, Median(waits), P90(waits)));
 
         // 5. work left after a merge
         var parents = followUps.Select(f => (f.Repo, f.Parent)).ToHashSet();
@@ -289,7 +298,8 @@ public static class Metrics
 
     /// <summary>
     /// The window's events that count against a number (ADR-084), for the judge to cite: the first
-    /// verdicts that weren't approve, the redone runs, the moves to needs-human, the failed runs.
+    /// verdicts that weren't approve, the redone runs, the moves to needs-human other than required
+    /// approval requests (ADR-128), the failed runs.
     /// Events in time order, per issue; a key with no such events gives none.
     /// </summary>
     public static IReadOnlyList<JsonObject> Against(IReadOnlyList<JsonObject> events, string key, DateTimeOffset from, DateTimeOffset to)
@@ -304,7 +314,7 @@ public static class Metrics
                 .OfType<JsonObject>()
                 .Where(e => In(e) && e["outcome"]?.ToString() != Tick.Approved)],
             "reruns" => [.. Redone(byIssue).Select(x => x.Run).Where(In)],
-            "needs_you" => [.. events.Where(e => In(e) && e["to_status"]?.ToString() == TransitionRules.NeedsHuman)],
+            "needs_you" => [.. events.Where(e => In(e) && IsNeedsHuman(e) && !IsRequiredApproval(e))],
             "failed_runs" => [.. events.Where(e => In(e) && IsRun(e) && Failures.Contains(e["outcome"]?.ToString() ?? ""))],
             _ => [],
         };
@@ -399,6 +409,29 @@ public static class Metrics
         }
 
         return e["model"] is JsonValue || e["outcome"]?.ToString() == Tick.Crashed;
+    }
+
+    private static bool IsNeedsHuman(JsonObject e) => e["to_status"]?.ToString() == TransitionRules.NeedsHuman;
+
+    /// <summary>
+    /// The plan or design waiting for Daniel's routine sign-off (ADR-128): exactly the transitions.yml moves
+    /// plan-review → needs-human by plan_critic on approve, and design → needs-human by ux_designer on done.
+    /// A move missing any of those fields is no approval request.
+    /// </summary>
+    public static bool IsRequiredApproval(JsonObject e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (!IsNeedsHuman(e))
+        {
+            return false;
+        }
+
+        var stage = e["stage"]?.ToString();
+        return (e["from_status"]?.ToString(), stage, e["outcome"]?.ToString()) switch
+        {
+            ("plan-review", "plan_critic", "approve") or ("design", "ux_designer", "done") => e["actor"]?.ToString() == stage,
+            _ => false,
+        };
     }
 
     /// <summary>A stage's verdict on the issue: the event it writes, without a model, naming its outcome.</summary>
