@@ -67,6 +67,9 @@ public sealed record StageEvent
     /// <summary>What `pi --version` printed in the product's sandbox (ADR-041).</summary>
     public string? PiVersion { get; init; }
 
+    /// <summary>The schema errors of the run's first rejected answer, when it had one (ADR-132): what the judge counts.</summary>
+    public string? Rejected { get; init; }
+
     /// <summary>A new id: a version 7 GUID, so ids sort by the time they were made.</summary>
     public static string NewId() => Guid.CreateVersion7().ToString("D");
 }

@@ -401,6 +401,7 @@ public sealed class StageTests : IDisposable
         Assert.Equal("owner/sample", e["repo"]!.GetValue<string>());
         Assert.Equal("claude-code/claude-opus-5-5", e["model"]!.GetValue<string>());
         Assert.Equal(1000, e["tokens_in"]!.GetValue<long>());
+        Assert.Null(e["rejected"]);   // ADR-132: nothing was rejected
     }
 
     [Fact]
@@ -416,6 +417,8 @@ public sealed class StageTests : IDisposable
         Assert.Contains("Your previous answer was rejected", fake.Calls[1].PiArguments[^1], StringComparison.Ordinal);
         Assert.DoesNotContain("Your previous answer was rejected", fake.Calls[0].PiArguments[^1], StringComparison.Ordinal);
         Assert.Equal(2, OnlyEvent(events)["attempt"]!.GetValue<int>());
+        // ADR-132: the event keeps what the first answer broke, for the judge
+        Assert.Contains("milestones", OnlyEvent(events)["rejected"]!.GetValue<string>(), StringComparison.Ordinal);
     }
 
     // job-radar PR #26: the reviewer's prompt (a whole diff) was one argument; Linux refused it and the
