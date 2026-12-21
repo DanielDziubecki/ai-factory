@@ -376,6 +376,13 @@ details[open] > summary::before { transform: rotate(45deg); }
 .m-big { font-size: var(--font-size-headline); font-weight: var(--font-weight-bold); line-height: var(--line-height-tight); margin: var(--space-xxs) 0; font-variant-numeric: tabular-nums; }
 .m-h { font-size: var(--font-size-small); margin: var(--space-sm) 0 var(--space-xxs); }
 .m-table > summary { color: var(--muted); font-size: var(--font-size-small); }
+/* #221 (ADR-128): required approvals, a routine split of the moves to needs-human, under needs_you */
+#metrics .run.pair-top { border-top-color: var(--edge); }
+#metrics .run.signoff { border-left: 2px solid var(--edge); padding-left: var(--space-md); margin-left: var(--space-xxs); border-top-style: dashed; }
+#metrics .tag { display: inline-flex; align-items: center; gap: var(--space-xs); padding: 0 var(--space-sm); min-height: var(--space-lg);
+  border-radius: var(--radius-pill); border: 1px solid var(--line); background: var(--well); color: var(--muted);
+  font-family: var(--font-mono); font-size: var(--font-size-micro); font-weight: var(--font-weight-medium); vertical-align: middle; }
+#metrics .tag::before { content: ""; width: var(--space-xs); height: var(--space-xs); border-radius: var(--radius-pill); background: var(--edge); }
 .m-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: var(--space-sm); margin: var(--space-sm) 0 var(--space-lg); }
 .m-kpi, .m-loop { background: var(--well); border: 1px solid var(--line); border-radius: var(--radius-md); padding: var(--space-md) var(--space-lg); display: grid; gap: var(--space-xxs); align-content: start; }
 .m-kpi-label { font-size: var(--font-size-micro); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
