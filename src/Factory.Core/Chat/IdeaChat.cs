@@ -133,7 +133,7 @@ public sealed record IdeaDraft
             return (null, "the draft block holds no JSON object");
         }
 
-        var errors = schemas.Validate(IdeaChat.Schema, json);
+        var errors = schemas.ValidateAnswer(IdeaChat.Schema, json);
         if (errors.Count > 0)
         {
             return (null, "the draft doesn't match its schema: " + string.Join("; ", errors.Take(3)));

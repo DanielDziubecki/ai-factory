@@ -232,7 +232,7 @@ public static class InboxReply
             return ([], ["the decisions block holds no JSON object"]);
         }
 
-        var errors = schemas.Validate(Inbox.DecisionsSchema, json);
+        var errors = schemas.ValidateAnswer(Inbox.DecisionsSchema, json);
         if (errors.Count > 0)
         {
             return ([], ["the decisions don't match their schema: " + string.Join("; ", errors.Take(3))]);
