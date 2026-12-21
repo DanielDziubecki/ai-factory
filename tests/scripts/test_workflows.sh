@@ -53,6 +53,10 @@ check "factory-commands and factory-tick build with retries before they run (ADR
 # on one line, `-- \| dotnet run ...`, which passes "|" to the CLI as an argument.
 t_one_run() { for f in "$CMD_WF" "$ROOT/templates/product-repo/.github/workflows/factory-tick.yml"; do [ "$(grep -c "dotnet run" "$f")" = 1 ] && ! grep -q '\\|' "$f" || return 1; done; }
 check "factory-commands and factory-tick run the CLI once, with no glued second command" t_one_run
+# The factory repo runs the same file for factory-self (ADR-128): a copy that drifts from the
+# template would skip the template's checks.
+t_self_copy() { cmp -s <(tr -d "\r" < "$CMD_WF") <(tr -d "\r" < "$ROOT/.github/workflows/factory-commands.yml"); }
+check "the factory repo's factory-commands.yml is the template's, byte for byte (ADR-128)" t_self_copy
 
 TICK_WF="$ROOT/templates/product-repo/.github/workflows/factory-tick.yml"
 t_tick_triggers() {
