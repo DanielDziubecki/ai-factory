@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How well it works · job-radar · factory</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="metrics.css">
+</head>
+<body>
+<header class="top">
+  <span class="brand">factory</span>
+  <span class="scope" aria-label="Product filter">job-radar</span>
+</header>
+<main>
+<details class="box" open>
+  <summary><h2>How well it works</h2> <span class="muted">job-radar: this week against the week before</span></summary>
+
+  <div class="m-kpis">
+    <div class="m-kpi"><div class="m-kpi-label">Time to merge</div><div class="m-big">19.4 h</div>
+      <div class="m-kpi-foot"><span class="m-better">▼ from 26.1 h</span></div><div class="m-kpi-foot muted">p90 2.6 d · n=17</div></div>
+    <div class="m-kpi"><div class="m-kpi-label">Cost per ticket</div><div class="m-big">$3.82</div>
+      <div class="m-kpi-foot"><span class="muted">≈ week before ($3.74)</span></div><div class="m-kpi-foot muted">p90 $9.10 · n=17</div></div>
+    <div class="m-kpi" title="Of the issues a stage ran on in this window, the share that went to needs-human at least once for anything but a required plan or design sign-off.">
+      <div class="m-kpi-label">Tickets that needed you</div><div class="m-big">36%</div>
+      <div class="m-kpi-foot"><span class="m-better">▼ from 41%</span></div><div class="m-kpi-foot muted">n=47</div></div>
+    <div class="m-kpi"><div class="m-kpi-label">Waiting for you</div><div class="m-big">3.2 h</div>
+      <div class="m-kpi-foot"><span class="m-worse">▲ from 2.4 h</span></div><div class="m-kpi-foot muted">p90 14.8 h · n=38</div></div>
+  </div>
+
+  <section class="m-section" aria-labelledby="h-shares">
+    <h3 class="m-h" id="h-shares">This week against the week before</h3>
+    <div class="m-legend muted small">
+      <svg class="m-key" viewBox="0 0 14 14" aria-hidden="true"><circle class="m-was" cx="7" cy="7" r="5"/></svg> week before&nbsp;
+      <svg class="m-key" viewBox="0 0 14 14" aria-hidden="true"><circle class="m-now" cx="7" cy="7" r="6"/></svg> this week
+    </div>
+    <div class="m-rows">
+      <div class="m-row"><span class="m-name">Spec critic approved first time</span>
+        <svg class="m-chart" viewBox="0 0 220 22" role="img" aria-label="Spec critic approved first time: 64%, week before 58%"><line class="m-track" x1="6" x2="214" y1="11" y2="11"/><line class="m-link" x1="126.6" x2="139.1" y1="11" y2="11"/><circle class="m-was" cx="126.6" cy="11" r="5"/><circle class="m-now" cx="139.1" cy="11" r="6"/></svg>
+        <span class="m-figure"><b>64%</b> n=22 <span class="m-better">▲ 6 pts better</span></span></div>
+      <div class="m-row"><span class="m-name">Reviewer approved first time</span>
+        <svg class="m-chart" viewBox="0 0 220 22" role="img" aria-label="Reviewer approved first time: 41%, week before 44%"><line class="m-track" x1="6" x2="214" y1="11" y2="11"/><line class="m-link" x1="91.3" x2="97.5" y1="11" y2="11"/><circle class="m-was" cx="97.5" cy="11" r="5"/><circle class="m-now" cx="91.3" cy="11" r="6"/></svg>
+        <span class="m-figure"><b>41%</b> n=17 <span class="m-worse">▼ 3 pts worse</span></span></div>
+      <div class="m-row"><span class="m-name">Failed runs</span>
+        <svg class="m-chart" viewBox="0 0 220 22" role="img" aria-label="Failed runs: 4%, week before 7%"><line class="m-track" x1="6" x2="214" y1="11" y2="11"/><line class="m-link" x1="14.3" x2="20.6" y1="11" y2="11"/><circle class="m-was" cx="20.6" cy="11" r="5"/><circle class="m-now" cx="14.3" cy="11" r="6"/></svg>
+        <span class="m-figure"><b>4%</b> n=212 <span class="m-better">▼ 3 pts better</span></span></div>
+    </div>
+    <p class="muted small">Required approvals are a routine step, not friction: they stay out of these charts and appear only in the table below.</p>
+  </section>
+
+  <details class="m-table" open>
+    <summary>As a table, with definitions</summary>
+    <div class="run"><strong>Time to merge</strong> median 19.4 h, p90 2.6 d; agents worked median 2.1 h <span class="muted">(n=17; week before: median 26.1 h, p90 3.4 d; agents worked median 2.5 h, n=14)</span>
+      <div class="muted small def">From the issue's first event to its merge, and the part of it agents spent running, for the issues merged in this window.</div></div>
+    <div class="run pair-top"><strong>Tickets that needed you</strong> <span class="num">36% (19 questions)</span> <span class="muted">(n=47; week before: 41% (24 questions), n=51)</span>
+      <div class="muted small def">Of the issues a stage ran on in this window, the share that went to needs-human at least once for anything but a required plan or design sign-off. The judge holds this one to its limit.</div></div>
+    <div class="run signoff"><strong>Required approvals</strong> <span class="tag">routine</span> <span class="num">43% (26 requests)</span> <span class="muted">(n=47; week before: 31% (17 requests), n=51)</span>
+      <div class="muted small def">Of the same issues, the share that stopped for a sign-off you give anyway: the plan critic approving a plan, or the UX designer finishing a design. Counted apart, never judged, and neither better nor worse.</div></div>
+    <div class="run"><strong>Waiting for you</strong> median 3.2 h, p90 14.8 h, total 4.6 d <span class="muted">(n=38; week before: median 2.4 h, p90 11.0 h, total 3.1 d, n=33)</span>
+      <div class="muted small def">Each stay in needs-human or ready-to-merge that ended in this window, from the move there to the move out. Sign-off waits count here as before.</div></div>
+    <div class="run"><strong>Failed runs</strong> 4% <span class="muted">(n=212; week before: 7%, n=198)</span>
+      <div class="muted small def">Of the window's stage runs, the share that crashed, failed or gave no valid output.</div></div>
+  </details>
+</details>
+</main>
+</body>
+</html>
