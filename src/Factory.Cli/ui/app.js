@@ -1347,12 +1347,14 @@ function renderMetrics() {
   $("metrics-sum").textContent = `${scope.product || "whole factory"}: this week against the week before`;
   const now = Object.fromEntries(scope.now.numbers.map((m) => [m.key, m]));
   const was = Object.fromEntries(scope.before.numbers.map((m) => [m.key, m]));
-  const shares = scope.now.numbers.filter((m) => m.share !== null && m.share !== undefined && m.key !== "needs_you");
+  // needs_you has its tile; required approvals (ADR-128) are routine, so neither charted nor called better or worse
+  const unCharted = new Set(["needs_you", "required_approvals"]);
+  const shares = scope.now.numbers.filter((m) => m.share !== null && m.share !== undefined && !unCharted.has(m.key));
   const roles = scope.now.roles || [], loops = scope.now.loops || [];
   const p50 = (m) => m.p50, share = (m) => m.share;
   const table = el("details", { class: "m-table" }, el("summary", {}, "As a table, with definitions"),
-    ...scope.now.numbers.map((m) => el("div", { class: "run" },
-      el("strong", {}, m.label), " ", m.value, " ",
+    ...scope.now.numbers.map((m) => el("div", { class: m.key === "required_approvals" ? "run signoff" : m.key === "needs_you" ? "run pair-top" : "run" },
+      el("strong", {}, m.label), " ", m.key === "required_approvals" ? el("span", { class: "tag" }, "routine") : null, m.key === "required_approvals" ? " " : "", m.value, " ",
       el("span", { class: "muted" }, `(n=${m.sample}; week before: ${was[m.key].value}, n=${was[m.key].sample})`),
       el("div", { class: "muted small" }, m.definition))),
     ...roles.map((r) => el("div", { class: "run" }, el("strong", {}, r.role), ` ${r.runs} runs, ${fmtHours(r.hours)} (${pct(r.time_share)} of time), ${fmtTokens(r.tokens)} tokens (${pct(r.token_share)}), ${usd(r.cost_usd)}`)),
@@ -1375,7 +1377,8 @@ function renderMetrics() {
     section("This week against the week before", "",
       el("div", { class: "m-legend muted small" }, svg("svg", { viewBox: "0 0 14 14", class: "m-key" }, svg("circle", { class: "m-was", cx: 7, cy: 7, r: 5 })), " week before  ",
         svg("svg", { viewBox: "0 0 14 14", class: "m-key" }, svg("circle", { class: "m-now", cx: 7, cy: 7, r: 6 })), " this week"),
-      el("div", { class: "m-rows" }, ...shares.map((m) => shareRow(m, was[m.key])))),
+      el("div", { class: "m-rows" }, ...shares.map((m) => shareRow(m, was[m.key]))),
+      el("p", { class: "muted small" }, "Required approvals are a routine step, not friction: they stay out of these charts and appear only in the table below.")),
     section("Why stages ran again", "· by cost", rerunBars(scope.now.reruns)),
     table);
 }
