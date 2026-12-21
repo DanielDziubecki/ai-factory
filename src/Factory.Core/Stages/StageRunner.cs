@@ -48,6 +48,9 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
     RunFiles? runFiles = null)
 {
     public static readonly ActivitySource Source = new("Factory.Stage");
+
+    /// <summary>How much of a first rejection's schema errors the run's event keeps (event.schema.json `rejected`, ADR-132).</summary>
+    public const int RejectedMax = 600;
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private static readonly System.Text.Json.JsonSerializerOptions Indented = new() { WriteIndented = true };
 
@@ -234,6 +237,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
             }
 
             error = string.Join("; ", errors.Take(5));
+            record = record.Rejected is null ? record with { Rejected = Friction.Detectors.OneLine(SecretMasker.Mask(error), RejectedMax) } : record;
             generation?.SetStatus(ActivityStatusCode.Error, "invalid output");
             prompt += PromptBuilder.RetryNote(PromptBuilder.WithLengths(errors, output), output?.ToJsonString(Indented));
         }
@@ -274,6 +278,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
             Revision = record.Revision,
             FactorySha = record.FactorySha,
             PiVersion = record.PiVersion,
+            Rejected = record.Rejected,
         });
         return result;
     }

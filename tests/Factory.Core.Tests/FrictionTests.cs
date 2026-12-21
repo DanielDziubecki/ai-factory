@@ -176,6 +176,62 @@ public sealed class FrictionDetectorTests
         Assert.Equal(1, outlier.Count);
     }
 
+    // ADR-132: a run whose first answer the schema rejected, as StageRunner records it
+    private static JsonObject Rejected(double hoursAgo, string stage, string errors)
+    {
+        var e = E(hoursAgo, stage, "done", "m");
+        e["attempt"] = 2;
+        e["rejected"] = errors;
+        return e;
+    }
+
+    [Fact]
+    public void A_stage_whose_answers_often_break_the_schema_is_a_finding_naming_the_rules_it_breaks()
+    {
+        var events = Enumerable.Range(0, 6).Select(i => E(i + 1, "refiner", "done", "m")).ToList();
+        events.Add(Rejected(10, "refiner", "/assumptions/3: maxLength: Value should be at most 400 characters (yours has 459; rewrite it to at most 320 characters, shorter rather than cut off)"));
+        events.Add(Rejected(11, "refiner", "/assumptions/0: maxLength: Value should be at most 400 characters; /open_questions/0/recommended: minimum: 0 should be at least 1"));
+        events.Add(Rejected(12, "refiner", "/assumptions/7: maxLength: Value should be at most 400 characters"));
+        events.Add(Rejected(13, "refiner", "/problem: maxLength: Value should be at most 1500 characters"));
+        events.Add(Rejected(14, "refiner", "/assumptions/1: maxLength: Value should be at most 400 characters"));
+
+        var finding = Assert.Single(Find([.. events]), f => f.Fingerprint == "rejected-output:refiner");
+
+        Assert.True(finding.Over);
+        Assert.Equal(5, finding.Count);
+        Assert.Contains("45%", finding.Title, StringComparison.Ordinal);
+        Assert.Contains("`/assumptions/N: maxLength: Value should be at most 400 characters` (4)", finding.Explanation, StringComparison.Ordinal);
+        Assert.DoesNotContain("yours has", finding.Explanation, StringComparison.Ordinal);
+        Assert.All(finding.Evidence, e => Assert.NotNull(e.Detail));
+    }
+
+    [Fact]
+    public void A_few_rejections_among_many_runs_are_no_finding()
+    {
+        var events = Enumerable.Range(0, 30).Select(i => E(i + 1, "developer", "done", "m")).ToList();
+        events.AddRange(Enumerable.Range(0, 5).Select(i => Rejected(40 + i, "developer", "/title: maxLength: Value should be at most 72 characters")));
+
+        var finding = Assert.Single(Find([.. events]), f => f.Fingerprint == "rejected-output:developer");
+
+        Assert.False(finding.Over);
+        Assert.Equal(0, finding.Count);
+    }
+
+    [Fact]
+    public void A_retry_recorded_before_the_rejected_field_is_not_counted()
+    {
+        // ADR-132: older events ran before ADR-130 and ADR-131 changed what is rejected
+        var events = Enumerable.Range(0, 5).Select(i => E(i + 1, "planner", "done", "m")).ToList();
+        events.AddRange(Enumerable.Range(0, 5).Select(i =>
+        {
+            var e = E(10 + i, "planner", "done", "m");
+            e["attempt"] = 2;
+            return e;
+        }));
+
+        Assert.DoesNotContain(Find([.. events]), f => f.Detector == Detectors.RejectedOutput);
+    }
+
     [Fact]
     public void A_stage_with_too_few_costed_runs_has_no_median_to_judge()
     {

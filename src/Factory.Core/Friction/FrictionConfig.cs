@@ -44,6 +44,8 @@ public sealed partial class FrictionConfig
         bad ??= c.Detectors.All().FirstOrDefault(d => d.Value is null || d.Value.MinCount < 1) is { Key: { } name } ? $"detectors.{name}.min_count must be at least 1" : null;
         bad ??= c.Detectors.Metrics.MinSample < 1 ? "detectors.metrics.min_sample must be at least 1"
             : c.Detectors.Metrics.Limits().Any(l => l.Limit is < 0 or > 1) ? "detectors.metrics limits are shares between 0 and 1" : null;
+        bad ??= c.Detectors.RejectedOutput.ShareAbove is <= 0 or >= 1 ? "detectors.rejected_output.share_above is a share between 0 and 1"
+            : c.Detectors.RejectedOutput.MinRuns < 3 ? "detectors.rejected_output.min_runs must be at least 3" : null;
         bad ??= c.Detectors.CostOutlier.Factor <= 1 ? "detectors.cost_outlier.factor must be above 1"
             : c.Detectors.CostOutlier.MinRuns < 3 ? "detectors.cost_outlier.min_runs must be at least 3"
             : null;
@@ -79,6 +81,14 @@ public sealed class CostOutlierConfig
 {
     public int MinCount { get; init; }
     public double Factor { get; init; }
+    public int MinRuns { get; init; }
+}
+
+/// <summary>A stage whose share of runs with a rejected answer passes share_above, on min_runs runs (ADR-132).</summary>
+public sealed class RejectedOutputConfig
+{
+    public int MinCount { get; init; }
+    public double ShareAbove { get; init; }
     public int MinRuns { get; init; }
 }
 
@@ -119,6 +129,7 @@ public sealed class DetectorsConfig
     public DetectorConfig RoundsOut { get; init; } = new();
     public DetectorConfig Breaker { get; init; } = new();
     public CostOutlierConfig CostOutlier { get; init; } = new();
+    public RejectedOutputConfig RejectedOutput { get; init; } = new();
     public DetectorConfig Stuck { get; init; } = new();
     public DetectorConfig GateRefused { get; init; } = new();
     public MetricLimitsConfig Metrics { get; init; } = new();
@@ -131,6 +142,7 @@ public sealed class DetectorsConfig
         [Detectors.RoundsOut] = RoundsOut,
         [Detectors.Breaker] = Breaker,
         [Detectors.CostOutlier] = new DetectorConfig { MinCount = CostOutlier.MinCount },
+        [Detectors.RejectedOutput] = new DetectorConfig { MinCount = RejectedOutput.MinCount },
         [Detectors.Stuck] = Stuck,
         [Detectors.GateRefused] = GateRefused,
         [Detectors.Metric] = new DetectorConfig { MinCount = 1 },

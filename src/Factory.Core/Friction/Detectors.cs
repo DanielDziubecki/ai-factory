@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Factory.Core.Attention;
 using Factory.Core.Stages;
 
@@ -46,6 +47,7 @@ public static class Detectors
     public const string RoundsOut = "rounds_out";
     public const string Breaker = "breaker";
     public const string CostOutlier = "cost_outlier";
+    public const string RejectedOutput = "rejected_output";
     public const string Stuck = "stuck";
     public const string GateRefused = "gate_refused";
     public const string Metric = "metrics";
@@ -73,6 +75,7 @@ public static class Detectors
             .. RoundsOuts(window, d.RoundsOut.MinCount),
             .. BreakerTrips(all, budgets.CircuitBreakers, from, now, d.Breaker.MinCount),
             .. CostOutliers(window, d.CostOutlier),
+            .. RejectedOutputs(window, d.RejectedOutput),
             .. StuckIssues(all, world, budgets.Stalls, now, d.Stuck.MinCount),
             .. GateRefusals(window, d.GateRefused.MinCount),
             .. MetricLimits(all, d.Metrics, from, now),
@@ -182,6 +185,62 @@ public static class Detectors
         }
 
         return findings;
+    }
+
+    /// <summary>
+    /// A stage where more than <c>share_above</c> of its runs (on at least <c>min_runs</c>) had an answer
+    /// the schema rejected (ADR-132). Each rejection reran the whole stage, so a run that ended well still
+    /// paid twice. The evidence is the runs with a rejection, and the title names the rules they broke most.
+    /// Under the share, the stage's finding has no evidence, so an open issue's count falls to zero.
+    /// </summary>
+    public static IReadOnlyList<Finding> RejectedOutputs(IEnumerable<JsonObject> window, RejectedOutputConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var findings = new List<Finding>();
+        foreach (var stage in window.Where(IsRun).GroupBy(Stage).OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            var runs = stage.ToList();
+            var rejected = runs.Where(WasRejected).ToList();
+            if (rejected.Count == 0)
+            {
+                continue;
+            }
+
+            var share = (double)rejected.Count / runs.Count;
+            var over = runs.Count >= config.MinRuns && share > config.ShareAbove;
+            var rules = rejected
+                .SelectMany(e => (e["rejected"]?.ToString() ?? "").Split("; ", StringSplitOptions.RemoveEmptyEntries))
+                .Select(Rule)
+                .Where(r => r.Length > 0)
+                .GroupBy(r => r, StringComparer.Ordinal)
+                .OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.Ordinal)
+                .Take(3)
+                .Select(g => $"`{g.Key}` ({g.Count().ToString(CultureInfo.InvariantCulture)})")
+                .ToList();
+            findings.Add(new Finding($"rejected-output:{stage.Key}", RejectedOutput,
+                $"the {stage.Key}'s answers break its schema ({share.ToString("0%", CultureInfo.InvariantCulture)} of runs)",
+                $"{rejected.Count.ToString(CultureInfo.InvariantCulture)} of the {stage.Key}'s {runs.Count.ToString(CultureInfo.InvariantCulture)} runs had an answer the schema rejected, "
+                    + "and each rejection ran the whole stage again. "
+                    + (rules.Count > 0 ? $"The rules broken most: {string.Join(", ", rules)}. " : "")
+                    + "Look at what the prompt asks against what the schema allows: a limit the prompt never states, a field the prompt leaves out, a rule that contradicts another.",
+                config.MinCount,
+                over ? [.. rejected.OrderBy(e => Spend.Ts(e)).Select(e => ToEvidence(e) with { Detail = OneLine(e["rejected"]!.ToString(), DetailMax) })] : []));
+        }
+
+        return findings;
+    }
+
+    // a run whose first answer was rejected names the errors (ADR-132). Older events only have their attempt count,
+    // and their retries ran before ADR-130 and ADR-131 changed what is rejected: the judge starts from the new field.
+    private static bool WasRejected(JsonObject e) =>
+        e["rejected"]?.ToString() is { Length: > 0 };
+
+    // "/assumptions/3: maxLength: Value should be at most 400 characters (yours has 459; …)" → "/assumptions/N: maxLength: Value should be at most 400 characters"
+    private static string Rule(string error)
+    {
+        var rule = Regex.Replace(error.Trim(), @"/\d+(?=[/:])", "/N", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        var cut = rule.IndexOf(" (yours", StringComparison.Ordinal);
+        return OneLine(cut < 0 ? rule : rule[..cut], 120);
     }
 
     /// <summary>
