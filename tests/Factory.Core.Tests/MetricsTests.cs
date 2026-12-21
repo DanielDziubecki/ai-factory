@@ -9,7 +9,7 @@ public sealed class MetricsTests
     private static readonly DateTimeOffset Now = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
 
     private static JsonObject E(double hoursAgo, int issue, string stage, string outcome, double? cost = null, bool run = false,
-        string? to = null, long? ms = null, string repo = "o/shop")
+        string? to = null, long? ms = null, string repo = "o/shop", string? from = null)
     {
         var e = new JsonObject
         {
@@ -33,6 +33,11 @@ public sealed class MetricsTests
         if (to is not null)
         {
             e["to_status"] = to;
+        }
+
+        if (from is not null)
+        {
+            e["from_status"] = from;
         }
 
         if (ms is not null)
@@ -245,6 +250,131 @@ public sealed class MetricsTests
         Assert.Equal(2, n["needs_you"].Sample);
         Assert.Equal(2, n["waited_for_you"].Sample);   // 10 h in needs-human, 9 h waiting to merge
         Assert.Equal("median 9.0 h, p90 10.0 h, total 19.0 h", n["waited_for_you"].Value);
+    }
+
+    [Fact]
+    public void Approval_and_question_shares_use_the_same_active_tickets_but_count_moves_separately()
+    {
+        JsonObject[] events =
+        [
+            E(168, 1, "plan_critic", "done", run: true),
+            E(168, 1, "plan_critic", "approve", to: "needs-human", from: "plan-review"),
+            E(160, 1, "plan_critic", "approve", to: "needs-human", from: "plan-review"),
+            E(10, 1, "developer", "done", run: true, repo: "o/blog"),
+            E(9, 1, "developer", "escalate", to: "needs-human", repo: "o/blog"),
+            E(8, 1, "developer", "escalate", to: "needs-human", repo: "o/blog"),
+            E(7, 2, "ux_designer", "done", run: true),
+            E(6, 2, "ux_designer", "done", to: "needs-human", from: "design"),
+            E(5, 2, "ux_designer", "escalate", to: "needs-human", from: "design"),
+            E(4, 3, "developer", "done", run: true),
+            E(0, 3, "plan_critic", "approve", to: "needs-human", from: "plan-review"),
+            E(169, 3, "developer", "escalate", to: "needs-human"),
+            E(3, 4, "developer", "escalate", to: "needs-human"),
+            E(2, 4, "ux_designer", "done", to: "needs-human", from: "design"),
+            E(0, 4, "developer", "done", run: true),
+        ];
+
+        var n = Numbers(events);
+
+        Assert.Equal(("50% (3 questions)", 0.5, 4), (n["needs_you"].Value, n["needs_you"].Share, n["needs_you"].Sample));
+        Assert.Equal(("50% (3 requests)", 0.5, 4), (n["required_approvals"].Value, n["required_approvals"].Share, n["required_approvals"].Sample));
+    }
+
+    [Fact]
+    public void Only_the_exact_plan_and_design_sign_off_moves_are_approval_requests()
+    {
+        var planWrongActor = E(5, 3, "plan_critic", "approve", to: "needs-human", from: "plan-review");
+        planWrongActor["actor"] = "system";
+        var designNoActor = E(5, 4, "ux_designer", "done", to: "needs-human", from: "design");
+        designNoActor.Remove("actor");
+        JsonObject[] events =
+        [
+            E(5, 1, "plan_critic", "approve", to: "needs-human", from: "plan-review"),   // exact
+            E(5, 2, "ux_designer", "done", to: "needs-human", from: "design"),          // exact
+            planWrongActor,
+            designNoActor,
+            E(5, 5, "plan_critic", "escalate", to: "needs-human", from: "plan-review"),
+            E(5, 6, "ux_designer", "escalate", to: "needs-human", from: "design"),
+            E(5, 7, "plan_critic", "approve", to: "needs-human"),                       // no from_status
+            E(5, 8, "system", "no_output", to: "needs-human", from: "design"),
+            E(5, 9, "ux_designer", "done", to: "needs-human", from: "plan-review"),
+            E(5, 10, "plan_critic", "approve", to: "idea", from: "plan-review"),       // not to needs-human
+            E(5, 11, "command", "answer", from: "needs-human", to: "ready"),
+            E(5, 12, "ux_designer", "done", from: "design"),                            // no destination
+        ];
+        var all = events.Concat(Enumerable.Range(1, 12).Select(i => E(6, i, "developer", "done", run: true))).ToList();
+
+        var n = Numbers(all);
+        var against = Metrics.Against(all, "needs_you", Now - TimeSpan.FromDays(7), Now);
+
+        Assert.Equal("17% (2 requests)", n["required_approvals"].Value);
+        Assert.Equal("58% (7 questions)", n["needs_you"].Value);
+        Assert.Equal([3, 4, 5, 6, 7, 8, 9], against.Select(e => e["issue"]!.GetValue<int>()).Order());
+    }
+
+    [Fact]
+    public void Judge_evidence_for_needs_you_leaves_out_approvals_but_keeps_inactive_tickets_questions()
+    {
+        JsonObject[] events =
+        [
+            E(10, 1, "plan_critic", "approve", to: "needs-human", from: "plan-review"),   // no run in the window
+            E(9, 2, "developer", "escalate", to: "needs-human"),                         // no run in the window
+            E(8, 7, "developer", "escalate", to: "needs-human", repo: "o/blog"),
+            E(200, 3, "developer", "escalate", to: "needs-human"),                       // before the window
+        ];
+
+        var against = Metrics.Against(events, "needs_you", Now - TimeSpan.FromDays(7), Now);
+
+        Assert.Equal([("o/shop", 2), ("o/blog", 7)], against.Select(e => (e["repo"]!.ToString(), e["issue"]!.GetValue<int>())));
+        Assert.Empty(Metrics.Against(events, "required_approvals", Now - TimeSpan.FromDays(7), Now));
+    }
+
+    [Fact]
+    public void A_sign_off_wait_that_began_before_the_window_still_counts_in_full()
+    {
+        JsonObject[] events =
+        [
+            E(200, 1, "ux_designer", "done", to: "needs-human", from: "design"),
+            E(100, 1, "command", "approve", to: "ready", from: "needs-human"),
+        ];
+
+        var n = Numbers(events);
+
+        Assert.Equal(1, n["waited_for_you"].Sample);
+        Assert.Equal("median 4.2 d, p90 4.2 d, total 4.2 d", n["waited_for_you"].Value);
+    }
+
+    [Fact]
+    public void An_empty_window_shows_no_approval_share_and_zero_requests()
+    {
+        var n = Metrics.Window(Story, [], Now - TimeSpan.FromDays(30), Now - TimeSpan.FromDays(20)).Numbers.ToDictionary(m => m.Key);
+
+        Assert.Equal(("– (0 requests)", null, 0), (n["required_approvals"].Value, n["required_approvals"].Share, n["required_approvals"].Sample));
+        Assert.Equal("– (0 questions)", n["needs_you"].Value);
+    }
+
+    [Fact]
+    public void The_report_shows_required_approvals_apart_with_both_windows()
+    {
+        JsonObject[] events =
+        [
+            E(10, 1, "plan_critic", "done", run: true),
+            E(9, 1, "plan_critic", "approve", to: "needs-human", from: "plan-review"),
+            E(8, 2, "developer", "done", run: true),
+            E(180, 3, "ux_designer", "done", run: true),
+            E(179, 3, "ux_designer", "done", to: "needs-human", from: "design"),
+            E(178, 3, "ux_designer", "done", to: "needs-human", from: "design"),
+            E(10, 1, "developer", "done", run: true, repo: "o/blog"),
+        ];
+
+        var scopes = Metrics.Build(events, [("shop", "o/shop"), ("blog", "o/blog")], [], Now, 7);
+        var text = Metrics.Render(scopes);
+
+        Assert.Contains("  Required approvals: 50% (1 requests) (n=2); before: 100% (2 requests) (n=1)", text, StringComparison.Ordinal);
+        Assert.Contains("  Required approvals: 33% (1 requests) (n=3); before: 100% (2 requests) (n=1)", text, StringComparison.Ordinal);   // the whole factory
+        Assert.Contains("  Required approvals: – (0 requests) (n=0); before: – (0 requests) (n=0)", Metrics.Render(Metrics.Build(events, [("none", "o/none")], [], Now, 7)), StringComparison.Ordinal);
+        Assert.Contains("but a required approval request", text, StringComparison.Ordinal);
+        Assert.Contains("the plan critic approving a plan, or the UX designer finishing a design", text, StringComparison.Ordinal);
     }
 
     [Fact]

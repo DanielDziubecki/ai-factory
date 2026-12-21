@@ -881,7 +881,8 @@ public sealed class FrictionReportTests
 
     // ---- the numbers (ADR-084)
 
-    private static JsonObject M(double hoursAgo, int issue, string stage, string outcome, bool run = false, string? to = null, string repo = "o/shop")
+    private static JsonObject M(double hoursAgo, int issue, string stage, string outcome, bool run = false, string? to = null, string repo = "o/shop",
+        string? from = null)
     {
         var e = new JsonObject
         {
@@ -901,6 +902,11 @@ public sealed class FrictionReportTests
         if (to is not null)
         {
             e["to_status"] = to;
+        }
+
+        if (from is not null)
+        {
+            e["from_status"] = from;
         }
 
         return e;
@@ -993,5 +999,68 @@ public sealed class FrictionReportTests
     {
         Assert.Empty(Detectors.MetricLimits(MetricStory(), Limits(minSample: 4), MetricNow - TimeSpan.FromDays(7), MetricNow));
         Assert.Empty(Detectors.MetricLimits(MetricStory(), new MetricLimitsConfig { MinSample = 1 }, MetricNow - TimeSpan.FromDays(7), MetricNow));
+    }
+
+    // ---- needs_you without the required approvals (ADR-128)
+
+    private static readonly MetricLimitsConfig NeedsYou = new() { MinSample = 10, NeedsYouAbove = 0.4 };
+
+    // `tickets` issues a stage ran on in the window; the first `asked` of them escalated, the first `signed` waited for a sign-off
+    private static List<JsonObject> NeedsYouStory(int tickets, int asked, int signed)
+    {
+        var events = new List<JsonObject>();
+        for (var i = 1; i <= tickets; i++)
+        {
+            events.Add(M(50, i, "developer", "done", run: true));
+            if (i <= asked)
+            {
+                events.Add(M(40, i, "developer", "escalate", to: "needs-human", from: "in-dev"));
+            }
+
+            if (i <= signed)
+            {
+                events.Add(M(30, i, "plan_critic", "approve", to: "needs-human", from: "plan-review"));
+                events.Add(M(20, i, "ux_designer", "done", to: "needs-human", from: "design"));
+            }
+        }
+
+        return events;
+    }
+
+    private static IReadOnlyList<Finding> NeedsYouFindings(List<JsonObject> events) =>
+        [.. Detectors.MetricLimits(events, NeedsYou, MetricNow - TimeSpan.FromDays(7), MetricNow).Where(f => f.Fingerprint.StartsWith("metric:needs_you", StringComparison.Ordinal))];
+
+    [Fact]
+    public void Approval_requests_alone_cannot_tip_needs_you_past_its_limit()
+    {
+        Assert.Empty(NeedsYouFindings(NeedsYouStory(tickets: 10, asked: 0, signed: 10)));
+        Assert.Empty(NeedsYouFindings(NeedsYouStory(tickets: 10, asked: 4, signed: 10)));   // 40% is at the limit, not past it
+        Assert.DoesNotContain(Detectors.MetricLimits(NeedsYouStory(10, 0, 10), NeedsYou, MetricNow - TimeSpan.FromDays(7), MetricNow),
+            f => f.Fingerprint.Contains("required_approvals", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Five_questions_in_ten_tickets_file_but_an_above_limit_sample_of_nine_does_not()
+    {
+        Assert.Single(NeedsYouFindings(NeedsYouStory(tickets: 10, asked: 5, signed: 0)));
+        Assert.Empty(NeedsYouFindings(NeedsYouStory(tickets: 9, asked: 9, signed: 0)));
+    }
+
+    [Fact]
+    public void A_needs_you_finding_shows_the_revised_share_and_cites_no_approval_request()
+    {
+        var events = NeedsYouStory(tickets: 10, asked: 5, signed: 10);
+        events.Add(M(10, 50, "developer", "escalate", to: "needs-human", from: "in-dev"));          // inactive ticket: still evidence
+        events.Add(M(10, 51, "plan_critic", "approve", to: "needs-human", from: "plan-review"));   // inactive ticket's approval: not
+
+        var f = Assert.Single(NeedsYouFindings(events));
+
+        Assert.Equal("metric:needs_you:o/shop", f.Fingerprint);
+        Assert.Equal("o/shop: Tickets that needed you is 50% (above 40%)", f.Title);
+        Assert.Contains("for anything but a required approval request", f.Explanation, StringComparison.Ordinal);
+        Assert.Contains("Over the window it was 50% (5 questions) on 10 items", f.Explanation, StringComparison.Ordinal);
+        Assert.Equal(6, f.Count);
+        Assert.All(f.Evidence, e => Assert.Equal("escalate", e.Outcome));
+        Assert.Equal([1, 2, 3, 4, 5, 50], f.Evidence.Select(e => e.Issue).Order());
     }
 }
