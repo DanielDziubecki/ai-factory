@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -59,7 +60,17 @@ public sealed partial class SchemaValidator
         _texts.TryGetValue(schemaName, out var text) ? text : throw new ArgumentException($"no schema {schemaName}");
 
     /// <summary>Validation errors as "path: message" lines; empty when the output is valid.</summary>
-    public IReadOnlyList<string> Validate(string schemaName, JsonNode output)
+    public IReadOnlyList<string> Validate(string schemaName, JsonNode output) =>
+        Validate(schemaName, output, lengthSlack: false);
+
+    /// <summary>
+    /// A model's answer: as <see cref="Validate(string, JsonNode)"/>, but text up to a quarter over its
+    /// maxLength passes (ADR-131). The factory's own records stay exact.
+    /// </summary>
+    public IReadOnlyList<string> ValidateAnswer(string schemaName, JsonNode output) =>
+        Validate(schemaName, output, lengthSlack: true);
+
+    private List<string> Validate(string schemaName, JsonNode output, bool lengthSlack)
     {
         if (!_schemas.TryGetValue(schemaName, out var schema))
         {
@@ -84,7 +95,32 @@ public sealed partial class SchemaValidator
         // failed anyOf) name nothing to fix, and with a few bad fields they pushed the real errors past
         // the ten a retry shows (a 15-ticket plan, ADR-069): kept only when nothing else is left. Each line once.
         var leaves = errors.Where(e => !IsContainer(e)).Distinct(StringComparer.Ordinal).ToList();
-        return leaves.Count > 0 ? leaves : [.. errors.Distinct(StringComparer.Ordinal)];
+        if (leaves.Count == 0)
+        {
+            return [.. errors.Distinct(StringComparer.Ordinal)];
+        }
+
+        // ADR-131: text a little over its maxLength passes; when that was all, the containers above it go too
+        return lengthSlack ? [.. leaves.Where(e => !WithinSlack(e, output))] : leaves;
+    }
+
+    /// <summary>How far over a maxLength a text may run and still pass: a quarter (ADR-131).</summary>
+    public const int LengthSlackPercent = 25;
+
+    // Models can't count characters: 194 of 226 answers rejected from 2026-12-14 to 12-21 were only text
+    // up to a quarter over a limit, and each cost a full second run of the stage (ADR-131).
+    private static bool WithinSlack(string error, JsonNode output)
+    {
+        var match = PromptBuilder.MaxLengthError.Match(error);
+        if (!match.Success
+            || !int.TryParse(match.Groups["limit"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var limit)
+            || PromptBuilder.Resolve(output, match.Groups["path"].Value) is not JsonValue value
+            || !value.TryGetValue<string>(out var text))
+        {
+            return false;
+        }
+
+        return new StringInfo(text).LengthInTextElements <= limit + (limit * LengthSlackPercent / 100);
     }
 
     private static bool IsContainer(string error) =>

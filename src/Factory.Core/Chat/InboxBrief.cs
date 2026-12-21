@@ -199,7 +199,7 @@ public sealed class InboxBriefWriter(ChatRole role, Func<IReadOnlyList<StageInpu
             return ([], "the brief block holds no JSON object");
         }
 
-        var errors = schemas.Validate(Inbox.BriefSchema, json);
+        var errors = schemas.ValidateAnswer(Inbox.BriefSchema, json);
         if (errors.Count > 0)
         {
             return ([], "the brief doesn't match its schema: " + string.Join("; ", errors.Take(3)));
