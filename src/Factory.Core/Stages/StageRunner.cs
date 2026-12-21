@@ -226,7 +226,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
             var output = JsonOutput.Extract(pi.Text);
             IReadOnlyList<string> errors = output is null
                 ? [pi.StopReason is null or "stop" ? "the answer contains no JSON object" : $"the answer contains no JSON object (stop reason: {pi.StopReason})"]
-                : role.Schema is null ? [] : schemas.Validate(role.Schema, output);
+                : role.Schema is null ? [] : schemas.ValidateAnswer(role.Schema, output);
             if (errors.Count == 0)
             {
                 var outcome = AsksAHuman(output!) ? StageOutcome.Escalate : StageOutcome.Done;

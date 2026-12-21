@@ -151,7 +151,7 @@ public static class ChatReply
             return (null, "the proposal block holds no JSON object");
         }
 
-        var errors = schemas.Validate(Schema, json);
+        var errors = schemas.ValidateAnswer(Schema, json);
         if (errors.Count > 0)
         {
             return (null, "the proposal doesn't match its schema: " + string.Join("; ", errors.Take(3)));

@@ -154,11 +154,11 @@ public static class PromptBuilder
         })];
     }
 
-    private static readonly Regex MaxLengthError =
+    internal static readonly Regex MaxLengthError =
         new(@"^(?<path>(/[^:\s]*)+): maxLength: Value should be at most (?<limit>\d+) characters", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     // a JSON pointer (RFC 6901) into the answer; null when it doesn't lead anywhere
-    private static JsonNode? Resolve(JsonNode node, string pointer)
+    internal static JsonNode? Resolve(JsonNode node, string pointer)
     {
         JsonNode? current = node;
         foreach (var raw in pointer.Split('/')[1..])
