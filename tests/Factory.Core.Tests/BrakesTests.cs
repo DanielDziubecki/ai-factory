@@ -89,13 +89,29 @@ public sealed class SpendTests
     }
 
     [Fact]
+    public void A_usage_limit_on_the_fallback_too_does_not_trip_the_breaker()
+    {
+        // ADR-127: 2026-12-21 00:48, Qwen and then Codex out of quota; four reviewer runs stopped and the breaker tripped
+        const string limit = "pi's provider stopped with error: Codex error: The usage limit has been reached";
+        JsonObject[] events =
+        [
+            Event(Now - TimeSpan.FromMinutes(30), issue: 116, outcome: Tick.FailedRun, error: limit),
+            Event(Now - TimeSpan.FromMinutes(20), issue: 145, outcome: Tick.FailedRun, error: limit),
+            Event(Now - TimeSpan.FromMinutes(10), issue: 163, outcome: Tick.FailedRun, error: limit),
+            Event(Now - TimeSpan.FromMinutes(5), issue: 9, outcome: Tick.FailedRun, error: "no valid output after 3 attempts"),
+        ];
+
+        Assert.Equal(new FailureRate(4, 1), Spend.LastHour(events, Now));
+    }
+
+    [Fact]
     public void The_last_hour_counts_stage_runs_and_crashes_and_which_failed()
     {
         JsonObject[] events =
         [
             Event(Now - TimeSpan.FromMinutes(61), outcome: Tick.FailedRun),                 // older than an hour
             Event(Now - TimeSpan.FromMinutes(50)),                                          // a run that worked
-            Event(Now - TimeSpan.FromMinutes(40), outcome: Tick.FailedRun, error: "status 429"),   // throttled
+            Event(Now - TimeSpan.FromMinutes(40), outcome: Tick.FailedRun, error: "status 429"),   // throttled: a run, not a failure (ADR-127)
             Event(Now - TimeSpan.FromMinutes(30), issue: 8, outcome: Tick.Crashed, model: null),      // a crash names no model
             Event(Now - TimeSpan.FromMinutes(20), outcome: "escalate"),                     // a question is a run that worked
             Event(Now - TimeSpan.FromMinutes(15), outcome: "budget_exceeded"),              // the daily limit refused: nothing ran
@@ -106,8 +122,8 @@ public sealed class SpendTests
 
         var rate = Spend.LastHour(events, Now);
 
-        Assert.Equal(new FailureRate(4, 2), rate);
-        Assert.Equal(0.5, rate.Rate);
+        Assert.Equal(new FailureRate(4, 1), rate);
+        Assert.Equal(0.25, rate.Rate);
         Assert.Equal(0, Spend.LastHour([], Now).Rate);
     }
 
