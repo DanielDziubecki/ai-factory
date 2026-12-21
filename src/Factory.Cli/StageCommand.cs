@@ -331,6 +331,13 @@ public static class StageCommand
                 await StopForNoOutputAsync(issueStage, request, status, result.Error, o.ContainsKey("post"), cancellationToken);
             }
 
+            // ADR-127: a usage limit retries by itself after the pause (ADR-038): no push, nothing for Daniel to do
+            if (Tick.IsThrottledError(result.Error))
+            {
+                Console.Error.WriteLine($"{request.Product.MainRepo}#{request.Issue}: {role} stopped at a usage limit; the tick retries it after the pause, no push");
+                return 1;
+            }
+
             // the diagnosis comes from the executor's own result: instant, and it doesn't wait for
             // Langfuse to ingest the trace (ADR-020); `factory diagnose --trace` reads Langfuse later
             await FactoryState.NotifyAsync(notifier, Diagnosis.FromResult(request, result, model).ToNotification(
