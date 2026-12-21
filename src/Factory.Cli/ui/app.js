@@ -1444,7 +1444,12 @@ function renderModels() {
       el("div", { class: "ml-load" },
         el("div", { class: "ml-load-top" }, el("span", { class: "m-big" }, pct(p.load_pct)), el("span", { class: "muted small" }, `of tokens · ${fmtTokens(p.tokens7d)} in 7 days`)),
         shareBar(p.load_pct / 100, `${p.load_pct}% of the factory's tokens in the last 7 days`),
-        el("div", { class: "muted small" }, `${p.runs_today} runs today · last limit: ${p.last_limit_hit ? ago(p.last_limit_hit, v.now) + " ago" : "none seen"}`)),
+        el("div", { class: "muted small" }, `${p.runs_today} runs today · last limit: ${p.last_limit_hit ? ago(p.last_limit_hit, v.now) + " ago" : "none seen"}`),
+        // ADR-129: how long the factory waited on this provider's limit, from a hit to its next answer
+        el("div", { class: `ml-wait${p.wait_hours_day > 0 ? " hot" : ""}`, title: "Time this provider was at its usage or rate limit: from a limit hit to its next run that answered, or to now." },
+          el("span", { class: "m-kpi-label" }, "at its limit"),
+          el("strong", {}, `${fmtNum(p.wait_hours_day)} h`), el("span", { class: "muted small" }, "last 24 h ·"),
+          el("strong", {}, `${fmtNum(p.wait_hours_week)} h`), el("span", { class: "muted small" }, "last 7 days"))),
       el("div", { class: "m-kpi-label ml-sub" }, "as developer · 7 days"),
       quality,
       el("div", { class: "m-kpi-label ml-sub" }, "roles"),

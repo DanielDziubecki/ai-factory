@@ -227,6 +227,59 @@ public sealed class ModelsLimitsTests
     }
 
     [Fact]
+    public void A_limit_wait_runs_from_the_hit_to_the_provider_s_next_answer_and_counts_per_window()
+    {
+        // ADR-129: Codex hit its limit 30 h ago and answered 26 h ago (4 h, outside the day); it hit again 3 h ago,
+        // where a fallback to Claude left it, and hasn't answered since (3 h, up to now)
+        const string limit = "pi's provider stopped with error: Codex error: The usage limit has been reached";
+        var events = new[]
+        {
+            Run(30, "openai-codex/gpt-6.2-sol", stage: "reviewer", outcome: "needs_human", error: limit),
+            Run(26, "openai-codex/gpt-6.2-sol", stage: "reviewer"),
+            Run(3, "claude-code/claude-opus-5-5", stage: "reviewer", fallbackFrom: "openai-codex"),
+            Run(1, "claude-code/claude-opus-5-5", stage: "reviewer"),
+        };
+
+        var v = ModelsLimits.Build(M(), B(), events, Now);
+
+        Assert.Equal(3, P(v, "codex").WaitHoursDay);
+        Assert.Equal(7, P(v, "codex").WaitHoursWeek);
+        Assert.Equal(0, P(v, "claude").WaitHoursWeek);
+    }
+
+    [Fact]
+    public void A_fallback_that_hit_its_own_limit_too_puts_both_providers_on_their_limit()
+    {
+        // ADR-129: 2026-12-21, a reviewer run went from Qwen to Codex and Codex answered with its usage limit too
+        var events = new[]
+        {
+            Run(2, "openai-codex/gpt-6.2-sol", stage: "reviewer", fallbackFrom: "qwen-token-plan-individual", outcome: "needs_human",
+                error: "pi's provider stopped with error: Codex error: The usage limit has been reached"),
+        };
+
+        var v = ModelsLimits.Build(M(), B(), events, Now);
+
+        Assert.Equal(2, P(v, "codex").WaitHoursDay);
+        Assert.Equal(2, P(v, "qwen").WaitHoursDay);
+        Assert.Equal(Now.AddHours(-2), P(v, "codex").LastLimitHit);
+    }
+
+    [Fact]
+    public void A_wait_with_no_answer_since_is_cut_to_each_window()
+    {
+        // a hit 200 h ago and no answer since: the day counts 24 h of it, the week 168 h
+        var events = new[]
+        {
+            Run(200, "qwen-token-plan-individual/qwen4-max", outcome: "needs_human", error: "usage limit reached"),
+        };
+
+        var qwen = P(ModelsLimits.Build(M(), B(), events, Now), "qwen");
+
+        Assert.Equal(24, qwen.WaitHoursDay);
+        Assert.Equal(168, qwen.WaitHoursWeek);
+    }
+
+    [Fact]
     public void Limits_come_from_budgets_yml_with_what_today_and_this_month_used()
     {
         var events = new[]

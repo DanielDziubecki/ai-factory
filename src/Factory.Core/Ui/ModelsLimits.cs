@@ -9,13 +9,14 @@ namespace Factory.Core.Ui;
 /// <summary>
 /// One provider of models.yml as the panel shows it (ADR-115): its model, the roles that may run on it, its
 /// share, and what the factory's own events say of it: tokens in the last 7 days (the load ADR-107 picks by),
-/// runs today and the last time it answered with its usage or rate limit. Nothing is read from the provider,
+/// runs today and the last time it answered with its usage or rate limit. `WaitHoursDay` and `WaitHoursWeek` are how
+/// long it was at its limit in the last 24 hours and 7 days (ADR-129): from a limit hit to its next answer. Nothing is read from the provider,
 /// so this is the factory's use, not the subscription's own meter.
 /// </summary>
 public sealed record ProviderRow(
     string Name, string Provider, string Model, double Share, IReadOnlyList<string> Roles, IReadOnlyList<string> Fallback,
     long Tokens7d, double LoadPct, int RunsToday, DateTimeOffset? LastLimitHit, bool LimitHitRecently,
-    DeveloperQuality? Developer = null);
+    DeveloperQuality? Developer = null, double WaitHoursDay = 0, double WaitHoursWeek = 0);
 
 /// <summary>
 /// How the provider's developer runs of the last 7 days went (ADR-122): how many ended with a result, how many of the
@@ -72,8 +73,8 @@ public static class ModelsLimits
                     runs[family] = runs.GetValueOrDefault(family) + 1;
                 }
 
-                // a run that failed on its own provider's limit, with no fallback to go on with
-                if (e["fallback_from"] is null && Tick.IsThrottledError(e["error"]?.ToString()))
+                // a run that ended on the limit of the provider it ran on last (ADR-129: after a fallback too)
+                if (Tick.IsThrottledError(e["error"]?.ToString()))
                 {
                     Hit(hits, family, at);
                 }
@@ -86,6 +87,7 @@ public static class ModelsLimits
             }
         }
 
+        var waits = Waits(events, now);
         var total = tokens.Values.Sum();
         var providers = models.Providers.Select(p =>
         {
@@ -97,7 +99,8 @@ public static class ModelsLimits
                 used, total > 0 ? Math.Round(100.0 * used / total, 1) : 0, runs.GetValueOrDefault(family), hit,
                 hit is { } t && now - t <= Recent,
                 dev.TryGetValue(family, out var d) && d.Runs > 0
-                    ? new DeveloperQuality(d.Runs, d.Results, d.Reviews, d.SentBack, Math.Round(d.Ms / d.Runs / 60000, 1)) : null);
+                    ? new DeveloperQuality(d.Runs, d.Results, d.Reviews, d.SentBack, Math.Round(d.Ms / d.Runs / 60000, 1)) : null,
+                Hours(waits, family, now - TimeSpan.FromDays(1), now), Hours(waits, family, now - TimeSpan.FromDays(7), now));
         }).ToList();
 
         var r = budgets.RateLimits;
@@ -118,6 +121,64 @@ public static class ModelsLimits
             new("Failed runs that stop the factory", "circuit_breakers.stage_failure_rate_1h", Math.Round(100 * budgets.CircuitBreakers.StageFailureRate1h, 1), null, "% of the last hour"),
         };
         return new ModelsLimitsView(now, providers, limits);
+    }
+
+    /// <summary>
+    /// When each provider family was at its usage or rate limit (ADR-129): from a limit hit (a run that ended on its limit,
+    /// or a fallback that left it) to its next run that answered, or to now while none has. The factory's own view: a
+    /// provider nothing asked after a hit stays counted until something does.
+    /// </summary>
+    public static IReadOnlyDictionary<string, IReadOnlyList<(DateTimeOffset From, DateTimeOffset To)>> Waits(IReadOnlyList<JsonObject> events, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(events);
+        var open = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        var spans = new Dictionary<string, List<(DateTimeOffset, DateTimeOffset)>>(StringComparer.Ordinal);
+        void Start(string family, DateTimeOffset at) => open.TryAdd(family, at);
+        void Stop(string family, DateTimeOffset at)
+        {
+            if (open.Remove(family, out var from))
+            {
+                (spans.TryGetValue(family, out var l) ? l : spans[family] = []).Add((from, at));
+            }
+        }
+
+        foreach (var (e, at) in events.Select(e => (e, Spend.Ts(e))).Where(x => x.Item2 is { } t && t <= now)
+                     .Select(x => (x.e, x.Item2!.Value)).OrderBy(x => x.Value))
+        {
+            if (e["fallback_from"]?.ToString() is { Length: > 0 } from)
+            {
+                Start(from, at);
+            }
+
+            if (e["model"] is JsonValue && Family(e) is { } family)
+            {
+                if (Tick.IsThrottledError(e["error"]?.ToString()))
+                {
+                    Start(family, at);
+                }
+                else
+                {
+                    Stop(family, at);
+                }
+            }
+        }
+
+        foreach (var family in open.Keys.ToList())
+        {
+            Stop(family, now);
+        }
+
+        return spans.ToDictionary(s => s.Key, s => (IReadOnlyList<(DateTimeOffset From, DateTimeOffset To)>)s.Value, StringComparer.Ordinal);
+    }
+
+    /// <summary>The hours of the family's limit waits that fall between <paramref name="from"/> and <paramref name="to"/>, to one decimal.</summary>
+    public static double Hours(IReadOnlyDictionary<string, IReadOnlyList<(DateTimeOffset From, DateTimeOffset To)>> waits, string family, DateTimeOffset from, DateTimeOffset to)
+    {
+        ArgumentNullException.ThrowIfNull(waits);
+        var total = waits.TryGetValue(family, out var spans)
+            ? spans.Sum(s => Math.Max(0, ((s.To < to ? s.To : to) - (s.From > from ? s.From : from)).TotalHours))
+            : 0;
+        return Math.Round(total, 1);
     }
 
     /// <summary>The roles that may run on the provider, as "role" or "role (model)" when the role runs its own model.</summary>
