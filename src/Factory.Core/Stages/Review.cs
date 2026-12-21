@@ -311,3 +311,115 @@ public sealed class ReviewRun(IssueStage stage, IGh gh, EventLog events, string 
         return new(decision, comment, true);
     }
 }
+
+/// <summary>One earlier review on the issue: its verdict line and the commit it read.</summary>
+public sealed record ReviewRound(string Verdict, string Sha);
+
+/// <summary>How the reviewer reads this round (ADR-133).</summary>
+public enum ReviewMode
+{
+    /// <summary>No earlier review read another commit: the whole PR.</summary>
+    Initial,
+
+    /// <summary>An earlier review asked for changes on another commit: its findings first, then what changed since.</summary>
+    ReReview,
+
+    /// <summary>Changes were asked on two or more commits since the last approval: also the common cause, and whether the approach must change.</summary>
+    Convergence,
+}
+
+/// <summary>
+/// The reviewer's earlier rounds on an issue (ADR-133), read from the factory's own review comments: the
+/// first line `## Review: …` and the line `Reviewed … at `sha`.` that <see cref="OutputMarkdown.Review"/>
+/// writes. Only comments by the factory's login with the reviewer's footer count.
+/// </summary>
+public static partial class ReviewRounds
+{
+    public const string ChangesRequested = "changes requested";
+    public const string Approved = "approved";
+
+    public static IReadOnlyList<ReviewRound> Read(IEnumerable<IssueComment> comments, string factoryLogin)
+    {
+        ArgumentNullException.ThrowIfNull(comments);
+        var rounds = new List<ReviewRound>();
+        foreach (var c in comments.Where(c => c.Author == factoryLogin && DeveloperThread.By(c.Body, DeveloperThread.Reviewer)))
+        {
+            var verdict = VerdictLine().Match(c.Body);
+            var sha = ReviewedAt().Match(c.Body);
+            if (verdict.Success && sha.Success)
+            {
+                rounds.Add(new(verdict.Groups["verdict"].Value.Trim(), sha.Groups["sha"].Value));
+            }
+        }
+
+        return rounds;
+    }
+
+    public static ReviewMode Mode(IReadOnlyList<ReviewRound> rounds, string headSha)
+    {
+        ArgumentNullException.ThrowIfNull(rounds);
+        if (Previous(rounds, headSha) is null)
+        {
+            return ReviewMode.Initial;
+        }
+
+        var sinceApproval = rounds.Skip(rounds.ToList().FindLastIndex(r => r.Verdict == Approved) + 1);
+        var asked = sinceApproval.Where(r => r.Verdict == ChangesRequested).Select(r => r.Sha).Distinct(StringComparer.Ordinal).Count();
+        return asked >= 2 ? ReviewMode.Convergence : ReviewMode.ReReview;
+    }
+
+    /// <summary>The last review that asked for changes on a commit other than <paramref name="headSha"/>; null when none did.</summary>
+    public static ReviewRound? Previous(IReadOnlyList<ReviewRound> rounds, string headSha)
+    {
+        ArgumentNullException.ThrowIfNull(rounds);
+        return rounds.Count > 0 && rounds[^1] is { Verdict: ChangesRequested } last && last.Sha != headSha && PullRequests.IsSha(last.Sha) ? last : null;
+    }
+
+    /// <summary>
+    /// The factory's note on this round, and the diff since the commit the last review read when there is one.
+    /// The note is the factory's own text; the diff is code, which the injection gate always reads.
+    /// </summary>
+    public static IReadOnlyList<StageInput> Inputs(string repo, int pr, ReviewMode mode, ReviewRound? previous, string headSha, string? sinceDiff)
+    {
+        if (mode == ReviewMode.Initial || previous is null)
+        {
+            return [];
+        }
+
+        var n = pr.ToString(CultureInfo.InvariantCulture);
+        var note = mode == ReviewMode.Convergence
+            ? $"Mode: convergence. Changes were requested on two or more commits since the last approval; the last review read `{previous.Sha}`, this round reads `{headSha}`."
+            : $"Mode: re-review. The last review asked for changes on `{previous.Sha}`; this round reads `{headSha}`.";
+        if (sinceDiff is null)
+        {
+            note += " The diff since that commit couldn't be read (the branch may have been rewritten): compare the earlier findings with the code at this head.";
+        }
+
+        var inputs = new List<StageInput> { new($"{repo} PR #{n}: review round (from the factory)", note, true) };
+        if (sinceDiff is not null)
+        {
+            inputs.Add(new($"{repo} PR #{n}: changes since the last review, {previous.Sha[..12]}..{headSha[..12]}", PullRequests.CutDiff(sinceDiff)));
+        }
+
+        return inputs;
+    }
+
+    /// <summary>The diff from the commit the last review read to the head, from GitHub; null when GitHub can't give it.</summary>
+    public static async Task<string?> SinceAsync(IGh gh, string repo, string previousSha, string headSha, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(gh);
+        if (!PullRequests.IsSha(previousSha) || !PullRequests.IsSha(headSha))
+        {
+            return null;
+        }
+
+        var result = await gh.RunAsync(repo, ["api", "-H", "Accept: application/vnd.github.diff", $"repos/{repo}/compare/{previousSha}...{headSha}"], null, cancellationToken);
+        return result.ExitCode == 0 ? result.Stdout : null;
+    }
+
+    [GeneratedRegex(@"^\s*## Review: (?<verdict>[^\r\n]+)", RegexOptions.CultureInvariant)]
+    private static partial Regex VerdictLine();
+
+    [GeneratedRegex(@"^Reviewed \S+ at `(?<sha>[0-9a-f]{40})`\.", RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex ReviewedAt();
+}
