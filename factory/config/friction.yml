@@ -19,6 +19,7 @@ detectors:
   rounds_out:    {min_count: 3}     # loops that ran out without a blocker (ADR-053), per stage
   breaker:       {min_count: 1}     # episodes of the failure-rate breaker, replayed from the log with budgets.yml circuit_breakers
   cost_outlier:  {min_count: 2, factor: 3.0, min_runs: 6}   # runs costing over factor × the median of their stage
+  rejected_output: {min_count: 5, share_above: 0.2, min_runs: 10}   # a stage where more than share_above of its runs had an answer the schema rejected (ADR-132)
   stuck:         {min_count: 1}     # an open issue in a status a stage works on, past budgets.yml stalls.status_hours
   gate_refused:  {min_count: 2}     # inputs the injection gate stopped, per stage (issue stages and the panel's chat)
   # each product's numbers from `factory metrics` (ADR-083, ADR-084): a share past its limit, on at least

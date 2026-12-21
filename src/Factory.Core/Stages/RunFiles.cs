@@ -14,6 +14,9 @@ public sealed record RunRecord(string? JobId, string? StartedBy, string? Revisio
 
     /// <summary>The models.yml provider the run went on with after <see cref="FallbackFrom"/>'s limit (ADR-100).</summary>
     public string? FallbackTo { get; init; }
+
+    /// <summary>The schema errors of the first answer this run rejected (ADR-132); null when none was.</summary>
+    public string? Rejected { get; init; }
 }
 
 /// <summary>

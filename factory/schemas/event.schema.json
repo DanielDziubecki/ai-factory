@@ -259,6 +259,11 @@
     "pi_version": {
       "description": "What `pi --version` printed in the product's sandbox (ADR-041).",
       "type": "string"
+    },
+    "rejected": {
+      "description": "The schema errors of the run's first rejected answer, when it had one (ADR-132): masked, one line, cut. The judge counts these per stage.",
+      "type": "string",
+      "maxLength": 600
     }
   }
 }
