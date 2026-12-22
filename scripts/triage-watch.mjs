@@ -27,7 +27,8 @@ export function facts(state, prs, now) {
   // digits change from round to round ("3 of 5 runs failed"), the hold doesn't
   for (const hold of state.overall.holds) found.set(`hold ${hold.replace(/\d+/g, "N")}`, `the factory holds: ${hold}`);
   if (state.paused) found.set("paused", "the factory is paused");
-  if (!state.tick_running) found.set("tick", "the tick doesn't run");
+  // with every slot taken by an older tick's stages, each new tick ends in seconds: only a factory where nothing runs has stopped
+  if (!state.tick_running && !state.health.running) found.set("tick", "the tick doesn't run");
   if (state.git_hub_error) found.set("github", "the panel can't read GitHub");
   if (state.deploy?.state?.endsWith("failed")) found.set(`deploy ${state.deploy.sha}`, `deploy of ${state.deploy.sha}: ${state.deploy.state}`);
   if (state.overall.state === "idle" && state.pipeline.some(r => r.state === "due")) found.set("idle", "idle with work due");

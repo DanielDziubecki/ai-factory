@@ -5,7 +5,7 @@ import { facts, start, step } from "./triage-watch.mjs";
 
 const HOUR = 3_600_000;
 const now = Date.parse("2026-12-22T12:00:00Z");
-const calm = { waits_for_you: [], overall: { state: "working", holds: [] }, paused: false, tick_running: true, git_hub_error: null, deploy: null, pipeline: [] };
+const calm = { waits_for_you: [], overall: { state: "working", holds: [] }, paused: false, tick_running: true, health: { running: 0 }, git_hub_error: null, deploy: null, pipeline: [] };
 const pr = { url: "https://github.com/o/shop/pull/1", headRefOid: "a", isDraft: false, mergeStateStatus: "CLEAN", updatedAt: "2026-12-22T10:00:00Z" };
 const lines = (state, prs = []) => [...facts({ ...calm, ...state }, prs, now).values()];
 
@@ -49,6 +49,11 @@ test("idle must stand for two rounds", () => {
   const s = step(start(), { facts: idle }, now);
   assert.deepEqual(s.lines, []);
   assert.deepEqual(step(s.memory, { facts: idle }, now).lines, ["idle with work due"]);
+});
+
+test("no tick while stages run is a full factory, not a stopped one", () => {
+  assert.deepEqual(lines({ tick_running: false, health: { running: 4 } }), []);
+  assert.deepEqual(lines({ tick_running: false }), ["the tick doesn't run"]);
 });
 
 test("a tick that stops must stand for two rounds: none runs for a moment after a pull", () => {
