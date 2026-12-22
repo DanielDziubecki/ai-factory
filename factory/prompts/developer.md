@@ -34,6 +34,11 @@ Work order
    rule, a type check or CI configuration to make it pass: escalate instead. If it can't pass
    here for a reason outside the code (Docker, the network, a missing tool), escalate with the
    error: never report the work as done while `make check` fails. The factory runs it again.
+   It takes minutes, so run it once per state of the code, with its output in a file:
+   `make check > "$(git rev-parse --git-dir)/check.log" 2>&1; echo "exit $?"`. The exit code says whether it
+   passed; read the failures from that log with `grep` and `tail`, as often as you need. Run it again only
+   after a change, or to tell a flaky test from a broken one. While you fix one test, run just that test;
+   the last `make check` before you finish must be green on exactly what you commit.
 5. Commit in small logical commits with clear messages (`git add` the files you changed, then
    `git commit`). Leave nothing uncommitted.
 
