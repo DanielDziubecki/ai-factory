@@ -79,6 +79,9 @@ public sealed record DashboardInput
 
     /// <summary>Daniel paused this product alone from the page (ADR-060).</summary>
     public bool ProductPaused { get; init; }
+
+    /// <summary>The merge gate covers the product (attention.yml auto_merge): an approved PR waits for the gate, not for Daniel (ADR-151).</summary>
+    public bool MergeGate { get; init; }
     public required DateTimeOffset Now { get; init; }
     public required IReadOnlyList<StatusIssue> Issues { get; init; }
     public IReadOnlyList<OpenPr> Prs { get; init; } = [];
@@ -242,7 +245,7 @@ public static class Dashboard
             var status = StatusOf(issue);
             var title = Clean(issue.Title, TitleMax);
             var pr = PrOf(issue.Number);
-            var you = ForYou(issue, events, pr, repo);
+            var you = ForYou(issue, events, pr, repo, input.MergeGate);
             if (you is not null)
             {
                 waits.Add(you with { Title = title });
@@ -650,7 +653,7 @@ public static class Dashboard
     private static string Usd(double usd) => "$" + usd.ToString("0.00", CultureInfo.InvariantCulture);
 
     /// <summary>What an issue waits on Daniel for, and what to type; null when it doesn't.</summary>
-    private static WaitItem? ForYou(StatusIssue issue, List<JsonObject> events, int? pr, string repo)
+    private static WaitItem? ForYou(StatusIssue issue, List<JsonObject> events, int? pr, string repo, bool mergeGate)
     {
         var url = IssueUrl(repo, issue.Number);
         var prUrl = pr is { } n ? PrUrl(repo, n) : null;
@@ -681,7 +684,7 @@ public static class Dashboard
                 plan ? PlanSummary : Summary(moved, events, issue, pr));
         }
 
-        if (issue.Statuses is ["in-review"] && last is not null && last["stage"]?.ToString() == "reviewer" && last["outcome"]?.ToString() == Tick.Approved)
+        if (!mergeGate && issue.Statuses is ["in-review"] && last is not null && last["stage"]?.ToString() == "reviewer" && last["outcome"]?.ToString() == Tick.Approved)
         {
             return new WaitItem(issue.Number, "", "merge", "the review approved its PR", pr is null ? "merge its PR on GitHub" : $"merge PR #{Num(pr.Value)} on GitHub", url, pr, prUrl,
                 $"The reviewer approved {PrName(pr)} and it waits for a merge. Read the review and merge it on GitHub if you agree.")

@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Factory.Core.Attention;
 using Factory.Core.Friction;
 using Factory.Core.GitHub;
 using Factory.Core.Notify;
@@ -257,6 +258,7 @@ public static class UiCommand
         private readonly SemaphoreSlim _backlogGate = new(1, 1);
         private readonly TransitionRules _rules = TransitionRules.Load(paths);
         private readonly ModelsConfig _models = ModelsConfig.Load(Path.Combine(paths.Config, "models.yml"));
+        private readonly AutoMergeConfig _autoMerge = AttentionConfig.Load(Path.Combine(paths.Config, "attention.yml")).AutoMerge;
         private readonly DashboardLimits _limits = DashboardLimits.Parse(File.ReadAllText(Path.Combine(paths.Config, "budgets.yml")));
         private readonly string _frictionRepo = File.Exists(Path.Combine(paths.Config, "friction.yml")) ? FrictionConfig.Load(Path.Combine(paths.Config, "friction.yml")).Repo : "";
         private readonly FactoryControl _control = new(FactoryState.ControlPath());
@@ -346,6 +348,7 @@ public static class UiCommand
                         Repo = repo,
                         Product = name,
                         ProductPaused = _control.ProductPaused(name),
+                        MergeGate = _autoMerge.EnabledFor(name),
                         Now = now,
                         Issues = p.Issues,
                         Prs = p.Prs,

@@ -22,9 +22,9 @@ public enum CiState
 public sealed record CiCheck(string Name, string Bucket, string Link);
 
 /// <summary>
-/// The CI gate before a review (ADR-036): the reviewer reads a PR only once its checks passed. While
-/// they run, the review waits; when one failed, the issue goes back to the developer with the
-/// failed jobs' log tails as a review, without a model run.
+/// The CI gate before a review (ADR-036): when a check failed, the issue goes back to the developer with
+/// the failed jobs' log tails as a review, without a model run. While the checks run, the review waits,
+/// unless the merge gate waits for them anyway (<see cref="ReviewsBeside"/>, ADR-151).
 /// </summary>
 public static partial class PullRequestChecks
 {
@@ -102,6 +102,43 @@ public static partial class PullRequestChecks
         return checks.Any(c => c.Bucket == "pending") ? CiState.Pending : CiState.Passed;
     }
 
+    /// <summary>
+    /// ADR-151: whether a review may start while the checks still run. Only when the merge gate covers the product,
+    /// since it alone holds the merge until every check passed and sends a late failure back; when a review's
+    /// <c>changes</c> would still go to the developer (<paramref name="changesTo"/>), so the loop's last round reads a
+    /// PR with green CI; and once every check in <paramref name="first"/> (the secret scan) passed.
+    /// </summary>
+    public static bool ReviewsBeside(IReadOnlyList<CiCheck> checks, bool mergeGate, string? changesTo, IReadOnlyList<string> first)
+    {
+        ArgumentNullException.ThrowIfNull(checks);
+        ArgumentNullException.ThrowIfNull(first);
+        return mergeGate && changesTo == Attention.MergeGate.InDev && State(checks) == CiState.Pending
+            && first.Count > 0 && first.All(name => checks.Any(c => c.Name == name) && checks.Where(c => c.Name == name).All(c => c.Bucket == "pass"));
+    }
+
+    /// <summary>The end of each failed job's log, by the check's link; a log GitHub doesn't give is left out.</summary>
+    public static async Task<IReadOnlyDictionary<string, string>> TailsAsync(IGh gh, string repo, IReadOnlyList<CiCheck> failed, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(gh);
+        ArgumentNullException.ThrowIfNull(failed);
+        var tails = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var check in failed.Take(LoggedJobs))
+        {
+            if (JobId(check.Link) is not { } job)
+            {
+                continue;
+            }
+
+            var log = await gh.RunAsync(repo, ["run", "view", "--job", job, "--log-failed", "--repo", repo], null, cancellationToken);
+            if (log.ExitCode == 0)
+            {
+                tails[check.Link] = Tail(log.Stdout);
+            }
+        }
+
+        return tails;
+    }
+
     public static IReadOnlyList<CiCheck> Failed(IReadOnlyList<CiCheck> checks) =>
         [.. checks.Where(c => c.Bucket is "fail" or "cancel")];
 
@@ -129,14 +166,14 @@ public static partial class PullRequestChecks
     /// The send-back the developer reads as the latest review (<see cref="DeveloperThread.IsReview"/>):
     /// which checks failed on which commit, and the end of each failed job's log, fenced.
     /// </summary>
-    public static string SendBack(PullRequestSnapshot pr, IReadOnlyList<CiCheck> failed, IReadOnlyDictionary<string, string> tails, string role)
+    public static string SendBack(PullRequestSnapshot pr, IReadOnlyList<CiCheck> failed, IReadOnlyDictionary<string, string> tails, string role, bool approved = false)
     {
         ArgumentNullException.ThrowIfNull(pr);
         ArgumentNullException.ThrowIfNull(failed);
         ArgumentNullException.ThrowIfNull(tails);
         var sb = new StringBuilder();
         sb.AppendLine("## Review: changes requested").AppendLine();
-        sb.AppendLine(CultureInfo.InvariantCulture, $"CI failed on {pr.Url} at `{pr.HeadSha}`, so the {role} didn't review it. Make every failed check pass; the end of each failed job's log is below.").AppendLine();
+        sb.AppendLine(CultureInfo.InvariantCulture, $"CI failed on {pr.Url} at `{pr.HeadSha}`, {(approved ? $"after the {role} approved it: the code is fine to the {role}, so change only what the checks need" : $"so the {role} didn't review it")}. Make every failed check pass; the end of each failed job's log is below.").AppendLine();
         foreach (var check in failed)
         {
             sb.AppendLine(CultureInfo.InvariantCulture, $"### `{OneLine(check.Name)}` failed").AppendLine();

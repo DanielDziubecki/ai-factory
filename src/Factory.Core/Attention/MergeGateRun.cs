@@ -92,6 +92,23 @@ public sealed class MergeGateRun(IGh gh, IJev jev, AttentionConfig attention, Ri
 
         if (status == MergeGate.InReview)
         {
+            var sendBacks = new EventReader(events.Path).OutcomesSinceHuman(repo, issue, MergeGate.EventStage, MergeGate.OnCiFailed);
+            if (MergeGate.SendBack(pr, approval, sendBacks) is { } back)
+            {
+                // the failed runs with their logs; a failed status that is no check run has none, and goes on to Daniel below
+                var failed = Stages.PullRequestChecks.Failed(await Stages.PullRequestChecks.ReadAsync(gh, repo, pr.HeadSha, cancellationToken));
+                if (failed.Count > 0)
+                {
+                    if (apply)
+                    {
+                        await SendBackAsync(repo, issue, pr, snapshot, back, failed, cancellationToken);
+                    }
+
+                    steps.Add(new(issue, pr.Number, GateKind.SendBack, back.Reason, status, MergeGate.InDev));
+                    return steps;
+                }
+            }
+
             var review = MergeGate.FromReview(pr, approval, attention.Jev);
             switch (review.Kind)
             {
@@ -228,6 +245,19 @@ public sealed class MergeGateRun(IGh gh, IJev jev, AttentionConfig attention, Ri
                 $"PR #{Num(pr.Number)} at {MergeGate.ShortSha(pr.HeadSha)} conflicts with main.", decision.Reason,
                 "Nothing for you to do: the developer's next round starts from main and replaces the PR's branch, then it is reviewed again."), cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// The logs go on the issue first, as the latest review: the developer works from it, so without it nothing moves.
+    /// </summary>
+    private async Task SendBackAsync(string repo, int issue, PrFacts pr, PullRequestSnapshot snapshot, GateDecision decision, IReadOnlyList<CiCheck> failed, CancellationToken cancellationToken)
+    {
+        Require(MergeGate.InReview, MergeGate.InDev, decision.On!);
+        var tails = await Stages.PullRequestChecks.TailsAsync(gh, repo, failed, cancellationToken);
+        var comment = Stages.PullRequestChecks.SendBack(snapshot, failed, tails, MergeGate.ReviewerRole, approved: true);
+        await RequireAsync(repo, ["issue", "comment", Num(issue), "--repo", repo, "--body-file", "-"], comment, $"gh issue comment for #{Num(issue)}", cancellationToken);
+        await EditAsync(repo, issue, ["--remove-label", "status:" + MergeGate.InReview, "--add-label", "status:" + MergeGate.InDev], cancellationToken);
+        Append(repo, issue, pr, decision.On!, MergeGate.InReview, MergeGate.InDev, decision.Reason, null, null);
     }
 
     private void Require(string from, string to, string on)

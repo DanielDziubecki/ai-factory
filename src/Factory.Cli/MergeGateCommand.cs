@@ -88,7 +88,7 @@ public static class MergeGateCommand
             {
                 GateKind.Merge => apply ? "merged" : "would merge",
                 GateKind.Hold => apply ? "held for Daniel" : "would hold for Daniel",
-                GateKind.Advance or GateKind.Escalate or GateKind.Rebuild => (apply ? "moved " : "would move ") + $"{s.From} → {s.To}",
+                GateKind.Advance or GateKind.Escalate or GateKind.Rebuild or GateKind.SendBack => (apply ? "moved " : "would move ") + $"{s.From} → {s.To}",
                 _ => "waits",
             };
             Console.WriteLine($"merge gate #{s.Issue.ToString(CultureInfo.InvariantCulture)}{pr}: {verb}, {s.Reason}");

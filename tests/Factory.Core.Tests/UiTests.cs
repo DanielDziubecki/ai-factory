@@ -292,13 +292,14 @@ public sealed class DashboardTests
 
     internal static DashboardView Build(IReadOnlyList<StatusIssue> issues, IReadOnlyList<JsonObject> events, IReadOnlyList<TickStep>? plan = null,
         IReadOnlyList<RunningStage>? running = null, bool tickRunning = true, bool paused = false, IReadOnlyList<OpenPr>? prs = null,
-        IReadOnlyList<LiveRun>? runs = null, IReadOnlyList<StatusIssue>? closed = null) =>
+        IReadOnlyList<LiveRun>? runs = null, IReadOnlyList<StatusIssue>? closed = null, bool mergeGate = false) =>
         Dashboard.Build(new DashboardInput
         {
             Repo = Repo,
             Now = Now,
             Issues = issues,
             Closed = closed ?? [],
+            MergeGate = mergeGate,
             Events = events,
             Plan = plan ?? [],
             Running = running ?? [],
@@ -458,6 +459,10 @@ public sealed class DashboardTests
         Assert.Contains("PR #27", wait.Hint, StringComparison.Ordinal);
         Assert.Equal(27, Assert.Single(view.Pipeline).Pr);
     }
+
+    [Fact]
+    public void An_approved_pr_the_merge_gate_covers_doesnt_wait_for_you() =>   // ADR-151: its CI may still run
+        Assert.Empty(Build([I(9, "in-review")], [E(9, "reviewer", Tick.Approved, 5, model: "m/y")], mergeGate: true).WaitsForYou);
 
     [Fact]
     public void A_pr_the_merge_gate_held_waits_for_you_with_its_reason()
