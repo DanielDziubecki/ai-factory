@@ -192,7 +192,7 @@ public sealed class EvalCheckoutTests
     private static readonly ProductRegistration Product = new("shop", ["o/shop"]);
     private static readonly string Full = new('b', 40);
 
-    private sealed class Sandbox(bool cloned, string? found, string? head = null) : ISandbox
+    private sealed class Sandbox(bool cloned, string? found, string? head = null, bool replaced = false) : ISandbox
     {
         public List<string> Calls { get; } = [];
 
@@ -201,6 +201,7 @@ public sealed class EvalCheckoutTests
             var line = string.Join(' ', command);
             Calls.Add(line);
             var result = line.StartsWith("test -d", StringComparison.Ordinal) ? new AgentResult(cloned ? 0 : 1, "", "", false, TimeSpan.Zero)
+                : line.Contains("cat-file -e", StringComparison.Ordinal) ? new AgentResult(replaced ? 1 : 0, "", "", false, TimeSpan.Zero)
                 : line.Contains("--verify", StringComparison.Ordinal) ? found is null ? new AgentResult(1, "", "", false, TimeSpan.Zero) : new AgentResult(0, found + "\n", "", false, TimeSpan.Zero)
                 : line.EndsWith("rev-parse HEAD", StringComparison.Ordinal) ? new AgentResult(0, (head ?? found) + "\n", "", false, TimeSpan.Zero)
                 : new AgentResult(0, "", "", false, TimeSpan.Zero);
@@ -231,6 +232,18 @@ public sealed class EvalCheckoutTests
             $"git -C /home/agent/evals/shop worktree add -q --detach /home/agent/evals/shop-work {Full}",
             "git -C /home/agent/evals/shop-work rev-parse HEAD",
         ], box.Calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_pr_head_that_was_replaced_is_fetched_by_its_sha(bool replaced)
+    {
+        var box = new Sandbox(cloned: true, Full, replaced: replaced);
+
+        await new EvalCheckout(box).PrepareAsync(Product, Full, CancellationToken.None);
+
+        Assert.Equal(replaced, box.Calls.Contains($"git -C /home/agent/evals/shop fetch -q --no-tags origin {Full}"));
     }
 
     [Fact]
