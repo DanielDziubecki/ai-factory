@@ -205,6 +205,102 @@ public sealed class DevelopmentTests : IDisposable
         Assert.Empty(box.Pulled);
     }
 
+    // ADR-153: a product may name a shorter check for when the merge gate waits for CI's whole one
+
+    private static readonly ProductRegistration Quick = Product with { CheckBeforeCi = ["make", "restore", "build"] };
+
+    private Task<WorkCheck> CheckQuick(Sandbox box, Git git, ProductRegistration product, bool mergeGate) =>
+        Dev(box, git).CheckAsync(product, Work, Base, TimeSpan.FromMinutes(15), "https://github.com/o/shop.git", CancellationToken.None, mergeGate: mergeGate);
+
+    [Fact]
+    public async Task With_the_merge_gate_the_products_shorter_check_runs_and_the_pr_says_ci_runs_the_rest()
+    {
+        var (box, git) = Good();
+
+        var check = await CheckQuick(box, git, Quick, mergeGate: true);
+
+        Assert.True(check.Passed, check.Reason);
+        Assert.Contains("`make restore build` passed; CI runs `make check` on the PR", check.Reason, StringComparison.Ordinal);
+        var lines = box.Calls.Select(c => string.Join(' ', c.Command)).ToList();
+        Assert.Contains("make restore build", lines);
+        Assert.DoesNotContain("make check", lines);
+        // the other checks stay: the secret scan, the bundle and the protected paths
+        Assert.Contains(box.Calls, c => c.Command.Contains(SecretScan.Image));
+        Assert.Single(box.Pulled);
+        var (box2, git2) = Good("src/Api/Program.cs", ".github/workflows/ci.yml");
+        Assert.False((await CheckQuick(box2, git2, Quick, mergeGate: true)).Passed);
+    }
+
+    [Theory]
+    [InlineData(true, false)]   // names a shorter check, but nothing holds the merge until CI passed
+    [InlineData(false, true)]   // the gate covers it, but it names none
+    public async Task Without_the_merge_gate_or_a_shorter_check_the_whole_check_runs(bool quick, bool mergeGate)
+    {
+        var (box, git) = Good();
+
+        Assert.True((await CheckQuick(box, git, quick ? Quick : Product, mergeGate)).Passed);
+
+        Assert.Contains(box.Calls, c => string.Join(' ', c.Command) == "make check");
+        Assert.DoesNotContain(box.Calls, c => string.Join(' ', c.Command) == "make restore build");
+    }
+
+    [Fact]
+    public async Task A_failing_shorter_check_pushes_nothing()
+    {
+        var (box, git) = Good();
+        box.Rules["make restore build"] = new AgentResult(2, "error CS1002\n", "", false, TimeSpan.Zero);
+
+        var check = await CheckQuick(box, git, Quick, mergeGate: true);
+
+        Assert.False(check.Passed);
+        Assert.Contains("`make restore build` failed (exit 2)", check.Reason, StringComparison.Ordinal);
+        Assert.Contains("CS1002", check.Output, StringComparison.Ordinal);
+        Assert.Empty(box.Pulled);
+    }
+
+    [Fact]
+    public async Task A_developer_run_uses_the_shorter_check_only_when_told_the_gate_covers_the_product()
+    {
+        foreach (var gate in new[] { true, false })
+        {
+            var (box, git) = Good();
+            var gh = new Gh();
+            var run = new DevelopmentRun(Rules, new IssueStage(Rules, IssueStageTests.Loops, gh, Events), gh, new FileTokenSource("ddagents-ai", Token), Dev(box, git), Work, Base, TimeSpan.FromMinutes(15), mergeGate: gate);
+
+            await run.FinishAsync(Request with { Product = Quick }, Done(), "in-dev", post: false, CancellationToken.None);
+
+            Assert.Equal(gate, !box.Calls.Any(c => string.Join(' ', c.Command) == "make check"));
+        }
+    }
+
+    [Theory]
+    [InlineData("make restore build", 3)]
+    [InlineData("", 0)]
+    [InlineData("make build; id", 0)]
+    [InlineData("make $(id)", 0)]
+    public void The_shorter_check_is_read_as_plain_words(string value, int words)
+    {
+        var dir = Path.Combine(_tmp, "products", "shop");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "sandbox.env"), $"REPOS=\"o/shop\"\nCHECK_BEFORE_CI=\"{value}\"\n");
+
+        if (words == 0)
+        {
+            Assert.Throws<FormatException>(() => ProductRegistration.Load(new FactoryPaths(_tmp), "shop"));
+        }
+        else
+        {
+            Assert.Equal(words, ProductRegistration.Load(new FactoryPaths(_tmp), "shop").CheckBeforeCi.Count);
+        }
+    }
+
+    [Fact]
+    public void Job_radar_leaves_its_tests_to_ci_and_a_product_that_names_nothing_runs_the_whole_check()
+    {
+        Assert.Equal(["make", "restore", "format", "build"], ProductRegistration.Load(Paths, "job-radar").CheckBeforeCi);
+        Assert.Empty(ProductRegistration.Load(Paths, "factory-self").CheckBeforeCi);
+    }
+
     // ADR-036: the secret scan, as the product's CI runs it, before anything leaves the sandbox
 
     [Fact]

@@ -117,7 +117,7 @@ mcp_servers:
 # touches a protected path is never pushed: a workflow on a pushed branch runs on GitHub, and could
 # ask for the factory's own runner. `products/**` is a product's registration, what its sandbox may reach:
 # Daniel's, also when the factory builds itself (ADR-066). `check` runs in the worktree, inside the
-# sandbox only.
+# sandbox only; a product's sandbox.env may name a shorter command for when its CI runs the whole check (ADR-153).
 workspace:
   protected_paths: [".github/**", "factory/**", "products/**"]
   check: ["make", "check"]

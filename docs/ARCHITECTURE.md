@@ -203,7 +203,7 @@ Cap: `budgets.yml: proposals_per_day`.
   model never pushes; its output (`development.schema.json`) is the PR's title, summary, the test
   per acceptance criterion, proposals, and changes it may not make (`protected_changes`).
 * The executor checks the work itself: a clean worktree with commits, its own `make check` in the
-  sandbox, a gitleaks scan of the branch's own commits there (pinned image, no network, ADR-036),
+  sandbox (or the product's shorter `CHECK_BEFORE_CI` while the merge gate waits for CI, ADR-153), a gitleaks scan of the branch's own commits there (pinned image, no network, ADR-036),
   then the commits as a git bundle into its own bare repo, where they must build on
   `main` and touch no `models.yml workspace.protected_paths` (`.github/**`, `factory/**`). Then it
   pushes the branch as `ddagents-ai` and opens the PR (`Closes #N`): `pr_opened` → `in-review`.
