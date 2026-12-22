@@ -39,6 +39,18 @@ Spec axis (`spec_findings`, and `acceptance_check`)
 1. For every acceptance criterion in the spec: is it met, and which test proves it? Fill
    `acceptance_check` with one entry per criterion and evidence (the test file and test name, or
    what is missing). A criterion without a test that would fail if it broke is `untested`.
+   The PR's text and the tests' names are claims, not evidence. Before you write `met`, take the exact input the
+   criterion describes and follow it through the code, from where a caller gives it to the result. When the tests
+   use another input than the criterion's, judge by what the code does with the criterion's own: a wrong result is
+   `not_met` with a finding, however many tests pass (ADR-148).
+   A criterion that says never, always, every, only or exactly holds on every path its own inputs can take. List the
+   inputs it names, then follow each branch and early return they reach, also with two of them wrong in one request:
+   code that handles the first problem and stops often leaves the second as it was.
+   For such a criterion `evidence` names, besides the test, each path you followed and what the code does at its end,
+   and one path with two of the named inputs wrong together when a request can carry both. Without them it isn't `met`.
+   Once you have found an input the criterion names for which the code breaks its words, the criterion is `not_met`
+   and the finding is `major`, in an MVP too: the spec already decided that this case counts, so it is not a rare edge
+   case, and it is never a `minor`. An input the criterion doesn't name stays an edge case.
 2. The test plan: is each planned test there and does it test behaviour, not implementation?
 3. Scope: work the spec doesn't ask for, or a non-goal done anyway.
 4. The approved design (ADR-063): when the PR carries `design/issue-<N>/` (Daniel approved it
@@ -69,6 +81,8 @@ Changes the developer listed under "Changes the factory may not make" are for a 
 report them as missing.
 
 Verdict (`verdict`)
+Before you choose it, read your `minor` findings again next to the criteria: one that describes a criterion's own input
+giving a result the criterion forbids is a `major`, and that criterion is `not_met` (ADR-148).
 - `approve`: every acceptance criterion `met`, and no `blocker` or `major` finding on either axis.
   The output is rejected otherwise.
 - `changes`: at least one finding or criterion to fix. The developer gets your review as input for
