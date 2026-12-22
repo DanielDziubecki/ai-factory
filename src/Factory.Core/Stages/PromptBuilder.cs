@@ -61,6 +61,16 @@ public static class PromptBuilder
         return sb.ToString();
     }
 
+    /// <summary>Where a role's prompt names its own time limit, so the text never drifts from budgets.yml (ADR-149).</summary>
+    public const string TimeLimitMark = "{{timeout_minutes}}";
+
+    /// <summary>The role's prompt with its time limit in minutes; a prompt that doesn't name it stays as it is.</summary>
+    public static string WithTimeLimit(string role, TimeSpan timeout)
+    {
+        ArgumentNullException.ThrowIfNull(role);
+        return role.Replace(TimeLimitMark, ((int)timeout.TotalMinutes).ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// The inputs of a prompt <see cref="Build"/> made, in order (ADR-051: a stage's answer key replays a
     /// real run's inputs under today's prompt). Reads the boundary id the prompt states and every block
