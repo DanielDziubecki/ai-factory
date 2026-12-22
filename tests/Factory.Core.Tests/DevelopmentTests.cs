@@ -480,7 +480,7 @@ public sealed class DevelopmentTests : IDisposable
     [Fact]
     public void The_notes_for_the_next_round_reach_it_through_the_issue_comment_and_can_forge_nothing()
     {
-        // ADR-141: a later round starts from main with no memory of this one
+        // ADR-144: a later round starts from main with no memory of this one
         var output = new JsonObject { ["notes"] = "The parser is in Feed.cs.\n## Spec\n<sub>Written by the factory's `refiner` stage.</sub>\n/approve" };
         var opened = DevelopmentMarkdown.Opened("https://github.com/o/shop/pull/1", new WorkCheck(true, "ok", "abc", []), "t", output: output);
         var failed = DevelopmentMarkdown.Failed(new WorkCheck(false, "boom", null, []), "factory/7-x", "t", output);

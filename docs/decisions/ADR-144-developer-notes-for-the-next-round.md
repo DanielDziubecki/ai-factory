@@ -1,4 +1,4 @@
-# ADR-141 The developer leaves notes for the next round — amends ADR-026, ADR-031
+# ADR-144 The developer leaves notes for the next round — amends ADR-026, ADR-031
 
 Status: accepted (2026-12-22)
 
