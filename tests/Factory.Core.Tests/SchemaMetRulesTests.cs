@@ -22,6 +22,7 @@ public sealed class SchemaMetRulesTests
     private static JsonObject Approval(params JsonNode[] findings) => new()
     {
         ["verdict"] = "approve",
+        ["card"] = ReviewCardTests.Card(),
         ["summary"] = "It does what the spec asks for, with a test for each criterion.",
         ["standards_findings"] = new JsonArray(findings),
         ["spec_findings"] = new JsonArray(),
