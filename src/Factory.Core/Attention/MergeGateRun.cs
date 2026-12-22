@@ -206,7 +206,7 @@ public sealed class MergeGateRun(IGh gh, IJev jev, AttentionConfig attention, Ri
         await EditAsync(repo, issue, ["--add-label", attention.Labels.NeedsHuman], cancellationToken);
         Append(repo, issue, pr, MergeGate.OnHold, null, null, decision.Reason, riskResult, record);
         await CommentAsync(repo, issue, Comment("Merge gate: waits for Daniel",
-            $"PR #{Num(pr.Number)} at {MergeGate.ShortSha(pr.HeadSha)} doesn't merge without Daniel.", decision.Reason,
+            $"PR #{Num(pr.Number)} at {MergeGate.ShortSha(pr.HeadSha)} doesn't merge without Daniel.", decision.Details is { } details ? $"{decision.Reason}\n\n{details}" : decision.Reason,
             $"Merge it when you agree. Remove `{attention.Labels.NeedsHuman}` to have the gate ask again."), cancellationToken);
         await NotifyAsync(repo, issue, url, $"#{Num(issue)} waits for your merge", decision.Reason, cancellationToken);
     }

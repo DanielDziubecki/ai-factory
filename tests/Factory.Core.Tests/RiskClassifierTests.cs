@@ -84,6 +84,24 @@ public class RiskClassifierTests
     [Fact] public void Medium_size_change() => Assert.Equal(RiskTier.Medium, Tier(F("docs/a.md", 400)));
 
     [Fact]
+    public void The_causes_name_only_the_rules_at_the_tier_once_each_and_no_path()
+    {
+        var r = RiskClassifier.Classify(
+            [F("design/issue-9/mockup/index.html", 1457), F("src/Api/Auth/Login.cs"), F("src/Api/Auth/Session.cs"), F("src/Api/Orders.cs", 200), F("docs/a.md")],
+            Rules, addedDependencies: ["Some.Package"]);
+
+        Assert.Equal(["authentication/authorization (2 files)", "very large change (1672 changed lines)", "new dependencies: Some.Package"], r.Causes);
+    }
+
+    [Fact]
+    public void Files_no_rule_names_are_one_cause_and_a_low_change_has_none()
+    {
+        Assert.Equal(["files no risk rule covers (2 files)"], RiskClassifier.Classify([F("src/a.go"), F("src/b.go")], Rules).Causes);
+        Assert.Empty(RiskClassifier.Classify([F("docs/a.md")], Rules).Causes);
+        Assert.Empty(RiskClassifier.Classify([], Rules).Causes);
+    }
+
+    [Fact]
     public void Llm_can_raise()
     {
         var r = RiskClassifier.Classify([F("docs/a.md")], Rules, llmTier: RiskTier.High);
