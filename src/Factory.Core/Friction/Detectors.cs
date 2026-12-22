@@ -162,13 +162,16 @@ public static class Detectors
 
     /// <summary>
     /// Runs that cost more than <c>factor</c> times the median of their stage's runs in the window,
-    /// judged only for a stage with at least <c>min_runs</c> costed runs.
+    /// judged only for a stage with at least <c>min_runs</c> costed runs. Once the window has events that count
+    /// every model call (ADR-139), only those are compared: next to the older, lower costs each would be an outlier.
     /// </summary>
     public static IReadOnlyList<Finding> CostOutliers(IEnumerable<JsonObject> window, CostOutlierConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
         var findings = new List<Finding>();
-        foreach (var stage in window.Where(e => IsRun(e) && Spend.Cost(e) > 0).GroupBy(Stage).OrderBy(g => g.Key, StringComparer.Ordinal))
+        var runs = window.Where(e => IsRun(e) && Spend.Cost(e) > 0).ToList();
+        runs = runs.Exists(e => ProviderBalance.LoadOf(e) is not null) ? [.. runs.Where(e => ProviderBalance.LoadOf(e) is not null)] : runs;
+        foreach (var stage in runs.GroupBy(Stage).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
             var costs = stage.Select(Spend.Cost).Order().ToList();
             if (costs.Count < config.MinRuns)

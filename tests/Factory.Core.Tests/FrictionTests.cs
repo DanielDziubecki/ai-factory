@@ -166,6 +166,21 @@ public sealed class FrictionDetectorTests
     }
 
     [Fact]
+    public void Runs_with_every_call_counted_are_not_outliers_next_to_older_ones()
+    {
+        // ADR-139: six old runs at the last call's cost, then runs counted whole
+        var events = Enumerable.Range(0, 6).Select(i => E(i + 10 + 1, "reviewer", "done", "m", cost: 0.1)).ToList();
+        for (var i = 0; i < 6; i++)
+        {
+            var e = E(i + 1, "reviewer", "done", "m", cost: 2);
+            e["load"] = 1000.0;
+            events.Add(e);
+        }
+
+        Assert.DoesNotContain(Find([.. events]), f => f.Fingerprint == "cost-outlier:reviewer" && f.Count > 0);
+    }
+
+    [Fact]
     public void A_run_costing_far_over_its_stage_s_median_is_an_outlier()
     {
         var events = Enumerable.Range(0, 6).Select(i => E(i + 1, "reviewer", "done", "m", cost: 0.10)).ToList();
