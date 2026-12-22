@@ -266,7 +266,7 @@ sandbox, production, its health check, and on failure a rollback and a `type:bug
 
 Until Phase 4 "auto-merge" is Jev's merge gate (ADR-013, ADR-035), on only for the products
 attention.yml lists. After an approving review the tick moves the issue to `ready-to-merge` once
-every check on the PR's head passed (a failed check or a conflict → `needs-human`). There the gate
+every check on the PR's head passed (a failed check or a conflict → `needs-human`, a conflict also before any check reports: GitHub runs no CI on it). There the gate
 checks every brake again (not the factory's repo, the approval is for the head, checks and merge
 state, tier `low`/`medium` over every path the diff names, the whole diff fits Jev, the daily
 limit), then asks Jev; only a clear `no_attention` merges, at the reviewed commit. Anything else
