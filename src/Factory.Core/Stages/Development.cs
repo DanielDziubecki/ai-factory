@@ -307,7 +307,7 @@ public static class DevelopmentMarkdown
 {
     public const int MaxOutput = 3000;
 
-    /// <summary>The heading of the developer's notes in its issue comment; developer.md names it (ADR-141).</summary>
+    /// <summary>The heading of the developer's notes in its issue comment; developer.md names it (ADR-144).</summary>
     public const string NotesHeading = "### Notes for the next round";
 
     public static string Title(JsonObject output) => (output["title"]?.GetValue<string>() ?? "").Trim() is { Length: > 0 } t ? t : "Factory change";
@@ -405,7 +405,7 @@ public static class DevelopmentMarkdown
     }
 
     /// <summary>
-    /// What the run learned, for the next round's developer, who reads this comment (ADR-031, ADR-141); empty without any.
+    /// What the run learned, for the next round's developer, who reads this comment (ADR-031, ADR-144); empty without any.
     /// Quoted, so no line of the model's text can pass for a heading, a command or another stage's footer.
     /// </summary>
     private static string Notes(JsonObject? output)
