@@ -342,7 +342,10 @@ public static class UiCommand
                         RetryAfter = _limits.RetryAfter,
                         Others = [.. running.Where(r => !Mine(r.Product)).Select(r => r.Role)],
                     };
-                    var plan = Tick.Plan(repo, [.. p.Issues.Select(i => new OpenIssue(i.Number, i.Labels))], _rules, _models, new EventReader(_events.Path), state);
+                    // ADR-079, ADR-155: the panel's plan sees the same waits the tick's does
+                    var plans = PlanDependencies.All(new PlanStore(FactoryState.PlansPath()), repo);
+                    var open = p.Issues.Select(i => new OpenIssue(i.Number, i.Labels) { WaitsFor = i.WaitsFor, PlanDependsOn = plans.GetValueOrDefault(i.Number) ?? [] }).ToList();
+                    var plan = Tick.Plan(repo, open, _rules, _models, new EventReader(_events.Path), state);
                     inputs.Add(new DashboardInput
                     {
                         Repo = repo,
@@ -485,7 +488,7 @@ public static class UiCommand
             var repo = p.Product.MainRepo;
             try
             {
-                var issues = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "open", "--limit", "1000", "--json", "number,title,labels,author"], null, cancellationToken);
+                var issues = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "open", "--limit", "1000", "--json", "number,title,labels,author,body"], null, cancellationToken);
                 var closed = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "closed", "--limit", "100", "--json", "number,title,labels"], null, cancellationToken);
                 var prs = await gh.RunAsync(repo, ["pr", "list", "--repo", repo, "--state", "open", "--limit", "200", "--json", "number,headRefName"], null, cancellationToken);
                 if (issues.ExitCode != 0 || prs.ExitCode != 0 || closed.ExitCode != 0)

@@ -501,6 +501,19 @@ public sealed class SchedulerTests : IDisposable
     }
 
     [Fact]
+    public void All_plan_dependencies_of_a_repo_are_read_at_once()
+    {
+        Approved();
+
+        var all = PlanDependencies.All(Store, "o/shop");
+
+        Assert.Equal([100, 101, 102], all.Keys.Order());
+        Assert.Empty(all[100]);
+        Assert.Equal([100], all[101]);
+        Assert.Equal([100, 101], all[102]);
+    }
+
+    [Fact]
     public void The_milestone_block_holds_facts_and_no_instruction()
     {
         Approved();

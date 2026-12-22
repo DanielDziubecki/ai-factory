@@ -295,8 +295,30 @@ public static class PlanDependencies
         var ticket = ApprovablePlan.Parse(record.Plan).Milestones.SelectMany(m => m.Tickets).FirstOrDefault(t => t.Key == key);
         return ticket is null
             ? []
-            : [.. ticket.DependsOn.Select(d => record.Tickets.TryGetValue(d, out var n) ? n : 0).Where(n => n > 0 && n != issue).Distinct()];
+            : Issues(record, ticket, issue);
     }
+
+    /// <summary>Every created ticket of the repo's plans with its plan dependencies, read once (for the tick and the panel).</summary>
+    public static IReadOnlyDictionary<int, IReadOnlyList<int>> All(PlanStore plans, string repo)
+    {
+        ArgumentNullException.ThrowIfNull(plans);
+        var map = new Dictionary<int, IReadOnlyList<int>>();
+        foreach (var record in plans.All(repo))
+        {
+            foreach (var ticket in ApprovablePlan.Parse(record.Plan).Milestones.SelectMany(m => m.Tickets))
+            {
+                if (record.Tickets.TryGetValue(ticket.Key, out var issue))
+                {
+                    map.TryAdd(issue, Issues(record, ticket, issue));
+                }
+            }
+        }
+
+        return map;
+    }
+
+    private static IReadOnlyList<int> Issues(PlanRecord record, PlanTicket ticket, int issue) =>
+        [.. ticket.DependsOn.Select(d => record.Tickets.TryGetValue(d, out var n) ? n : 0).Where(n => n > 0 && n != issue).Distinct()];
 }
 
 public static class MilestoneContext
