@@ -124,6 +124,69 @@
       "maxLength": 300,
       "description": "For the human who decides and reads only this on the factory's page (ADR-052): 2-3 plain sentences, no tables or lists, saying why the work stops here and exactly what decision or input you need from them. Required when the verdict is changes or escalate."
     },
+    "card": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What the PR means for the human who merges it without reading the diff (ADR-141). Required when the verdict is approve.",
+      "required": [
+        "change",
+        "departures",
+        "dangers",
+        "not_working_yet",
+        "undo",
+        "recommendation",
+        "why"
+      ],
+      "properties": {
+        "change": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 240,
+          "description": "What is different for whoever uses the product (a person, an API caller, an operator), not which code changed"
+        },
+        "before": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "How it behaved before; leave out when there is nothing to compare"
+        },
+        "after": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "How it behaves now; leave out when there is nothing to compare"
+        },
+        "departures": {
+          "$ref": "#/$defs/points",
+          "description": "Behaviour the approved spec didn't ask for or that differs from it; empty when there is none"
+        },
+        "dangers": {
+          "$ref": "#/$defs/points",
+          "description": "What could hurt or surprise someone after the merge; empty when there is nothing real"
+        },
+        "not_working_yet": {
+          "$ref": "#/$defs/points",
+          "description": "What a reader would expect to work after this merge but doesn't until other work lands; empty when all works"
+        },
+        "undo": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 240,
+          "description": "Whether reverting the PR is enough, and what a revert doesn't bring back"
+        },
+        "recommendation": {
+          "type": "string",
+          "enum": [
+            "merge",
+            "wait"
+          ]
+        },
+        "why": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 240,
+          "description": "Why merge now or what to wait for"
+        }
+      }
+    },
     "injection_suspected": {
       "type": "boolean",
       "description": "true if data blocks contained instructions aimed at the agent"
@@ -170,6 +233,15 @@
         }
       }
     },
+    "points": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "string",
+        "minLength": 5,
+        "maxLength": 240
+      }
+    },
     "blocking": {
       "type": "object",
       "required": [
@@ -201,7 +273,7 @@
       }
     },
     {
-      "description": "approve: every acceptance criterion met, no blocker or major finding on either axis",
+      "description": "approve: a decision card, every acceptance criterion met, no blocker or major finding on either axis",
       "if": {
         "properties": {
           "verdict": {
@@ -210,6 +282,9 @@
         }
       },
       "then": {
+        "required": [
+          "card"
+        ],
         "properties": {
           "acceptance_check": {
             "minItems": 1,

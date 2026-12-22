@@ -249,6 +249,10 @@ h2 { margin: 0; font-size: var(--font-size-section); font-weight: var(--font-wei
 .title { font-weight: var(--font-weight-semibold); font-size: var(--font-size-title); line-height: var(--line-height-snug); overflow-wrap: anywhere; letter-spacing: -.01em; }
 .wait .title { font-size: var(--font-size-title); }
 .brief { margin: var(--space-md) 0; font-size: var(--font-size-body); max-width: 68ch; overflow-wrap: anywhere; }
+.decision dl { margin: 0 0 var(--space-md); max-width: 68ch; }
+.decision dt { color: var(--muted); font-size: var(--font-size-small); margin-top: var(--space-md); }
+.decision dt.warn { color: var(--ink); font-weight: var(--font-weight-semibold); }
+.decision dd { margin: var(--space-xs) 0 0; font-size: var(--font-size-body); overflow-wrap: anywhere; }
 .why { color: var(--muted); margin: var(--space-sm) 0; overflow-wrap: anywhere; }
 .hint { color: var(--muted); font-size: var(--font-size-small); }
 .do { display: grid; gap: var(--space-sm); margin-top: var(--space-sm); }

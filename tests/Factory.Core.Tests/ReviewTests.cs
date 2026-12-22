@@ -44,6 +44,11 @@ public sealed class ReviewSchemaTests
             output["brief"] = "AC2 and AGENTS.md disagree, so the PR can't satisfy both. Decide which one wins.";
         }
 
+        if (verdict == "approve")
+        {
+            output["card"] = ReviewCardTests.Card();
+        }
+
         if (verdict == "escalate")
         {
             output["escalation"] = new JsonObject
@@ -666,6 +671,7 @@ public sealed class ReviewRunTests : IDisposable
         Assert.Equal(Pr.HeadSha, e["head_sha"]!.ToString());   // the commit it approved: the merge gate merges only that (ADR-035)
         Assert.Null(e["to_status"]);   // not a move: the round count and the tick ignore it
         Assert.Null(e["model"]);       // not a run: the daily limit ignores it
+        Assert.Equal("Callers can ask whether the service is up.", e["card"]!["change"]!.ToString());   // what Daniel decides from (ADR-141)
         Assert.Empty(new SchemaValidator(Paths.Schemas).Validate("event.schema.json", e));
     }
 
