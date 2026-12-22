@@ -16,6 +16,12 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
     public bool PlanAhead { get; init; }
 
     /// <summary>
+    /// What the executor runs on a developer's work instead of the whole check when the PR's CI runs that anyway
+    /// (ADR-153): sandbox.env CHECK_BEFORE_CI, an argument list without a shell; empty when unset, so the whole check runs.
+    /// </summary>
+    public IReadOnlyList<string> CheckBeforeCi { get; init; } = [];
+
+    /// <summary>
     /// What an issue stage is told about the product's stage (ADR-097): for an MVP, which findings may cost a round and
     /// which wait for the beta; nothing for a product in production, whose work is judged as before. They are the factory's
     /// own rules, so they go after the role's prompt, never into an untrusted_data block, where a model reads rules about
@@ -76,6 +82,7 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
         var repos = new List<string>();
         var stage = ProductStage.Production;
         var planAhead = false;
+        string[] checkBeforeCi = [];
         foreach (var raw in File.ReadAllLines(file))
         {
             var line = raw.Trim();
@@ -111,6 +118,14 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
                         _ => throw new FormatException($"{file}: PLAN_AHEAD is yes or no, not {value}"),
                     };
                     break;
+                case "CHECK_BEFORE_CI":
+                    checkBeforeCi = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (checkBeforeCi.Length == 0 || !checkBeforeCi.All(a => CommandWord().IsMatch(a)))
+                    {
+                        throw new FormatException($"{file}: CHECK_BEFORE_CI is a command and its arguments in letters, digits and _./:=-, not {value}");
+                    }
+
+                    break;
                 case "STAGE":
                     stage = value switch
                     {
@@ -124,7 +139,7 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
             }
         }
 
-        return new ProductRegistration(name, repos) { Stage = stage, PlanAhead = planAhead };
+        return new ProductRegistration(name, repos) { Stage = stage, PlanAhead = planAhead, CheckBeforeCi = checkBeforeCi };
     }
 
     /// <summary>
@@ -180,6 +195,9 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
 
     [GeneratedRegex("^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?/[A-Za-z0-9_.][A-Za-z0-9_.-]*$")]
     private static partial Regex RepoName();
+
+    [GeneratedRegex("^[A-Za-z0-9_./:=-]+$")]
+    private static partial Regex CommandWord();
 }
 
 /// <summary>How strictly the factory judges a product's work (ADR-097).</summary>

@@ -27,6 +27,8 @@ DISK=30GiB
 STAGE="mvp"
 # Plan the next milestone while the current one is built (ADR-104): yes or no; no if left out
 PLAN_AHEAD="yes"
+# What the factory runs on a developer's work before the PR when CI runs `make check` anyway (ADR-153); `make check` if left out
+CHECK_BEFORE_CI="make restore format build"
 ```
 
 `STAGE="mvp"` is for a proof of concept on staging. Its critics and reviewer block only on an unmet
@@ -42,6 +44,10 @@ for review or your `/approve`, the tick opens the next `### M<n> — title` sect
 numbered above every GitHub milestone (`M1: …`) and every earlier `Plan M…` issue. The idea planner and
 the plan critic plan it, and its tickets start once you `/approve`. `/reject` it and the tick moves on to
 the milestone after it.
+
+`CHECK_BEFORE_CI` names a shorter command than `make check`, run in the worktree without a shell, for a product
+whose tests take minutes. Set it only when the repo's CI runs all of `make check` on every PR. It counts only
+while the merge gate covers the product (`factory/config/attention.yml`): the gate merges nothing before CI is green.
 
 ## `products/<product>/allowlist.txt` (optional)
 
