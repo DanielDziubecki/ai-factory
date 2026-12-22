@@ -507,10 +507,10 @@ public static class UiCommand
             }
         }
 
-        /// <summary>The newest run files, each parsed again only when it grew.</summary>
+        /// <summary>The newest run files and those of the stages at work, each parsed again only when it grew.</summary>
         private List<LiveRun> Runs()
         {
-            var files = new RunFiles(FactoryState.RunsPath()).Runs().TakeLast(RunsShown).ToList();
+            var files = new RunFiles(FactoryState.RunsPath()).Newest(RunsShown, _locked.SelectMany(p => p.Value.Select(issue => (p.Key, issue))));
             foreach (var gone in _runs.Keys.Except(files, StringComparer.Ordinal).ToList())
             {
                 _runs.Remove(gone);
