@@ -194,13 +194,21 @@ public static class StageCommand
             }
         }
 
-        // ADR-036: a review reads only a PR whose checks passed; red CI goes back to the developer without a model run
+        // ADR-036: red CI goes back to the developer without a model run; ADR-151: the review may run beside checks still going
         if (pr is not null)
         {
             var checks = await PullRequestChecks.ReadAsync(gh!, product.MainRepo, pr.HeadSha, cancellationToken);
             switch (PullRequestChecks.State(checks))
             {
                 case CiState.Pending:
+                    var gate = AttentionConfig.Load(Path.Combine(paths.Config, "attention.yml"));
+                    var onChanges = issueStage!.Decide(product.MainRepo, issue, status!, role, PullRequestChecks.ChangesResult()).To;
+                    if (PullRequestChecks.ReviewsBeside(checks, gate.AutoMerge.EnabledFor(product.Name), onChanges, gate.Jev.SendAfterChecks))
+                    {
+                        Console.Error.WriteLine($"{pr.Url}: CI still runs on the PR; the {role} reads it meanwhile, and the merge gate waits for CI (ADR-151)");
+                        break;
+                    }
+
                     Console.Error.WriteLine($"{pr.Url}: CI still runs on the PR; the {role} waits for it");
                     return Waits;
                 case CiState.Failed:
@@ -607,21 +615,7 @@ public static class StageCommand
     {
         var repo = request.Product.MainRepo;
         var failed = PullRequestChecks.Failed(checks);
-        var tails = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var check in failed.Take(PullRequestChecks.LoggedJobs))
-        {
-            if (PullRequestChecks.JobId(check.Link) is not { } job)
-            {
-                continue;
-            }
-
-            var log = await gh.RunAsync(repo, ["run", "view", "--job", job, "--log-failed", "--repo", repo], null, cancellationToken);
-            if (log.ExitCode == 0)
-            {
-                tails[check.Link] = PullRequestChecks.Tail(log.Stdout);
-            }
-        }
-
+        var tails = await PullRequestChecks.TailsAsync(gh, repo, failed, cancellationToken);
         var comment = PullRequestChecks.SendBack(pr, failed, tails, request.Role);
         var result = PullRequestChecks.ChangesResult();
         var decision = stage.Decide(repo, request.Issue, from, request.Role, result);

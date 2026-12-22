@@ -457,7 +457,7 @@ public static class Tick
             // an approving review moves nothing (ADR-030): the issue waits for a human's merge, not another review
             if (last is not null && last["stage"]?.ToString() == role && last["outcome"]?.ToString() == Approved)
             {
-                steps.Add(new(issue.Number, null, $"the {role} approved its PR; it waits for a human's merge"));
+                steps.Add(new(issue.Number, null, $"the {role} approved its PR; it waits for the merge"));
                 continue;
             }
 
