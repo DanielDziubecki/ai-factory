@@ -204,6 +204,28 @@ function commands(hint) {
   });
 }
 
+/** What a PR changes, risks and still lacks, to decide its merge without the diff (ADR-141). Model text, only ever as text. */
+function decision(card) {
+  const r = card.review;
+  const row = (label, body, cls) => {
+    const items = (Array.isArray(body) ? body : [body]).filter(Boolean);
+    return items.length ? [el("dt", { class: cls }, label), ...items.map((x) => el("dd", { class: cls }, x))] : [];
+  };
+  const size = card.size;
+  const lines = size ? ["code", "tests", "docs", "design", "generated"].filter((k) => size[k]).map((k) => `${size[k].toLocaleString()} ${k}`).join(", ") : "";
+  return el("div", { class: "decision" },
+    el("p", { class: "brief" }, el("strong", {}, r.recommendation === "merge" ? "Merge. " : "Wait. "), r.why),
+    el("dl", {},
+      row("What changes", r.change),
+      row("Why it waits for you", card.held),
+      row("Not in the spec", r.departures, "warn"),
+      row("Watch out", r.dangers, "warn"),
+      row("Doesn't work yet", r.not_working_yet, "warn"),
+      card.full ? [row("Before", r.before), row("After", r.after), row("Undo", r.undo)].flat() : null,
+      row("Checked", card.proof),
+      card.full && lines ? row("Changed lines", lines) : null));
+}
+
 function renderYou(v) {
   const items = v.waits_for_you;
   $("you-count").textContent = String(items.length);
@@ -214,7 +236,7 @@ function renderYou(v) {
     return el("div", { class: entering(`wait:${w.product}#${w.issue}:${w.kind}`, "card wait") },
       el("div", { class: "title" }, el("span", { class: "kind" }, w.kind), tag(v, w.product), link(w.issue_url, `#${w.issue}`), " ", w.title),
       // the crux in two or three sentences, why it stopped and what you decide (ADR-052); text, never HTML
-      w.summary ? el("p", { class: "brief" }, w.summary) : el("div", { class: "why" }, w.why),
+      w.card ? decision(w.card) : w.summary ? el("p", { class: "brief" }, w.summary) : el("div", { class: "why" }, w.why),
       typed ? el("div", { class: "hint" }, "Comment on the issue with one of:") : null,
       el("div", { class: "do" }, commands(w.hint)),
       el("div", { class: "do" },

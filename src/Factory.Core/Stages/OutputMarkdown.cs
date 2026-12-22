@@ -96,6 +96,7 @@ public static class OutputMarkdown
         var sb = new StringBuilder();
         sb.AppendLine(CultureInfo.InvariantCulture, $"## Review: {VerdictText(S(output, "verdict"))}").AppendLine();
         Brief(sb, output);
+        Card(sb, ReviewCard.Of(output));
         if (pr is not null)
         {
             sb.AppendLine(CultureInfo.InvariantCulture, $"Reviewed {pr.Url} at `{pr.HeadSha}`.").AppendLine();
@@ -322,6 +323,36 @@ public static class OutputMarkdown
         {
             sb.AppendLine(CultureInfo.InvariantCulture, $"> **In short:** {brief.ReplaceLineEndings(" ")}").AppendLine();
         }
+    }
+
+    /// <summary>The decision card (ADR-141): the same words the panel shows, without the empty parts.</summary>
+    private static void Card(StringBuilder sb, ReviewCard? card)
+    {
+        if (card is null)
+        {
+            return;
+        }
+
+        void Line(string label, string? text)
+        {
+            if (text is not null)
+            {
+                sb.AppendLine(CultureInfo.InvariantCulture, $"- **{label}:** {text}");
+            }
+        }
+
+        void Lines(string label, IReadOnlyList<string> items) => Line(label, items.Count == 0 ? null : string.Join(" / ", items));
+
+        sb.AppendLine("### To decide").AppendLine();
+        Line("Recommendation", $"{card.Recommendation}. {card.Why}");
+        Line("What changes", card.Change);
+        Lines("Not in the spec", card.Departures);
+        Lines("Watch out", card.Dangers);
+        Lines("Doesn't work yet", card.NotWorkingYet);
+        Line("Before", card.Before);
+        Line("After", card.After);
+        Line("Undo", card.Undo);
+        sb.AppendLine();
     }
 
     private static void Escalation(StringBuilder sb, JsonObject e)
