@@ -126,7 +126,9 @@ Cap: `budgets.yml: proposals_per_day`.
   `in-review`, `ready-to-merge`, `merged` or `deployed`; ADR-091); into development, until each is
   `merged` or `deployed`. The
   tickets and their dependencies come from the factory's plan records, never from issue text,
-  so an issue the factory didn't create from a plan is never picked. Each move is an event
+  so an issue text can't get itself picked. After them come the issues in no plan that the factory opened
+  itself (ADR-056, ADR-064) and those its event log records as accepted by triage or by a human's command,
+  whoever opened them (ADR-154). The panel warns about any other planned or ready issue. Each move is an event
   (`stage: schedule`). Without `--apply` it only shows what it would do.
 * `factory tick` (ADR-023, ADR-032, ADR-034) drives the loop. One tick runs every product registered in `products/` (ADR-060): each has its own
   part of the loop, and one product's failure or pause leaves the others running, while

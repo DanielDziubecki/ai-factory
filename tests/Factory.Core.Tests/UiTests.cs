@@ -340,6 +340,30 @@ public sealed class DashboardTests
     }
 
     [Fact]
+    public void An_issue_no_lane_will_move_says_so_in_its_row_and_in_a_warning()
+    {
+        // ADR-154: with two products too, since the page puts the products' views together
+        DashboardInput Input(string product, params int[] unclaimed) => new()
+        {
+            Repo = "o/" + product,
+            Product = product,
+            Now = Now,
+            Issues = [I(4, "planned"), I(5, "planned")],
+            Events = [],
+            Unclaimed = unclaimed.ToHashSet(),
+            StatusOrder = Order,
+            Limits = Limits,
+        };
+
+        var view = Dashboard.BuildAll([Input("shop", 5), Input("blog")]);
+
+        Assert.Equal(Dashboard.UnclaimedWhy, view.Pipeline.Single(r => r.Product == "shop" && r.Issue == 5).Why);
+        Assert.All(view.Pipeline.Where(r => r.Product != "shop" || r.Issue != 5), r => Assert.Contains("waits for the scheduler", r.Why, StringComparison.Ordinal));
+        Assert.Equal("nothing picks up shop #5: in no plan and never accepted by triage", Assert.Single(view.Overall.Warnings, w => w.StartsWith("nothing picks up", StringComparison.Ordinal)));
+        Assert.DoesNotContain(Dashboard.BuildAll([Input("shop")]).Overall.Warnings, w => w.StartsWith("nothing picks up", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Rows_follow_the_pipeline_order_and_issues_without_a_status_are_left_out()
     {
         var view = Build([I(7, "needs-human"), new StatusIssue(8, "an idea", ["type:feature"]), I(9, "planned"), I(3, "in-dev")], []);

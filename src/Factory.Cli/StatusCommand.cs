@@ -60,7 +60,10 @@ public static class StatusCommand
             return [.. doc.RootElement.EnumerateArray().Select(i => new StatusIssue(
                 i.GetProperty("number").GetInt32(),
                 i.GetProperty("title").GetString() ?? "",
-                [.. i.GetProperty("labels").EnumerateArray().Select(l => l.GetProperty("name").GetString() ?? "")]))];
+                [.. i.GetProperty("labels").EnumerateArray().Select(l => l.GetProperty("name").GetString() ?? "")])
+            {
+                Author = i.TryGetProperty("author", out var a) && a.ValueKind == JsonValueKind.Object && a.TryGetProperty("login", out var l) ? l.GetString() : null,
+            })];
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
         {
