@@ -140,6 +140,9 @@ public enum GateKind
     /// <summary>in-review or ready-to-merge → in-dev: the PR conflicts with main, so the developer builds it again on main (ADR-099).</summary>
     Rebuild,
 
+    /// <summary>in-review → in-dev: CI failed after the approval, so the developer gets the failed jobs' logs (ADR-151).</summary>
+    SendBack,
+
     /// <summary>Every deterministic condition holds: Jev is asked.</summary>
     AskJev,
 
@@ -198,6 +201,12 @@ public static class MergeGate
     /// <summary>How many times a conflict goes back to the developer before it waits for Daniel (ADR-099).</summary>
     public const int ConflictRebuilds = 2;
 
+    /// <summary>CI failed on a PR the review had approved while it ran: back to the developer with the logs (ADR-151).</summary>
+    public const string OnCiFailed = "ci_failed";
+
+    /// <summary>How many times CI that failed after an approval goes back to the developer before it waits for Daniel (ADR-151).</summary>
+    public const int CiSendBacks = 2;
+
     /// <summary>The outcome of a hold: no move, the attention label (ADR-012's word for it).</summary>
     public const string OnHold = "attention";
 
@@ -244,9 +253,30 @@ public static class MergeGate
     }
 
     /// <summary>
+    /// ADR-151: a check that failed on the head the review approved goes back to the developer, as it does before a review
+    /// (ADR-036), at most <see cref="CiSendBacks"/> times since Daniel last decided. A check that never ran isn't the
+    /// developer's to fix, and a fallback model's approval is reviewed again first: neither is sent back here.
+    /// </summary>
+    public static GateDecision? SendBack(PrFacts pr, ReviewApproval? approval, int sendBacks)
+    {
+        ArgumentNullException.ThrowIfNull(pr);
+        var failed = pr.Checks.Where(c => c.State == CheckState.Failed).ToList();
+        if (failed.Count == 0 || sendBacks >= CiSendBacks
+            || approval is null || approval.FallbackFrom is not null || approval.Pr != pr.Number || approval.HeadSha != pr.HeadSha)
+        {
+            return null;
+        }
+
+        return new(GateKind.SendBack,
+            $"checks failed after the approval: {string.Join(", ", failed.Select(c => $"{c.Name} ({c.Detail})"))}; the developer fixes them ({Num(sendBacks + 1)} of {Num(CiSendBacks)})",
+            OnCiFailed);
+    }
+
+    /// <summary>
     /// An issue in-review whose review approved: it moves to ready-to-merge only when the approval
     /// is for the PR's head, every check passed (the secret scan among them) and GitHub would merge
-    /// it. A failed check or a conflict needs new work, so it escalates; checks still running wait.
+    /// it. A failed check or a conflict the developer didn't get (<see cref="SendBack"/>, <see cref="Rebuild"/>)
+    /// escalates; checks still running wait.
     /// </summary>
     public static GateDecision FromReview(PrFacts pr, ReviewApproval? approval, JevConfig jev)
     {
