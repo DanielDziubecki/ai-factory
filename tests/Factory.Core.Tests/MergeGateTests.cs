@@ -900,6 +900,8 @@ public sealed class MergeGateRunTests : IDisposable
         Assert.Contains("risk:high", steps.Single().Reason, StringComparison.Ordinal);
         Assert.Equal(0, jev.Calls);
         Assert.Equal("high", Logged().Single()["risk_tier"]!.ToString());
+        Assert.Equal(1, Logged().Single()["pr_size"]!["files"]!.GetValue<int>());
+        Assert.Empty(new SchemaValidator(FactoryPaths.Discover(AppContext.BaseDirectory).Schemas).Validate("event.schema.json", Logged().Single()));
     }
 
     [Fact]

@@ -253,6 +253,7 @@ public sealed class MergeGateRun(IGh gh, IJev jev, AttentionConfig attention, Ri
             ToStatus = to,
             HeadSha = pr.HeadSha,
             RiskTier = riskResult?.Tier.ToLabel(),
+            PrSize = outcome == MergeGate.OnHold ? PrSize.Of(pr.Files.Select(f => (f.Path, f.Added + f.Deleted))) : null,
             Reason = SecretMasker.Mask(reason),
             Jev = record,
         });
