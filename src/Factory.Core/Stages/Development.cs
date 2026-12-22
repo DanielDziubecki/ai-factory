@@ -78,6 +78,7 @@ public sealed record WorkCheck(bool Passed, string Reason, string? Head, IReadOn
 public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceConfig config, string bareRoot)
 {
     private static readonly TimeSpan GitTimeout = TimeSpan.FromMinutes(5);
+    private const string OriginMain = "refs/remotes/origin/main";
 
     public string BareRepo(string repo) => Path.Combine(bareRoot, repo.Replace('/', Path.DirectorySeparatorChar) + ".git");
 
@@ -93,14 +94,19 @@ public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceCo
         var box = product.Sandbox;
         await RequireAsync(box, ["git", "-C", w.RepoDir, "config", "user.name", login], "git config user.name", cancellationToken);
         await RequireAsync(box, ["git", "-C", w.RepoDir, "config", "user.email", $"{login}@users.noreply.github.com"], "git config user.email", cancellationToken);
-        await RequireAsync(box, ["git", "-C", w.RepoDir, "fetch", "-q", "origin", "main"], "git fetch in the sandbox", cancellationToken);
+        // ADR-155: a forced fetch of main, and the worktree at that exact commit, never at a name a stale ref could hold
+        await RequireAsync(box, ["git", "-C", w.RepoDir, "fetch", "-q", "--no-tags", "origin", $"+refs/heads/main:{OriginMain}"], "git fetch in the sandbox", cancellationToken);
+        var main = Sha((await RequireAsync(box, ["git", "-C", w.RepoDir, "rev-parse", OriginMain], "git rev-parse of main", cancellationToken)).Stdout)
+            ?? throw new InvalidOperationException("git rev-parse gave no commit for main in the sandbox");
         await sandbox.ExecAsync(box, ["git", "-C", w.RepoDir, "worktree", "remove", "--force", w.Worktree], IncusAgentRunner.AgentHome, GitTimeout, cancellationToken);
         await RequireAsync(box, ["rm", "-rf", "--", w.Worktree, w.Bundle], "clearing the old worktree", cancellationToken);
         await RequireAsync(box, ["git", "-C", w.RepoDir, "worktree", "prune"], "git worktree prune", cancellationToken);
         await RequireAsync(box, ["mkdir", "-p", "--", Path.GetDirectoryName(w.Worktree)!.Replace('\\', '/')], "making the work folder", cancellationToken);
-        await RequireAsync(box, ["git", "-C", w.RepoDir, "worktree", "add", "-q", "-B", w.Branch, w.Worktree, "origin/main"], "git worktree add", cancellationToken);
+        await RequireAsync(box, ["git", "-C", w.RepoDir, "worktree", "add", "-q", "-B", w.Branch, w.Worktree, main], "git worktree add", cancellationToken);
         var head = await RequireAsync(box, ["git", "-C", w.Worktree, "rev-parse", "HEAD"], "git rev-parse", cancellationToken);
-        return Sha(head.Stdout) ?? throw new InvalidOperationException("git rev-parse gave no commit for the new worktree");
+        return Sha(head.Stdout) == main
+            ? main
+            : throw new InvalidOperationException($"the new worktree isn't at main's head {main[..12]}: no model runs on a stale base");
     }
 
     /// <summary>

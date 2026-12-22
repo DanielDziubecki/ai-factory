@@ -658,9 +658,14 @@ public static class TickCommand
     private static async Task<IReadOnlyList<OpenIssue>> OpenIssuesAsync(GhCli gh, string repo, CancellationToken cancellationToken)
     {
         var list = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "open", "--limit", "1000", "--json", "number,labels,createdAt,title,body"], null, cancellationToken);
-        return list.ExitCode == 0
-            ? OpenIssue.ParseList(list.Stdout)
-            : throw new InvalidOperationException($"gh issue list failed: {SecretMasker.Mask(list.Stderr.Trim())}");
+        if (list.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"gh issue list failed: {SecretMasker.Mask(list.Stderr.Trim())}");
+        }
+
+        // ADR-155: each ticket's plan dependencies, from the factory's plan records, for the developer's wait
+        var plans = PlanDependencies.All(new PlanStore(FactoryState.PlansPath()), repo);
+        return [.. OpenIssue.ParseList(list.Stdout).Select(i => i with { PlanDependsOn = plans.GetValueOrDefault(i.Number) ?? [] })];
     }
 
     /// <summary>One stage on its own thread, its lines marked with the issue; its exit code, 1 when it threw.</summary>

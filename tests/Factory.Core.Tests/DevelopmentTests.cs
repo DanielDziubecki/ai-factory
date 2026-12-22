@@ -117,6 +117,7 @@ public sealed class DevelopmentTests : IDisposable
     public async Task Preparing_makes_a_fresh_worktree_from_origin_main_and_returns_its_commit()
     {
         var box = new Sandbox();
+        box.Rules["git -C /home/agent/src/shop rev-parse refs/remotes/origin/main"] = Ok(Base + "\n");
         box.Rules["git -C /home/agent/work/shop-7 rev-parse HEAD"] = Ok(Base + "\n");
         box.Rules["git -C /home/agent/src/shop worktree remove"] = Exit(128, "not a working tree");   // the first run: nothing to remove
 
@@ -126,9 +127,34 @@ public sealed class DevelopmentTests : IDisposable
         var lines = box.Calls.Select(c => string.Join(' ', c.Command)).ToList();
         Assert.Equal("git -C /home/agent/src/shop config user.name ddagents-ai", lines[0]);
         Assert.Equal("git -C /home/agent/src/shop config user.email ddagents-ai@users.noreply.github.com", lines[1]);
-        Assert.Equal("git -C /home/agent/src/shop fetch -q origin main", lines[2]);
+        Assert.Equal("git -C /home/agent/src/shop fetch -q --no-tags origin +refs/heads/main:refs/remotes/origin/main", lines[2]);
+        Assert.Equal("git -C /home/agent/src/shop rev-parse refs/remotes/origin/main", lines[3]);
         Assert.Contains("rm -rf -- /home/agent/work/shop-7 /home/agent/work/shop-7.bundle", lines);
-        Assert.Contains("git -C /home/agent/src/shop worktree add -q -B factory/7-m1-t1-walking-skeleton /home/agent/work/shop-7 origin/main", lines);
+        Assert.Contains($"git -C /home/agent/src/shop worktree add -q -B factory/7-m1-t1-walking-skeleton /home/agent/work/shop-7 {Base}", lines);
+    }
+
+    [Fact]
+    public async Task A_worktree_that_is_not_at_the_fetched_main_stops_before_any_model_runs()
+    {
+        var box = new Sandbox();
+        box.Rules["git -C /home/agent/src/shop rev-parse refs/remotes/origin/main"] = Ok(Base + "\n");
+        box.Rules["git -C /home/agent/work/shop-7 rev-parse HEAD"] = Ok(Head + "\n");
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => Dev(box, new Git()).PrepareAsync(Product, Work, "ddagents-ai", CancellationToken.None));
+
+        Assert.Contains("main's head", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_main_without_a_commit_stops_before_the_worktree_is_added()
+    {
+        var box = new Sandbox();
+        box.Rules["git -C /home/agent/src/shop rev-parse refs/remotes/origin/main"] = Ok("refs/remotes/origin/main\n");
+        box.Rules["git -C /home/agent/work/shop-7 rev-parse HEAD"] = Ok(Base + "\n");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Dev(box, new Git()).PrepareAsync(Product, Work, "ddagents-ai", CancellationToken.None));
+
+        Assert.DoesNotContain(box.Calls, c => string.Join(' ', c.Command).Contains("worktree add", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -141,6 +167,7 @@ public sealed class DevelopmentTests : IDisposable
 
         Assert.Contains("git fetch in the sandbox failed", ex.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(Token, ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(box.Calls, c => string.Join(' ', c.Command).Contains("worktree add", StringComparison.Ordinal));
     }
 
     [Fact]

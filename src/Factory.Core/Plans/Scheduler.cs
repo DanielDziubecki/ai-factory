@@ -278,6 +278,49 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
 /// The milestone a ticket belongs to, from the factory's plan record: its goal and the other
 /// tickets, so a stage keeps to its own ticket and doesn't propose another one's work.
 /// </summary>
+/// <summary>
+/// The issues a plan ticket depends on (its <c>depends_on</c> keys), from the factory's plan record, never
+/// from issue text; a key whose ticket was never created names no issue (ADR-155).
+/// </summary>
+public static class PlanDependencies
+{
+    public static IReadOnlyList<int> For(PlanStore plans, string repo, int issue)
+    {
+        ArgumentNullException.ThrowIfNull(plans);
+        if (plans.TicketOf(repo, issue) is not var (record, key))
+        {
+            return [];
+        }
+
+        var ticket = ApprovablePlan.Parse(record.Plan).Milestones.SelectMany(m => m.Tickets).FirstOrDefault(t => t.Key == key);
+        return ticket is null
+            ? []
+            : Issues(record, ticket, issue);
+    }
+
+    /// <summary>Every created ticket of the repo's plans with its plan dependencies, read once (for the tick and the panel).</summary>
+    public static IReadOnlyDictionary<int, IReadOnlyList<int>> All(PlanStore plans, string repo)
+    {
+        ArgumentNullException.ThrowIfNull(plans);
+        var map = new Dictionary<int, IReadOnlyList<int>>();
+        foreach (var record in plans.All(repo))
+        {
+            foreach (var ticket in ApprovablePlan.Parse(record.Plan).Milestones.SelectMany(m => m.Tickets))
+            {
+                if (record.Tickets.TryGetValue(ticket.Key, out var issue))
+                {
+                    map.TryAdd(issue, Issues(record, ticket, issue));
+                }
+            }
+        }
+
+        return map;
+    }
+
+    private static IReadOnlyList<int> Issues(PlanRecord record, PlanTicket ticket, int issue) =>
+        [.. ticket.DependsOn.Select(d => record.Tickets.TryGetValue(d, out var n) ? n : 0).Where(n => n > 0 && n != issue).Distinct()];
+}
+
 public static class MilestoneContext
 {
     public static StageInput? For(PlanStore plans, string repo, int issue)

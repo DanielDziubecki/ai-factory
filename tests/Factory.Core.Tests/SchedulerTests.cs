@@ -481,6 +481,39 @@ public sealed class SchedulerTests : IDisposable
     }
 
     [Fact]
+    public void A_tickets_plan_dependencies_are_the_issues_of_its_depends_on_keys()
+    {
+        Approved();
+
+        Assert.Equal([100], PlanDependencies.For(Store, "o/shop", 101));
+        Assert.Equal([100, 101], PlanDependencies.For(Store, "o/shop", 102));
+        Assert.Empty(PlanDependencies.For(Store, "o/shop", 100));
+    }
+
+    [Fact]
+    public void A_depends_on_key_without_a_created_ticket_and_an_issue_in_no_plan_give_no_dependency()
+    {
+        Approved(skip: "M1-T1");
+
+        Assert.Empty(PlanDependencies.For(Store, "o/shop", 101));
+        Assert.Equal([101], PlanDependencies.For(Store, "o/shop", 102));
+        Assert.Empty(PlanDependencies.For(Store, "o/shop", 7));
+    }
+
+    [Fact]
+    public void All_plan_dependencies_of_a_repo_are_read_at_once()
+    {
+        Approved();
+
+        var all = PlanDependencies.All(Store, "o/shop");
+
+        Assert.Equal([100, 101, 102], all.Keys.Order());
+        Assert.Empty(all[100]);
+        Assert.Equal([100], all[101]);
+        Assert.Equal([100, 101], all[102]);
+    }
+
+    [Fact]
     public void The_milestone_block_holds_facts_and_no_instruction()
     {
         Approved();

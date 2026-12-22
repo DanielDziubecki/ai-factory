@@ -25,6 +25,12 @@ public sealed partial record OpenIssue(int Number, IReadOnlyList<string> Labels,
     /// </summary>
     public IReadOnlyList<int> WaitsFor { get; init; } = [];
 
+    /// <summary>
+    /// The issues of the plan tickets this one depends on (<c>depends_on</c>, from the factory's plan record):
+    /// only the developer waits for them (ADR-155); the spec stages write one level ahead (ADR-091).
+    /// </summary>
+    public IReadOnlyList<int> PlanDependsOn { get; init; } = [];
+
     public static IReadOnlyList<int> Dependencies(string? title, string? body)
     {
         var found = new List<int>();
@@ -312,15 +318,22 @@ public static class Tick
     /// The first issue this one waits for (ADR-079) that is still open and not merged: an issue missing
     /// from the open list is closed, so done; one in status:merged or deployed has its code on main.
     /// </summary>
-    public static int? Blocker(OpenIssue issue, IReadOnlyList<OpenIssue> open)
+    public static int? Blocker(OpenIssue issue, IReadOnlyList<OpenIssue> open) => Blocker(issue, open, issue?.WaitsFor ?? []);
+
+    /// <summary>The first of the given waits that is open and not merged or deployed; the issue's own number never counts.</summary>
+    public static int? Blocker(OpenIssue issue, IReadOnlyList<OpenIssue> open, IEnumerable<int> waits)
     {
         ArgumentNullException.ThrowIfNull(issue);
         ArgumentNullException.ThrowIfNull(open);
-        return issue.WaitsFor
+        ArgumentNullException.ThrowIfNull(waits);
+        return waits
             .Where(n => n != issue.Number)
             .Select(n => open.FirstOrDefault(o => o.Number == n))
             .FirstOrDefault(o => o is not null && !o.Statuses.Any(s => s is "merged" or "deployed"))?.Number;
     }
+
+    /// <summary>What an issue that waits for another one says (ADR-079).</summary>
+    public static string WaitReason(int blocker) => $"it waits for #{blocker.ToString(CultureInfo.InvariantCulture)} to merge or close";
 
     /// <summary>
     /// Whether the factory's checkout moved since the tick started (ADR-081): a pull while it runs would
@@ -372,11 +385,19 @@ public static class Tick
             // ADR-079: an issue that builds on an open, unmerged one waits for it instead of asking Daniel
             if (Blocker(issue, issues) is { } blocker)
             {
-                steps.Add(new(issue.Number, null, $"it waits for #{blocker.ToString(CultureInfo.InvariantCulture)} to merge or close"));
+                steps.Add(new(issue.Number, null, WaitReason(blocker)));
                 continue;
             }
 
             var role = roles[0];
+            // ADR-155: a developer doesn't start on a ticket whose plan dependencies aren't on main yet
+            if (models.WorkspaceOf(models.Roles[role]) == StageWorkspace.Development
+                && Blocker(issue, issues, issue.PlanDependsOn) is { } dependency)
+            {
+                steps.Add(new(issue.Number, null, WaitReason(dependency)));
+                continue;
+            }
+
             if (state.Running.TryGetValue(issue.Number, out var busy))
             {
                 steps.Add(new(issue.Number, null, $"its {busy} run is still going", Passing: true));
