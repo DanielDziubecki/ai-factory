@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Factory.Core.GitHub;
+using Factory.Core.Notify;
 using Factory.Core.Stages;
 using Factory.Core.Transitions;
 
@@ -46,7 +48,8 @@ public sealed record SchedulerLane(string From, string To, IReadOnlySet<string> 
 /// factory opened itself (author is the factory's account, label source:agent, in no plan), such
 /// as ADR-053's follow-ups, oldest first and with no dependencies
 /// (ADR-056); and those Daniel accepted from a draft in the panel, which the factory opened with
-/// source:human (ADR-064). Who authored an issue is GitHub's record, not issue text.
+/// source:human (ADR-064); and those triage or Daniel accepted, whoever opened them, as the event log
+/// records it (ADR-154). Who authored an issue is GitHub's record, not issue text.
 /// </summary>
 public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, EventLog events, int wipLimit, TimeProvider? clock = null, SchedulerLane? lane = null, string? factoryLogin = null)
 {
@@ -55,11 +58,48 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
     public const string DesignStatus = Notify.EventReader.DesignStatus;
     public const string UiLabel = "area:ui";
     public const string FactoryTicketKey = "factory";
+    public const string AcceptedTicketKey = "accepted";
     public const string AgentLabel = "source:agent";
 
     /// <summary>The labels of an issue the factory opened outside a plan: its own follow-ups (ADR-056) and Daniel's accepted drafts (ADR-064).</summary>
     public static readonly IReadOnlySet<string> OwnSources = new HashSet<string>(StringComparer.Ordinal) { AgentLabel, IdeaPlan.HumanSource };
     public static readonly IReadOnlySet<string> Done = new HashSet<string>(StringComparer.Ordinal) { "merged", "deployed" };
+
+    /// <summary>
+    /// The issues triage accepted (proposed → planned) or a human's command put in planned (needs-human → planned), by the
+    /// factory's own record of the move (ADR-154). A label someone set on GitHub is no such record, and neither is a repair's.
+    /// </summary>
+    public static IReadOnlySet<int> Accepted(IEnumerable<JsonObject> history, string repo)
+    {
+        ArgumentNullException.ThrowIfNull(history);
+        return history
+            .Where(e => e["repo"]?.ToString() == repo && e["to_status"]?.ToString() == "planned"
+                && e["from_status"]?.ToString() is "proposed" or TransitionRules.NeedsHuman)
+            .Select(e => e["issue"] is JsonValue n && n.TryGetValue<int>(out var number) ? number : 0)
+            .Where(n => n > 0)
+            .ToHashSet();
+    }
+
+    /// <summary>
+    /// The open issues in a status only the scheduler leaves (planned, ready) that no lane will ever move: in no plan, not the
+    /// factory's own and never accepted (ADR-154). The panel names them, so they don't wait in silence.
+    /// </summary>
+    public static IReadOnlySet<int> Unclaimed(string repo, IEnumerable<StatusIssue> issues, IEnumerable<PlanRecord> plans, IEnumerable<JsonObject> history, string factoryLogin)
+    {
+        ArgumentNullException.ThrowIfNull(issues);
+        ArgumentNullException.ThrowIfNull(plans);
+        var claimed = plans.SelectMany(p => p.Tickets.Values).Concat(Accepted(history, repo)).ToHashSet();
+        return issues
+            .Where(i => i.Statuses is [var status] && (status == SchedulerLane.Spec.From || status == SchedulerLane.Development.From)
+                && !claimed.Contains(i.Number)
+                && !IsOwn(i.Author, i.Labels.Any(OwnSources.Contains), factoryLogin))
+            .Select(i => i.Number)
+            .ToHashSet();
+    }
+
+    private static bool IsOwn(string? author, bool ownSource, string? login) =>
+        ownSource && login is { Length: > 0 } && string.Equals(author, login, StringComparison.OrdinalIgnoreCase);
+
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly SchedulerLane _lane = lane ?? SchedulerLane.Spec;
 
@@ -123,33 +163,33 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
             decisions.Add(new(number, ticket.Key, true, $"status:{From} → status:{to}"));
         }
 
-        // then what the factory opened itself and no plan lists (ADR-056), Daniel's accepted drafts too (ADR-064)
-        if (factoryLogin is { Length: > 0 } login)
+        // then what no plan lists: what the factory opened itself (ADR-056), Daniel's accepted drafts too (ADR-064), and
+        // what triage or Daniel accepted, whoever opened it (ADR-154)
+        var planned = plans.All(repo).SelectMany(r => r.Tickets.Values).ToHashSet();
+        var accepted = Accepted(new Notify.EventReader(events.Path).All(), repo);
+        foreach (var (number, state) in issues.OrderByDescending(i => i.Value.Priority).ThenBy(i => i.Key))
         {
-            var planned = plans.All(repo).SelectMany(r => r.Tickets.Values).ToHashSet();
-            foreach (var (number, state) in issues.OrderByDescending(i => i.Value.Priority).ThenBy(i => i.Key))
+            var own = IsOwn(state.Author, state.Own, factoryLogin);
+            if (!state.Open || state.Status != From || planned.Contains(number) || (!own && !accepted.Contains(number)))
             {
-                if (!state.Open || state.Status != From || !state.Own || planned.Contains(number)
-                    || !string.Equals(state.Author, login, StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                if (wip >= wipLimit)
-                {
-                    decisions.Add(new(number, FactoryTicketKey, false, $"{string.Join(" and ", _lane.Wip.Order(StringComparer.Ordinal))} are full ({Num(wip)} of {Num(wipLimit)}, budgets.yml {_lane.LimitName})"));
-                    continue;
-                }
-
-                var (to, on) = Target(designs, repo, number, state);
-                if (apply)
-                {
-                    await MoveAsync(repo, number, to, on, cancellationToken);
-                }
-
-                wip++;
-                decisions.Add(new(number, FactoryTicketKey, true, $"status:{From} → status:{to}"));
+                continue;
             }
+
+            var key = own ? FactoryTicketKey : AcceptedTicketKey;
+            if (wip >= wipLimit)
+            {
+                decisions.Add(new(number, key, false, $"{string.Join(" and ", _lane.Wip.Order(StringComparer.Ordinal))} are full ({Num(wip)} of {Num(wipLimit)}, budgets.yml {_lane.LimitName})"));
+                continue;
+            }
+
+            var (to, on) = Target(designs, repo, number, state);
+            if (apply)
+            {
+                await MoveAsync(repo, number, to, on, cancellationToken);
+            }
+
+            wip++;
+            decisions.Add(new(number, key, true, $"status:{From} → status:{to}"));
         }
 
         return decisions;
