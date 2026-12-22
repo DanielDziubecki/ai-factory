@@ -191,8 +191,10 @@ Cap: `budgets.yml: proposals_per_day`.
 ### 3.4 Development
 * The scheduler's second lane moves `ready → in-dev` (by `system` on `picked`) in plan order while
   fewer than `budgets.yml wip_in_dev` tickets are in `in-dev` or `in-review` (ADR-026).
-* `factory stage developer --issue N [--post]` works on an issue in `in-dev`. After the injection
-  gate, the executor makes a fresh git worktree from `origin/main` inside the product's sandbox
+* `factory stage developer --issue N [--post]` works on an issue in `in-dev`. It first waits (exit 3, no event,
+  no comment, no move) while an issue it builds on is open and not merged or deployed: an ADR-079 wait or a
+  plan `depends_on` ticket; the tick and the panel show the same wait (ADR-155). After the injection
+  gate, the executor force-fetches `main` and makes a fresh git worktree at that exact commit, checked, inside the product's sandbox
   (`~/work/<repo>-<N>`, branch `factory/<N>-<slug>`). Pi runs there with the role's tools
   (`models.yml tools.developer`), Pi directly rather than Locus.
 * Of the thread, the developer reads the issue, the refiner's latest spec and only what follows
