@@ -1064,6 +1064,27 @@ public sealed class StageTests : IDisposable
     }
 
     [Fact]
+    public async Task A_provider_that_said_when_its_limit_resets_is_not_asked_again_that_day()
+    {
+        // ADR-152: codex and then qwen refuse the first run; qwen names its reset, codex doesn't
+        var reset = DateTimeOffset.UtcNow.AddDays(3);
+        var refusal = UsageLimit().Replace("Codex error: The usage limit has been reached",
+            $"429: quota exceeded. The quota will reset at {reset.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)} UTC.", StringComparison.Ordinal);
+        var first = new FakeRunner(ValidPlan) { FirstStdout = refusal, FirstCalls = 2, Models = EveryModel };
+        var (runner, events) = Runner(first, PlannerOnCodex());
+        await runner.RunAsync(Planner(), CancellationToken.None);
+        var resets = OnlyEvent(events)["limit_resets"]!.AsObject();
+        Assert.Contains("qwen-token-plan-individual", resets.Select(r => r.Key));
+
+        // the next run's codex refuses too: it goes straight to claude, not through qwen
+        events.Append(new StageEvent { Ts = DateTimeOffset.UtcNow, Repo = "o/other", Issue = 1, Stage = "developer", Actor = "developer", Outcome = "done", Family = "openai-codex", Model = "openai-codex/gpt-6.2-sol" });
+        var second = new FakeRunner(ValidPlan) { FirstStdout = UsageLimit(), Models = EveryModel };
+        var result = await Runner(second, PlannerOnCodex()).Runner.RunAsync(Planner(), CancellationToken.None);
+        Assert.Equal(("openai-codex", "claude"), (result.FallbackFrom, result.FallbackTo));
+        Assert.Equal(2, second.Calls.Count);
+    }
+
+    [Fact]
     public async Task Without_a_qwen_login_its_fallback_is_skipped_for_claude()
     {
         var fake = new FakeRunner(ValidPlan) { FirstStdout = UsageLimit() };   // the sandbox lists no qwen model

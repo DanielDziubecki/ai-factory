@@ -243,6 +243,21 @@ public sealed class ModelsLimitsTests
     }
 
     [Fact]
+    public void A_provider_that_said_when_its_limit_resets_shows_the_date()
+    {
+        // ADR-152: codex was left first, then qwen, and claude did the run
+        var run = Run(6, "claude-code/claude-opus-5-5", fallbackFrom: "openai-codex");
+        run["limit_resets"] = new JsonObject { ["qwen-token-plan-individual"] = "2027-01-20T16:00:00+00:00" };
+
+        var v = ModelsLimits.Build(M(), B(), [run], Now.AddHours(1));
+
+        Assert.Equal(new DateTimeOffset(2027, 1, 20, 16, 0, 0, TimeSpan.Zero), P(v, "qwen").LimitResetsAt);
+        Assert.Equal(Now.AddHours(-6), P(v, "qwen").LastLimitHit);
+        Assert.Equal(7, P(v, "qwen").WaitHoursDay);
+        Assert.Null(P(v, "codex").LimitResetsAt);
+    }
+
+    [Fact]
     public void A_fallback_that_hit_its_own_limit_too_puts_both_providers_on_their_limit()
     {
         // ADR-129: 2026-12-21, a reviewer run went from Qwen to Codex and Codex answered with its usage limit too

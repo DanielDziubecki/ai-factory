@@ -27,6 +27,9 @@ public sealed record StageEvent
 
     /// <summary>The provider whose usage limit sent the run to the fallback in <see cref="Family"/> (ADR-085): a judge of the same family as the author.</summary>
     public string? FallbackFrom { get; init; }
+
+    /// <summary>When the limits the run met reset, by provider family, for those that said (ADR-152).</summary>
+    public IReadOnlyDictionary<string, DateTimeOffset>? LimitResets { get; init; }
     public string? Model { get; init; }
     public required string Outcome { get; init; }
     /// <summary>The status the issue left; with <see cref="ToStatus"/>, the move this event recorded.</summary>
