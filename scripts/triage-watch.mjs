@@ -16,6 +16,7 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 const MINUTE = 60_000;
+const BRIEF = new Set(["idle", "tick"]); // facts that are normal for a moment
 
 /** What needs a look now, as key → line. A key stays the same while the same thing stands. */
 export function facts(state, prs, now) {
@@ -39,9 +40,9 @@ export function facts(state, prs, now) {
 }
 
 /**
- * The lines to print for this round, and what to remember. New facts print at once, except `idle`, which must
- * stand for two rounds: the factory is briefly idle before every round. One that still stands prints again after a
- * day. The watch's own failures print on the second in a row, so one dropped connection wakes nobody.
+ * The lines to print for this round, and what to remember. New facts print at once, except `idle` and `tick`, which
+ * must stand for two rounds: the factory is briefly idle before every round, and for up to two minutes after a pull no
+ * tick runs (the old one lets go, cron starts the next). One that still stands prints again after a day. The watch's own failures print on the second in a row, so one dropped connection wakes nobody.
  */
 export function step(memory, result, now) {
   if (result.error) {
@@ -54,7 +55,7 @@ export function step(memory, result, now) {
   for (const [key, line] of result.facts) {
     const before = memory.seen.get(key) ?? { rounds: 0, printed: null };
     const entry = { rounds: before.rounds + 1, printed: before.printed };
-    if ((entry.printed === null && (key !== "idle" || entry.rounds >= 2)) || (entry.printed !== null && now - entry.printed >= 24 * 60 * MINUTE)) {
+    if ((entry.printed === null && (!BRIEF.has(key) || entry.rounds >= 2)) || (entry.printed !== null && now - entry.printed >= 24 * 60 * MINUTE)) {
       lines.push(entry.printed === null ? line : `still: ${line}`);
       entry.printed = now;
     }
