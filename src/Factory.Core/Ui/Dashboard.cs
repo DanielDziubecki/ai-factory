@@ -89,6 +89,9 @@ public sealed record DashboardInput
     public IReadOnlyList<StatusIssue> Closed { get; init; } = [];
     public required IReadOnlyList<JsonObject> Events { get; init; }
 
+    /// <summary>Open issues in planned or ready that no scheduler lane will ever move (ADR-154, <c>Scheduler.Unclaimed</c>).</summary>
+    public IReadOnlySet<int> Unclaimed { get; init; } = new HashSet<int>();
+
     /// <summary>What `Tick.Plan` makes of the open issues now: who runs next, and why the rest wait.</summary>
     public IReadOnlyList<TickStep> Plan { get; init; } = [];
 
@@ -262,7 +265,7 @@ public static class Dashboard
             var (state, why) = run is not null ? ("running", $"{run.Role} runs, for {StatusReport.Span(input.Now - run.Since)}")
                 : you is not null ? ("you", you.Why)
                 : step?.Role is { } role ? ("due", input.Paused ? $"{role} starts once the factory is resumed" : input.ProductPaused ? $"{role} starts once {input.Product} is resumed" : $"{role} starts at the next round ({step.Reason})")
-                : ("waiting", step is not null ? Clean(step.Reason, TextMax) : Idle(status));
+                : ("waiting", step is not null ? Clean(step.Reason, TextMax) : input.Unclaimed.Contains(issue.Number) ? UnclaimedWhy : Idle(status));
             rows.Add(new PipelineRow(
                 issue.Number, title, status, state, why,
                 events.LastOrDefault(e => e["to_status"]?.ToString() == status) is { } moved ? Ts(moved) : null,
@@ -518,6 +521,13 @@ public static class Dashboard
         if (githubError is not null)
         {
             warnings.Add("GitHub wasn't read: " + githubError);
+        }
+
+        // ADR-154: planned or ready, but outside every lane; without this line they wait in silence
+        var unclaimed = rows.Where(r => r.Why == UnclaimedWhy).Select(r => $"{(r.Product.Length > 0 ? r.Product + " " : "")}#{Num(r.Issue)}").ToList();
+        if (unclaimed.Count > 0)
+        {
+            warnings.Add($"nothing picks up {string.Join(", ", unclaimed.Take(WhyMax))}{(unclaimed.Count > WhyMax ? $" and {Num(unclaimed.Count - WhyMax)} more" : "")}: in no plan and never accepted by triage");
         }
 
         var running = rows.Count(r => r.State == "running");
@@ -812,6 +822,9 @@ public static class Dashboard
     }
 
     private static string PrName(int? pr) => pr is { } n ? $"PR #{Num(n)}" : "its PR";
+
+    /// <summary>Why an issue only a person can get going waits (ADR-154).</summary>
+    public const string UnclaimedWhy = "nothing picks it up: it is in no plan and triage never accepted it. Set status:proposed for triage, or status:idea for a plan";
 
     /// <summary>Why an issue in a status no tick role leaves waits.</summary>
     private static string Idle(string status) => status switch

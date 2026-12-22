@@ -8,6 +8,9 @@ namespace Factory.Core.Notify;
 /// <summary>An open issue for the status report: its number, title and labels as GitHub shows them now.</summary>
 public sealed record StatusIssue(int Number, string Title, IReadOnlyList<string> Labels)
 {
+    /// <summary>The GitHub login that opened the issue, where the reader asked for it.</summary>
+    public string? Author { get; init; }
+
     public IReadOnlyList<string> Statuses => new OpenIssue(Number, Labels).Statuses;
 }
 
