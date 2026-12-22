@@ -128,10 +128,7 @@ public static class StageCommand
                     inputs.Add(milestone);
                 }
 
-                if (await sources.FileAsync(product, ProductSources.AgentsPath, cancellationToken) is { } agents)
-                {
-                    inputs.Add(agents);
-                }
+                inputs.AddRange(await sources.GuidesAsync(product, cancellationToken));   // ADR-145: its rules and the index of its knowledge base
 
                 inputs.Add(await sources.FileListAsync(product, cancellationToken));
                 stageRules = product.StageRules();   // ADR-097, ADR-117: an MVP's judges keep a round for what breaks the main path, security or data
