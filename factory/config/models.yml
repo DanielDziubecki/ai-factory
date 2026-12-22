@@ -1,6 +1,7 @@
 # Which provider and model plays which role.
 # Every stage runs Pi headless (ADR-010): pi -p --mode json, with the provider below.
-# Rule (ADR-004): a critic/reviewer must not use the same provider as the author it judges.
+# Rule (ADR-030): a reviewer never runs on the provider that wrote the PR. The spec and plan critics start on another
+# provider than their author, but their pool may bring them to the same one (ADR-136).
 # Exact flags are checked against the installed `pi --help` in Phase 2 and recorded in
 # docs/DECISIONS.md; until then the values marked VERIFY are proposals.
 
@@ -27,7 +28,7 @@ providers:
   claude:
     provider: claude-code        # pi-claude-code extension, Claude subscription
     model: claude-opus-5-5       # listed in the job-radar sandbox (2026-12-05)
-    share: 0.5                   # Daniel's Max week was at 71% on day 4 (2026-12-20): pools send Claude half the work of the others (ADR-116)
+    share: 2                     # Daniel's Claude limit was reset on 2026-12-22 while ChatGPT's and Qwen's were used up: twice the work of ChatGPT (ADR-136)
     extensions:
       - /home/agent/.pi/agent/git/github.com/earendil-works/pi-claude-code/src/index.ts
   codex:
@@ -61,10 +62,10 @@ providers:
 roles:
   planner:       {provider: claude, prompt: planner.md,     schema: plan.schema.json,         budget: plan,          input: plan}
   idea_planner:  {provider: claude, model: claude-sonnet-5, pool: [claude, codex], prompt: idea-planner.md, schema: plan.schema.json,        budget: plan,          input: issue, tools: read_only, tick: true}   # plans an idea Daniel opened, reading main (ADR-061)
-  plan_critic:   {provider: codex,  prompt: plan-critic.md, schema: critique.schema.json,     budget: plan_critique, input: issue, tools: read_only, tick: true}   # reviews an idea's plan (ADR-061)
-  triage:        {provider: codex,  prompt: triage.md,      schema: triage.schema.json,       budget: triage, input: issue, tools: read_only, tick: true}   # takes status:proposed issues, reading main (ADR-073)
+  plan_critic:   {provider: codex,  pool: [claude, codex], prompt: plan-critic.md, schema: critique.schema.json,     budget: plan_critique, input: issue, tools: read_only, tick: true}   # reviews an idea's plan (ADR-061)
+  triage:        {provider: codex,  pool: [claude, codex], prompt: triage.md,      schema: triage.schema.json,       budget: triage, input: issue, tools: read_only, tick: true}   # takes status:proposed issues, reading main (ADR-073)
   refiner:       {provider: claude, model: claude-sonnet-5, pool: [claude, codex, qwen], prompt: refiner.md,     schema: refined-spec.schema.json, budget: refine, input: issue, tools: read_only, tick: true, skills: [{name: to-spec}]}   # reads main (ADR-042)
-  spec_critic:   {provider: codex,  prompt: spec-critic.md, schema: critique.schema.json,     budget: critique, input: issue, tools: read_only, tick: true}                                # reads main (ADR-042)
+  spec_critic:   {provider: codex,  pool: [claude, codex], prompt: spec-critic.md, schema: critique.schema.json,     budget: critique, input: issue, tools: read_only, tick: true}                                # reads main (ADR-042)
   developer:     {provider: claude, pool: [claude, codex, qwen], prompt: developer.md,   schema: development.schema.json,  budget: develop, input: issue, tools: developer, tick: true, tick_max: 3,
                  skills: [{name: tdd}, {name: prove-it-works}, {name: test-behavior-not-implementation}, {name: diagnosing-bugs, when: {label: "type:bug"}}]}   # Pi in a worktree (ADR-026)
   reviewer:      {provider: codex,  pool: [codex, claude, qwen], prompt: reviewer.md,    schema: review.schema.json,       budget: review, input: pr, tools: read_only, tick: true}    # must differ from developer (ADR-030)

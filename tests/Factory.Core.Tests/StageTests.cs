@@ -202,9 +202,9 @@ public sealed class StageTests : IDisposable
     [InlineData("refiner", "spec_critic")]
     [InlineData("planner", "plan_critic")]
     [InlineData("idea_planner", "plan_critic")]
-    public void A_critic_never_uses_the_provider_of_the_author_it_judges(string author, string critic)
+    public void A_critic_starts_on_another_provider_than_the_author_it_judges(string author, string critic)
     {
-        // ADR-004: different model families, so a model doesn't grade its own work
+        // ADR-004: different model families by default. Only the reviewer never runs on its author's (ADR-030, ADR-136)
         var models = ModelsConfig.Load(Path.Combine(Paths.Config, "models.yml"));
         Assert.NotEqual(models.Roles[author].Provider, models.Roles[critic].Provider);
     }
@@ -821,8 +821,8 @@ public sealed class StageTests : IDisposable
             ["tokens_out"] = 0,
         };
 
-        // qwen's share is 0.5: its 300k weigh like 600k, more than codex's 500k
-        Assert.Equal(["codex", "qwen", "claude"], ProviderBalance.Order(models, ["claude", "codex", "qwen"],
+        // claude's share is 2: its 900k weigh like 450k (ADR-136); qwen's is 0.5: its 300k weigh like 600k
+        Assert.Equal(["claude", "codex", "qwen"], ProviderBalance.Order(models, ["claude", "codex", "qwen"],
             [Run("claude-code", 900_000, 1), Run("openai-codex", 500_000, 2), Run("qwen-token-plan-individual", 300_000, 3)], now));
         // older than a week: forgotten, so the pool's order decides
         Assert.Equal(["claude", "codex"], ProviderBalance.Order(models, ["claude", "codex"], [Run("claude-code", 900_000, 8)], now));
@@ -837,6 +837,17 @@ public sealed class StageTests : IDisposable
         var events = new[] { Dev(7, "claude-code"), Dev(7, "openai-codex"), Dev(8, "claude-code") };
         Assert.Equal("codex", ProviderBalance.LastProvider(models, events, "o/shop", 7, "developer"));
         Assert.Null(ProviderBalance.LastProvider(models, events, "o/shop", 9, "developer"));
+    }
+
+    [Theory]
+    [InlineData("triage")]
+    [InlineData("spec_critic")]
+    [InlineData("plan_critic")]
+    public void The_judges_before_development_leave_ChatGPT_to_the_reviewer(string role)
+    {
+        // ADR-136: Claude may not review what Claude wrote, so ChatGPT's limit is kept for that
+        var models = ModelsConfig.Load(Path.Combine(Paths.Config, "models.yml"));
+        Assert.Equal(["claude", "codex"], models.Roles[role].Pool);
     }
 
     [Fact]
