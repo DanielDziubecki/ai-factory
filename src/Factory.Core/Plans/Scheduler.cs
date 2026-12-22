@@ -278,6 +278,27 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
 /// The milestone a ticket belongs to, from the factory's plan record: its goal and the other
 /// tickets, so a stage keeps to its own ticket and doesn't propose another one's work.
 /// </summary>
+/// <summary>
+/// The issues a plan ticket depends on (its <c>depends_on</c> keys), from the factory's plan record, never
+/// from issue text; a key whose ticket was never created names no issue (ADR-155).
+/// </summary>
+public static class PlanDependencies
+{
+    public static IReadOnlyList<int> For(PlanStore plans, string repo, int issue)
+    {
+        ArgumentNullException.ThrowIfNull(plans);
+        if (plans.TicketOf(repo, issue) is not var (record, key))
+        {
+            return [];
+        }
+
+        var ticket = ApprovablePlan.Parse(record.Plan).Milestones.SelectMany(m => m.Tickets).FirstOrDefault(t => t.Key == key);
+        return ticket is null
+            ? []
+            : [.. ticket.DependsOn.Select(d => record.Tickets.TryGetValue(d, out var n) ? n : 0).Where(n => n > 0 && n != issue).Distinct()];
+    }
+}
+
 public static class MilestoneContext
 {
     public static StageInput? For(PlanStore plans, string repo, int issue)
