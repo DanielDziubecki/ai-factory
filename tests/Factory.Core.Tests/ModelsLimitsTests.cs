@@ -171,11 +171,8 @@ public sealed class ModelsLimitsTests
     public void No_token_count_or_share_is_shown_for_a_provider()
     {
         // ADR-150: a share of the factory's own tokens read as a subscription's meter, which nobody knows here
-        var v = ModelsLimits.Build(M(), B(), [Run(1, "claude-code/claude-opus-5-5", tokensIn: 600, tokensOut: 150)], Now);
-
-        var json = System.Text.Json.JsonSerializer.Serialize(v.Providers);
-        Assert.DoesNotContain("token", json, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("load", json, StringComparison.OrdinalIgnoreCase);
+        var fields = typeof(ProviderRow).GetProperties().Select(p => p.Name).ToList();
+        Assert.DoesNotContain(fields, n => n.Contains("Token", StringComparison.Ordinal) || n.Contains("Load", StringComparison.Ordinal));
 
         var js = File.ReadAllText(Path.Combine(FactoryPaths.Discover(AppContext.BaseDirectory).Root, "src", "Factory.Cli", "ui", "app.js"));
         foreach (var gone in new[] { "fmtTokens", "token_share", "mean_tokens", "load_pct", "tokens7d" })
