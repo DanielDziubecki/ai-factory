@@ -46,6 +46,11 @@
         }
       }
     },
+    "notes": {
+      "type": "string",
+      "maxLength": 1500,
+      "description": "For the developer of a later round of this ticket, who starts from main without this run's memory: where the relevant code is, what was tried and didn't work, what surprised you. Not what the diff or summary already says"
+    },
     "proposals": {
       "type": "array",
       "maxItems": 3,
