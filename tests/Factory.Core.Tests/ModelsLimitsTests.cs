@@ -73,6 +73,7 @@ public sealed class ModelsLimitsTests
             ["outcome"] = outcome,
             ["tokens_in"] = tokensIn,
             ["tokens_out"] = tokensOut,
+            ["load"] = (double)(tokensIn + tokensOut),
         };
         if (fallbackFrom is not null)
         {

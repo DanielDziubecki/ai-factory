@@ -65,6 +65,21 @@ public sealed class ModelsConfig
                 throw new FormatException($"models.yml: role {name} has tick_max {max}; it needs `tick: true`, an issue or pr input and a value of at least 1");
             }
 
+            // ADR-137: the author's provider may judge its work only on another model than any role runs there with tools that write
+            foreach (var (author, model) in role.AuthorModel)
+            {
+                if (!config.Providers.TryGetValue(author, out var own) || string.IsNullOrWhiteSpace(model))
+                {
+                    throw new FormatException($"models.yml: role {name} has author_model for '{author}', which must be a known provider with a model");
+                }
+
+                if (model == own.Model || config.Roles.Values.Any(r => r.Provider == author && r.Model == model
+                    && r.Tools is { } set && config.Tools.TryGetValue(set, out var tools) && !tools.All(RoleConfig.ReadOnlyTools.Contains)))
+                {
+                    throw new FormatException($"models.yml: role {name} has author_model '{model}' for {author}, the model that writes the work there; name another one");
+                }
+            }
+
             // a reviewer reads; it never writes, runs commands or pushes (ADR-030)
             if (role.Input == RoleConfig.PrInput && role.Tools is { } reviewSet
                 && config.Tools[reviewSet].FirstOrDefault(t => !RoleConfig.ReadOnlyTools.Contains(t)) is { } writer)
@@ -294,6 +309,14 @@ public sealed class RoleConfig
     /// never picks the provider its author ran on.
     /// </summary>
     public List<string> Pool { get; init; } = [];
+
+    /// <summary>
+    /// For a role that judges work (ADR-137): the model it runs on when the provider that wrote the work is all that
+    /// is left, by that provider's name in models.yml. It comes after every other provider hit its limit, and never is
+    /// the model the author ran on, so its approval counts. A provider without an entry runs its own model as a
+    /// fallback, whose approval doesn't count (ADR-085).
+    /// </summary>
+    public Dictionary<string, string> AuthorModel { get; init; } = [];
 
     /// <summary>
     /// The model for this role, as `pi --list-models` lists it under the provider; null: the provider's own model.

@@ -669,6 +669,21 @@ public sealed class ReviewRunTests : IDisposable
         Assert.Empty(new SchemaValidator(Paths.Schemas).Validate("event.schema.json", e));
     }
 
+    [Theory]
+    [InlineData("claude", false, true)]    // the author's own model judged it: the gate waits for another review (ADR-085)
+    [InlineData("claude", true, false)]    // the author's provider on another model: it counts (ADR-137)
+    [InlineData("qwen", false, false)]     // another family: it counts (ADR-100)
+    public async Task An_approval_on_a_fallback_counts_unless_the_author_s_own_model_gave_it(string to, bool onAuthorModel, bool waits)
+    {
+        var gh = new Gh();
+        var run = new ReviewRun(new IssueStage(Rules, IssueStageTests.Loops, gh, Events), gh, Events, "ddagents-ai", authorProvider: "claude");
+
+        await run.FinishAsync(Request, Approve with { FallbackFrom = "openai-codex", FallbackTo = to, OnAuthorModel = onAuthorModel }, "in-review", Pr, post: true, CancellationToken.None);
+
+        var approval = Attention.MergeGate.ApprovalOf([JsonNode.Parse(File.ReadAllLines(Events.Path).Single())!.AsObject()], "o/shop", 7);
+        Assert.Equal(waits ? "openai-codex" : null, approval!.FallbackFrom);
+    }
+
     [Fact]
     public async Task A_pr_that_moved_during_the_run_gets_no_review()
     {

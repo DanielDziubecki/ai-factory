@@ -302,8 +302,9 @@ public sealed class ReviewRun(IssueStage stage, IGh gh, EventLog events, string 
                 Actor = request.Role,
                 Outcome = Approve,
                 HeadSha = pr.HeadSha,   // the commit this review read: the merge gate merges only it (ADR-035)
-                // ADR-085: reviewed by the author's family, so it never merges by itself; ADR-100: a fallback of another family counts
-                FallbackFrom = result.FallbackFrom is not null && (authorProvider is null || result.FallbackTo is null || result.FallbackTo == authorProvider) ? result.FallbackFrom : null,
+                // ADR-085: reviewed by the author's own model, so it never merges by itself; a fallback of another family (ADR-100)
+                // or on another model of the author's (ADR-137) counts
+                FallbackFrom = result.FallbackFrom is not null && !result.OnAuthorModel && (authorProvider is null || result.FallbackTo is null || result.FallbackTo == authorProvider) ? result.FallbackFrom : null,
                 TraceId = result.TraceId,
             });
         }
