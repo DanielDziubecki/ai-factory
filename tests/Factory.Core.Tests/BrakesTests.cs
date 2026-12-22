@@ -222,7 +222,7 @@ public sealed class TickBrakesTests : IDisposable
         var b = BudgetsConfig.Load(Path.Combine(Paths.Config, "budgets.yml"));
 
         Assert.Equal(100, b.PerTicketUsd);
-        Assert.Equal(1000, b.MonthlyUsd);
+        Assert.Equal(5000, b.MonthlyUsd);
         Assert.Equal(0.8, b.MonthlyAlertAt);
         Assert.Equal(0.2, b.CircuitBreakers.StageFailureRate1h);
         Assert.Equal(10, b.CircuitBreakers.MinRuns1h);
