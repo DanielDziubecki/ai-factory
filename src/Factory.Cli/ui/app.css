@@ -394,7 +394,6 @@ details[open] > summary::before { transform: rotate(45deg); }
 .m-unit { font-size: var(--font-size-small); font-weight: var(--font-weight-regular); color: var(--muted); }
 .m-section { border-top: 1px solid var(--line); padding-top: var(--space-md); margin-top: var(--space-md); }
 .m-time { fill: var(--run); }
-.m-tok { fill: var(--edge); }
 .m-loops { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: var(--space-sm); margin: var(--space-sm) 0; }
 .m-loop.m-hot { border-color: var(--bad); }
 .m-loop.m-hot .m-big { color: var(--bad); }
@@ -559,7 +558,6 @@ details[open] > summary::before { transform: rotate(45deg); }
 .ml-card.ml-hot { border-color: var(--bad); }
 .ml-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-sm); }
 .ml-name { font-size: var(--font-size-title); }
-.ml-load .bar { margin-top: var(--space-xs); }
 .ml-load-top { display: flex; align-items: baseline; gap: var(--space-sm); flex-wrap: wrap; }
 .ml-wait { display: flex; align-items: baseline; gap: var(--space-xs); flex-wrap: wrap; margin-top: var(--space-xs); }
 .ml-wait .m-kpi-label { margin-right: var(--space-xs); }

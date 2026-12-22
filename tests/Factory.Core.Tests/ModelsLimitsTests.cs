@@ -168,23 +168,17 @@ public sealed class ModelsLimitsTests
     }
 
     [Fact]
-    public void Tokens_count_the_last_seven_days_per_provider_and_their_share_of_all()
+    public void No_token_count_or_share_is_shown_for_a_provider()
     {
-        var events = new[]
+        // ADR-150: a share of the factory's own tokens read as a subscription's meter, which nobody knows here
+        var fields = typeof(ProviderRow).GetProperties().Select(p => p.Name).ToList();
+        Assert.DoesNotContain(fields, n => n.Contains("Token", StringComparison.Ordinal) || n.Contains("Load", StringComparison.Ordinal));
+
+        var js = File.ReadAllText(Path.Combine(FactoryPaths.Discover(AppContext.BaseDirectory).Root, "src", "Factory.Cli", "ui", "app.js"));
+        foreach (var gone in new[] { "fmtTokens", "token_share", "mean_tokens", "load_pct", "tokens7d" })
         {
-            Run(1, "claude-code/claude-opus-5-5", tokensIn: 600, tokensOut: 150),
-            Run(30, "openai-codex/gpt-6.2-sol", tokensIn: 200, tokensOut: 50),
-            Run(24 * 8, "claude-code/claude-opus-5-5", tokensIn: 1_000_000), // older than the window
-        };
-
-        var v = ModelsLimits.Build(M(), B(), events, Now);
-
-        Assert.Equal(750, P(v, "claude").Tokens7d);
-        Assert.Equal(250, P(v, "codex").Tokens7d);
-        Assert.Equal(75.0, P(v, "claude").LoadPct);
-        Assert.Equal(25.0, P(v, "codex").LoadPct);
-        Assert.Equal(0, P(v, "qwen").Tokens7d);
-        Assert.Equal(0, P(v, "qwen").LoadPct);
+            Assert.DoesNotContain(gone, js, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -313,7 +307,6 @@ public sealed class ModelsLimitsTests
 
         var codex = P(ModelsLimits.Build(M(), B(), [e], Now), "codex");
 
-        Assert.Equal(10, codex.Tokens7d);
         Assert.Equal(1, codex.RunsToday);
     }
 }
