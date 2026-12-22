@@ -152,7 +152,7 @@ internal sealed class UiInbox
     {
         var (role, provider, model) = _models.Resolve(name);
         return new ChatRole(_products[0].Sandbox, _models.Harness, provider, model, [], _budgets.Timeout(role.Budget),
-            await File.ReadAllTextAsync(Path.Combine(_paths.Prompts, role.Prompt), _stopping), _schemas.Text(role.Schema!), _budgets);
+            await File.ReadAllTextAsync(Path.Combine(_paths.Prompts, role.Prompt), _stopping), _schemas.Text(role.Schema!), _budgets, role.Thinking);
     }
 
     private object View()
