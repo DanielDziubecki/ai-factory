@@ -1,6 +1,7 @@
 # Which provider and model plays which role.
 # Every stage runs Pi headless (ADR-010): pi -p --mode json, with the provider below.
-# Rule (ADR-004): a critic/reviewer must not use the same provider as the author it judges.
+# Rule (ADR-004): a critic/reviewer must not use the same provider as the author it judges; a reviewer may, on
+# another model (`author_model`), once every other provider is at its limit (ADR-137).
 # Exact flags are checked against the installed `pi --help` in Phase 2 and recorded in
 # docs/DECISIONS.md; until then the values marked VERIFY are proposals.
 
@@ -35,7 +36,7 @@ providers:
     model: gpt-6.2-sol           # seen in the Pi trial
     share: 1
     fallback: [qwen, claude]     # its usage limit hit: the run goes on with the first listed in the sandbox, recorded as fallback_from (ADR-085, ADR-100);
-                                 # a review approval on the developer's family (claude) never merges by itself, one on qwen does
+                                 # a review approval on the developer's own model never merges by itself; one on qwen or on the role's author_model does (ADR-137)
   qwen:
     provider: qwen-token-plan-individual   # Qwen Token Plan Personal (QwenCloud), its plan key saved with `pi auth login --api-key` (scripts/logins.sh qwen)
     model: qwen4-max             # Pi 1.10.0 lists it once the key is saved; without one the fallback is skipped (ADR-100)
@@ -44,6 +45,8 @@ providers:
 # Per role: the provider, the prompt in factory/prompts, the output schema in factory/schemas,
 # `pool: [a, b, …]`: providers the role may run on, picked per run by load (ADR-107): the one with the fewest
 # tokens in the last 7 days against its `share` goes first; a reviewer never picks the provider its PR's author ran on.
+# `author_model: {claude: M}`: with every other provider at its limit, the PR author's own provider reviews on M,
+# never the model that writes; that approval counts (ADR-137).
 # the key of its timeout in budgets.yml, and its input: `plan` (the product repo's
 # docs/PRODUCT_PLAN.md on main), `issue` (the issue given with --issue) or `pr` (that issue and the
 # open PR the developer stage opened for it: its diff, its comments, and a worktree at its head;
@@ -67,7 +70,7 @@ roles:
   spec_critic:   {provider: codex,  prompt: spec-critic.md, schema: critique.schema.json,     budget: critique, input: issue, tools: read_only, tick: true}                                # reads main (ADR-042)
   developer:     {provider: claude, pool: [claude, codex, qwen], prompt: developer.md,   schema: development.schema.json,  budget: develop, input: issue, tools: developer, tick: true, tick_max: 3,
                  skills: [{name: tdd}, {name: prove-it-works}, {name: test-behavior-not-implementation}, {name: diagnosing-bugs, when: {label: "type:bug"}}]}   # Pi in a worktree (ADR-026)
-  reviewer:      {provider: codex,  pool: [codex, claude, qwen], prompt: reviewer.md,    schema: review.schema.json,       budget: review, input: pr, tools: read_only, tick: true}    # must differ from developer (ADR-030)
+  reviewer:      {provider: codex,  pool: [codex, claude, qwen], author_model: {claude: claude-sonnet-5}, prompt: reviewer.md,    schema: review.schema.json,       budget: review, input: pr, tools: read_only, tick: true}    # must differ from developer (ADR-030)
   prod_triage:   {provider: claude, model: claude-sonnet-5, prompt: prod-triage.md, schema: triage.schema.json,       budget: triage, input: issue}
   issue_chat:    {provider: claude, model: claude-sonnet-5, prompt: issue-chat.md,  schema: chat-proposal.schema.json, budget: chat, input: issue, tools: read_only}   # `factory ui`'s issue chat: talks an issue through with Daniel, proposes one command (ADR-054)
   idea_chat:     {provider: claude, model: claude-sonnet-5, prompt: idea-chat.md,   schema: idea-draft.schema.json, budget: chat, input: draft, tools: read_only}   # `factory ui`'s Draft with AI: shapes a new idea with Daniel into one draft ticket (ADR-064)

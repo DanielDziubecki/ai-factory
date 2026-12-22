@@ -808,6 +808,71 @@ public sealed class StageTests : IDisposable
         Assert.Contains("claude-code/claude-opus-5-5", fake.Calls[1].PiArguments);
     }
 
+    /// <summary>The shipped models.yml with a planner that judges claude's work: codex, then claude on Sonnet (ADR-137).</summary>
+    private static ModelsConfig PlannerJudgesClaude() => ModelsConfig.Parse(File.ReadAllText(Path.Combine(Paths.Config, "models.yml")).Replace("\r\n", "\n", StringComparison.Ordinal)
+        .Replace("  planner:       {provider: claude,", "  planner:       {provider: claude, pool: [claude, codex, qwen], author_model: {claude: claude-sonnet-5},", StringComparison.Ordinal));
+
+    private const string EveryModel = "claude-code claude-opus-5-5\nclaude-code claude-sonnet-5\nopenai-codex gpt-6.2-sol\nqwen-token-plan-individual qwen4-max";
+
+    [Fact]
+    public async Task With_every_other_provider_at_its_limit_the_author_s_judges_on_another_model()
+    {
+        var fake = new FakeRunner(ValidPlan) { FirstStdout = UsageLimit(), FirstCalls = 2, Models = EveryModel };
+        var (runner, events) = Runner(fake, PlannerJudgesClaude());
+
+        var result = await runner.RunAsync(Planner() with { Avoid = "claude" }, CancellationToken.None);
+
+        Assert.Equal(StageOutcome.Done, result.Outcome);
+        Assert.Equal(3, fake.Calls.Count);
+        Assert.Contains("openai-codex/gpt-6.2-sol", fake.Calls[0].PiArguments);
+        Assert.Contains("qwen-token-plan-individual/qwen4-max", fake.Calls[1].PiArguments);
+        Assert.Contains("claude-code/claude-sonnet-5", fake.Calls[2].PiArguments);
+        Assert.True(result.OnAuthorModel);
+        Assert.Equal("claude-code/claude-sonnet-5", OnlyEvent(events)["model"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task The_author_s_other_model_is_last_also_when_qwen_goes_first()
+    {
+        // qwen has no fallback of its own, and claude stays out of the pool as the author
+        var fake = new FakeRunner(ValidPlan) { FirstStdout = UsageLimit(), FirstCalls = 2, Models = EveryModel };
+        var (runner, events) = Runner(fake, PlannerJudgesClaude());
+        Load(events, "openai-codex", 900_000);
+
+        var result = await runner.RunAsync(Planner() with { Avoid = "claude" }, CancellationToken.None);
+
+        Assert.Contains("qwen-token-plan-individual/qwen4-max", fake.Calls[0].PiArguments);
+        Assert.Contains("claude-code/claude-sonnet-5", fake.Calls[2].PiArguments);
+        Assert.True(result.OnAuthorModel);
+    }
+
+    [Fact]
+    public async Task Another_provider_with_room_left_judges_before_the_author_s()
+    {
+        var fake = new FakeRunner(ValidPlan) { Models = EveryModel };
+        var result = await Runner(fake, PlannerJudgesClaude()).Runner.RunAsync(Planner() with { Avoid = "claude" }, CancellationToken.None);
+        Assert.Contains("openai-codex/gpt-6.2-sol", fake.Calls.Single().PiArguments);
+        Assert.False(result.OnAuthorModel);
+
+        // work that codex wrote: claude judges it on its own model, as before
+        var codex = new FakeRunner(ValidPlan) { Models = EveryModel };
+        var own = await Runner(codex, PlannerJudgesClaude()).Runner.RunAsync(Planner() with { Avoid = "codex" }, CancellationToken.None);
+        Assert.Contains("claude-code/claude-opus-5-5", codex.Calls.Single().PiArguments);
+        Assert.False(own.OnAuthorModel);
+    }
+
+    [Fact]
+    public void An_author_model_is_never_the_model_that_writes()
+    {
+        var yaml = File.ReadAllText(Path.Combine(Paths.Config, "models.yml")).Replace("\r\n", "\n", StringComparison.Ordinal);
+        const string Shipped = "author_model: {claude: claude-sonnet-5}";
+        Assert.Equal("claude-sonnet-5", ModelsConfig.Parse(yaml).Roles["reviewer"].AuthorModel["claude"]);
+        Assert.Throws<FormatException>(() => ModelsConfig.Parse(yaml.Replace(Shipped, "author_model: {claude: claude-opus-5-5}", StringComparison.Ordinal)));
+        Assert.Throws<FormatException>(() => ModelsConfig.Parse(yaml.Replace(Shipped, "author_model: {gemini: x}", StringComparison.Ordinal)));
+        // the developer moved to Sonnet: Sonnet may not review it
+        Assert.Throws<FormatException>(() => ModelsConfig.Parse(yaml.Replace("  developer:     {provider: claude,", "  developer:     {provider: claude, model: claude-sonnet-5,", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public void Load_counts_a_week_of_tokens_against_each_provider_s_share()
     {

@@ -23,6 +23,9 @@ public sealed record StageResult(StageOutcome Outcome, JsonObject? Output, int A
     /// <summary>The models.yml provider the run went on with (ADR-100): a review on another family than its author's counts.</summary>
     public string? FallbackTo { get; init; }
 
+    /// <summary>The author's provider judged the work, on the role's other model for it (ADR-137): the approval counts.</summary>
+    public bool OnAuthorModel { get; init; }
+
     public bool InjectionSuspected => Output?["injection_suspected"]?.GetValue<bool>() == true;
 
     /// <summary>The one-line summary for the terminal; Pi's model and tokens only when Pi ran.</summary>
@@ -110,6 +113,13 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
             }
         }
 
+        // ADR-137: with every other provider at its limit, the author's own judges the work on another model
+        var authorModel = request.Avoid is { } writer && role.AuthorModel.TryGetValue(writer, out var other) ? other : null;
+        if (authorModel is not null)
+        {
+            fallbacks = [.. fallbacks.Where(f => f != request.Avoid), request.Avoid!];
+        }
+
         var listArguments = PiArguments.ListModels(models.Harness, provider);
         var listed = await runner.ListModelsAsync(request.Product.Sandbox, listArguments, cancellationToken);
         if (!PiArguments.Listed(listed, model))
@@ -195,7 +205,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
                     {
                         tried.Add(name);
                         var candidate = models.Providers[name];
-                        var candidateModel = $"{candidate.Provider}/{candidate.Model}";
+                        var candidateModel = $"{candidate.Provider}/{(name == request.Avoid && authorModel is not null ? authorModel : candidate.Model)}";
                         if (PiArguments.Listed(await runner.ListModelsAsync(request.Product.Sandbox, PiArguments.ListModels(models.Harness, candidate), cancellationToken), candidateModel))
                         {
                             next = name;
@@ -213,7 +223,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
 
                     var hit = provider.Provider;
                     provider = models.Providers[next];
-                    model = $"{provider.Provider}/{provider.Model}";
+                    model = $"{provider.Provider}/{(next == request.Avoid && authorModel is not null ? authorModel : provider.Model)}";
                     record = record with { FallbackFrom = from, FallbackTo = next };
                     generation?.SetTag("fallback_from", from);
                     Console.Error.WriteLine($"{request.Role}: {hit} hit its limit; this run goes on with {model} (ADR-085)");
@@ -249,7 +259,12 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
     private StageResult Finish(StageRequest request, RunRecord record, ProviderConfig provider, string model, int attempts, PiOutput? pi,
         StageOutcome outcome, JsonObject? output, Activity? stage, string? traceId, string? error)
     {
-        var result = new StageResult(outcome, output, attempts, pi, error, traceId) { FallbackFrom = record.FallbackFrom, FallbackTo = record.FallbackTo };
+        var result = new StageResult(outcome, output, attempts, pi, error, traceId) 
+        {
+            FallbackFrom = record.FallbackFrom,
+            FallbackTo = record.FallbackTo,
+            OnAuthorModel = record.FallbackTo is { } to && to == request.Avoid && models.Roles[request.Role].AuthorModel.ContainsKey(to),
+        };
         stage?.SetTag("langfuse.trace.metadata.outcome", Label(outcome));
         if (outcome == StageOutcome.NeedsHuman)
         {
