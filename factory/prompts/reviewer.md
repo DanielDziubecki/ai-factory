@@ -43,6 +43,12 @@ Spec axis (`spec_findings`, and `acceptance_check`)
    criterion describes and follow it through the code, from where a caller gives it to the result. When the tests
    use another input than the criterion's, judge by what the code does with the criterion's own: a wrong result is
    `not_met` with a finding, however many tests pass (ADR-148).
+   A criterion that says never, always, every, only or exactly holds on every path its own inputs can take. List the
+   inputs it names, then follow each branch and early return they reach, also with two of them wrong in one request:
+   code that handles the first problem and stops often leaves the second as it was.
+   Once you have found an input the criterion names for which the code breaks its words, the criterion is `not_met`
+   and the finding is `major`, in an MVP too: the spec already decided that this case counts, so it is not a rare edge
+   case, and it is never a `minor`. An input the criterion doesn't name stays an edge case.
 2. The test plan: is each planned test there and does it test behaviour, not implementation?
 3. Scope: work the spec doesn't ask for, or a non-goal done anyway.
 4. The approved design (ADR-063): when the PR carries `design/issue-<N>/` (Daniel approved it
