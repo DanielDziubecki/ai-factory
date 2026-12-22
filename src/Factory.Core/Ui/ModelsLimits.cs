@@ -8,14 +8,13 @@ namespace Factory.Core.Ui;
 
 /// <summary>
 /// One provider of models.yml as the panel shows it (ADR-115): its model, the roles that may run on it, its
-/// share, and what the factory's own events say of it: tokens in the last 7 days and its part of the weighted load ADR-107 picks by (ADR-139),
-/// runs today and the last time it answered with its usage or rate limit. `WaitHoursDay` and `WaitHoursWeek` are how
+/// share, and what the factory's own events say of it: runs today and the last time it answered with its usage or rate limit. `WaitHoursDay` and `WaitHoursWeek` are how
 /// long it was at its limit in the last 24 hours and 7 days (ADR-129): from a limit hit to its next answer. Nothing is read from the provider,
-/// so this is the factory's use, not the subscription's own meter.
+/// so how much of a subscription is left isn't known, and no token count stands in for it (ADR-150).
 /// </summary>
 public sealed record ProviderRow(
     string Name, string Provider, string Model, double Share, IReadOnlyList<string> Roles, IReadOnlyList<string> Fallback,
-    long Tokens7d, double LoadPct, int RunsToday, DateTimeOffset? LastLimitHit, bool LimitHitRecently,
+    int RunsToday, DateTimeOffset? LastLimitHit, bool LimitHitRecently,
     DeveloperQuality? Developer = null, double WaitHoursDay = 0, double WaitHoursWeek = 0);
 
 /// <summary>
@@ -48,8 +47,6 @@ public static class ModelsLimits
         ArgumentNullException.ThrowIfNull(events);
         var since = now - ProviderBalance.Window;
         var today = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero);
-        var tokens = new Dictionary<string, long>(StringComparer.Ordinal);
-        var loads = new Dictionary<string, double>(StringComparer.Ordinal);
         var runs = new Dictionary<string, int>(StringComparer.Ordinal);
         var hits = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
         var dev = new Dictionary<string, (int Runs, int Results, int Reviews, int SentBack, double Ms)>(StringComparer.Ordinal);
@@ -64,12 +61,6 @@ public static class ModelsLimits
             Quality(e, at >= since, dev, lastDev);
             if (Family(e) is { } family)
             {
-                if (at >= since && ProviderBalance.LoadOf(e) is { } load)
-                {
-                    loads[family] = loads.GetValueOrDefault(family) + load;
-                    tokens[family] = tokens.GetValueOrDefault(family) + Count(e, "tokens_in") + Count(e, "tokens_out");
-                }
-
                 if (at >= today)
                 {
                     runs[family] = runs.GetValueOrDefault(family) + 1;
@@ -90,15 +81,13 @@ public static class ModelsLimits
         }
 
         var waits = Waits(events, now);
-        var total = loads.Values.Sum();
         var providers = models.Providers.Select(p =>
         {
             var family = p.Value.Provider;
-            var used = tokens.GetValueOrDefault(family);
             DateTimeOffset? hit = hits.TryGetValue(family, out var h) ? h : null;
             return new ProviderRow(
                 p.Key, family, p.Value.Model ?? "", p.Value.Share, RolesOf(models, p.Key), p.Value.Fallback,
-                used, total > 0 ? Math.Round(100.0 * loads.GetValueOrDefault(family) / total, 1) : 0, runs.GetValueOrDefault(family), hit,
+                runs.GetValueOrDefault(family), hit,
                 hit is { } t && now - t <= Recent,
                 dev.TryGetValue(family, out var d) && d.Runs > 0
                     ? new DeveloperQuality(d.Runs, d.Results, d.Reviews, d.SentBack, Math.Round(d.Ms / d.Runs / 60000, 1)) : null,
