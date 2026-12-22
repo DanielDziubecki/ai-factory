@@ -11,6 +11,9 @@ public sealed record StatusIssue(int Number, string Title, IReadOnlyList<string>
     /// <summary>The GitHub login that opened the issue, where the reader asked for it.</summary>
     public string? Author { get; init; }
 
+    /// <summary>The issues it waits for (ADR-079), from its title and body, where the reader asked for the body.</summary>
+    public IReadOnlyList<int> WaitsFor { get; init; } = [];
+
     public IReadOnlyList<string> Statuses => new OpenIssue(Number, Labels).Statuses;
 }
 

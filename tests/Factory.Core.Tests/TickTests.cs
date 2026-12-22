@@ -101,6 +101,72 @@ public sealed class TickTests : IDisposable
         Assert.Equal("triage", Assert.Single(Plan(follow)).Role);   // closed: not in the open list
     }
 
+    [Fact]
+    public void A_developer_waits_while_a_plan_dependency_is_open_and_unmerged()
+    {
+        var ticket = Issue(8, "status:in-dev") with { PlanDependsOn = [5] };
+
+        var waiting = Assert.Single(Plan(ticket, Issue(5, "status:in-review")), s => s.Issue == 8);
+
+        Assert.Null(waiting.Role);
+        Assert.Equal("it waits for #5 to merge or close", waiting.Reason);
+    }
+
+    [Theory]
+    [InlineData("status:merged")]
+    [InlineData("status:deployed")]
+    public void A_developer_runs_once_its_plan_dependency_is_merged_or_deployed(string status)
+    {
+        var ticket = Issue(8, "status:in-dev") with { PlanDependsOn = [5] };
+
+        Assert.Equal("developer", Assert.Single(Plan(ticket, Issue(5, status)), s => s.Issue == 8).Role);
+    }
+
+    [Fact]
+    public void A_developer_runs_once_its_plan_dependency_is_closed()
+    {
+        var ticket = Issue(8, "status:in-dev") with { PlanDependsOn = [5] };
+
+        Assert.Equal("developer", Assert.Single(Plan(ticket)).Role);   // closed: not in the open list
+    }
+
+    [Fact]
+    public void A_plan_dependency_does_not_hold_back_the_refiner()
+    {
+        // ADR-091: specs are written one level ahead
+        var ticket = Issue(8, "status:refining") with { PlanDependsOn = [5] };
+
+        Assert.Equal("refiner", Assert.Single(Plan(ticket, Issue(5, "status:in-dev")), s => s.Issue == 8).Role);
+    }
+
+    [Fact]
+    public void A_run_requested_from_the_ui_still_waits_for_a_plan_dependency()
+    {
+        new EventLog(EventsPath).Append(new StageEvent
+        {
+            Ts = DateTimeOffset.UtcNow,
+            Repo = "o/shop",
+            Issue = 8,
+            Stage = Tick.Ui,
+            Actor = "daniel",
+            Outcome = Tick.RunRequested,
+        });
+        var ticket = Issue(8, "status:in-dev") with { PlanDependsOn = [5] };
+
+        var waiting = Assert.Single(Plan(ticket, Issue(5, "status:in-review")), s => s.Issue == 8);
+
+        Assert.Null(waiting.Role);
+        Assert.Equal("it waits for #5 to merge or close", waiting.Reason);
+    }
+
+    [Fact]
+    public void An_issue_never_waits_for_itself()
+    {
+        var ticket = Issue(8, "status:in-dev") with { PlanDependsOn = [8], WaitsFor = [8] };
+
+        Assert.Equal("developer", Assert.Single(Plan(ticket)).Role);
+    }
+
     [Theory]
     [InlineData("aaa", "aaa", false)]
     [InlineData("aaa", "bbb", true)]    // a pull under the tick: it starts nothing new (ADR-081)

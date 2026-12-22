@@ -90,6 +90,7 @@ public static class StageCommand
         string issueTitle = "";
         PullRequestSnapshot? pr = null;
         IReadOnlyList<string> issueLabels = [];
+        IReadOnlyList<int> dependsOn = [];
         List<StageInput> inputs;
         string? stageRules = null;
         switch (roleConfig.Input)
@@ -110,6 +111,12 @@ public static class StageCommand
                     : issueStage.RequireStatus(snapshot, role);
                 issueTitle = snapshot.Title;
                 issueLabels = snapshot.Labels;
+                if (develops)
+                {
+                    // ADR-155: what the developer builds on, its ADR-079 waits and its plan dependencies
+                    dependsOn = [.. OpenIssue.Dependencies(snapshot.Title, snapshot.Body), .. PlanDependencies.For(new PlanStore(FactoryState.PlansPath()), product.MainRepo, issue)];
+                }
+
                 // ADR-061: an idea's planner plans again, so the plan /approve would build is forgotten first
                 if (IdeaPlan.Plans(roleConfig) && o.ContainsKey("post")
                     && new PlanStore(FactoryState.PlansPath()).RemoveIdea(product.MainRepo, issue))
@@ -172,6 +179,13 @@ public static class StageCommand
                 : readsMain ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} at origin/main, read-only" : "";
             Console.WriteLine($"sandbox: {product.Sandbox}\nmodel:   {model}\ntimeout: {budgets.Timeout(roleConfig.Budget)}\nskills:  {(skills.Count == 0 ? "none" : string.Join(", ", skills.Select(s => s.Name)))}{where}\npi {string.Join(' ', args)}\n\n{prompt}");
             return 0;
+        }
+
+        // ADR-155: a developer doesn't start, and doesn't escalate, while an issue it builds on is open and unmerged
+        if (develops && await DependencyGate.BlockerAsync(gh!, product.MainRepo, issue, dependsOn, cancellationToken) is { } blocker)
+        {
+            Console.Error.WriteLine($"{product.MainRepo}#{issue}: {Tick.WaitReason(blocker)}; the developer didn't run (ADR-155)");
+            return Waits;
         }
 
         var runner = new IncusAgentRunner();
