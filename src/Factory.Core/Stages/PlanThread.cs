@@ -4,7 +4,7 @@ using Factory.Core.Plans;
 namespace Factory.Core.Stages;
 
 /// <summary>
-/// The comments of an idea its planner and plan critic read (ADR-140): everything except the factory's own
+/// The comments of an idea its planner and plan critic read (ADR-143): everything except the factory's own
 /// superseded plans and critiques. The planner gets the latest plan, the critic the latest two, so it can tell
 /// what the last round changed; both get the latest critique. Every decision, question, remark and comment by
 /// anyone else stays, so nothing Daniel settled is lost.
