@@ -58,6 +58,11 @@ public sealed class HumanBriefSchemaTests
             ["spec_findings"] = new JsonArray(),
             ["injection_suspected"] = false,
         };
+        if (verdict == "approve")
+        {
+            o["card"] = ReviewCardTests.Card();
+        }
+
         if (verdict == "escalate")
         {
             o["escalation"] = Escalation();

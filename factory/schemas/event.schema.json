@@ -176,6 +176,85 @@
       "type": "string",
       "maxLength": 500
     },
+    "card": {
+      "description": "On an approval (ADR-141): what the PR means for whoever merges it, in the reviewer's words. Masked, each text one line, cut.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "change",
+        "undo",
+        "recommendation",
+        "why"
+      ],
+      "properties": {
+        "change": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "before": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "after": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "departures": {
+          "$ref": "#/$defs/points"
+        },
+        "dangers": {
+          "$ref": "#/$defs/points"
+        },
+        "not_working_yet": {
+          "$ref": "#/$defs/points"
+        },
+        "undo": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "recommendation": {
+          "type": "string",
+          "enum": [
+            "merge",
+            "wait"
+          ]
+        },
+        "why": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "criteria_met": {
+          "description": "How many acceptance criteria the review found met, counted by code.",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "pr_size": {
+      "description": "On a hold (ADR-141): the PR's files and its changed lines by kind, counted by code.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "type": "integer"
+        },
+        "code": {
+          "type": "integer"
+        },
+        "tests": {
+          "type": "integer"
+        },
+        "docs": {
+          "type": "integer"
+        },
+        "design": {
+          "type": "integer"
+        },
+        "generated": {
+          "type": "integer"
+        }
+      }
+    },
     "deploy": {
       "description": "The deploy step's record (ADR-062): where the deploy of the commit in head_sha stopped, the bug issue a failure opened, and production's URL when it went live.",
       "type": "object",
@@ -271,6 +350,16 @@
       "description": "The schema errors of the run's first rejected answer, when it had one (ADR-132): masked, one line, cut. The judge counts these per stage.",
       "type": "string",
       "maxLength": 600
+    }
+  },
+  "$defs": {
+    "points": {
+      "type": "array",
+      "maxItems": 3,
+      "items": {
+        "type": "string",
+        "maxLength": 240
+      }
     }
   }
 }

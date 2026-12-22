@@ -306,6 +306,7 @@ public sealed class ReviewRun(IssueStage stage, IGh gh, EventLog events, string 
                 // or on another model of the author's (ADR-137) counts
                 FallbackFrom = result.FallbackFrom is not null && !result.OnAuthorModel && (authorProvider is null || result.FallbackTo is null || result.FallbackTo == authorProvider) ? result.FallbackFrom : null,
                 TraceId = result.TraceId,
+                Card = ReviewCard.Of(output),
             });
         }
 

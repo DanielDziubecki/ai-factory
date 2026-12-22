@@ -82,4 +82,22 @@ the factory's page: why the work stops here and exactly what decision or input y
 choice itself ("keep the salary filter or drop it"), not "see the findings". No tables, lists or
 IDs they would have to look up. Required with `changes` and `escalate`: with `changes`, what still
 blocks the merge and, since the round may be the loop's last, the decision Daniel would make if it
-went to them now; with `escalate`, the choice they have to make. 
+went to them now; with `escalate`, the choice they have to make.
+
+`card`: required with `approve`, left out otherwise. Daniel decides whether to merge from it, without the
+diff, and may not know this part of the code. Plain sentences, each text at most 240 characters, no file
+or class names unless the change is about that file. Look for what goes in it while you review:
+- `change`: what is different for whoever uses the product: a person, a caller of its API, whoever runs it.
+  `before` and `after`: the same behaviour then and now, only when the comparison helps.
+- `departures`: behaviour that differs from the approved spec or that it didn't ask for, even when it is
+  right and small, and even when the PR's body already says it. Check above all sign-in and access, stored
+  data, money, and what leaves the system. Say what it does and what it leaves alone.
+- `dangers`: what could hurt or surprise someone after the merge: an action that can't be undone and
+  doesn't ask first, lost data, a cost, a text that promises what doesn't happen. Not general caution.
+- `not_working_yet`: what a reader would expect to work now but doesn't. For data the PR writes, a setting
+  it adds or a promise it makes to the user, search the code for what reads or does it; when nothing
+  does, say so and name the ticket that will, if the inputs name one.
+- `undo`: whether reverting the PR is enough, and what a revert doesn't bring back.
+- `recommendation`: `merge`, or `wait` when it is right but should not land yet; `why`: the reason in one
+  sentence, and for `wait` what to wait for.
+At most three entries per list, the most important first; an empty list when you looked and found nothing.

@@ -290,7 +290,7 @@ public sealed class DashboardTests
         return e;
     }
 
-    private static DashboardView Build(IReadOnlyList<StatusIssue> issues, IReadOnlyList<JsonObject> events, IReadOnlyList<TickStep>? plan = null,
+    internal static DashboardView Build(IReadOnlyList<StatusIssue> issues, IReadOnlyList<JsonObject> events, IReadOnlyList<TickStep>? plan = null,
         IReadOnlyList<RunningStage>? running = null, bool tickRunning = true, bool paused = false, IReadOnlyList<OpenPr>? prs = null,
         IReadOnlyList<LiveRun>? runs = null, IReadOnlyList<StatusIssue>? closed = null) =>
         Dashboard.Build(new DashboardInput

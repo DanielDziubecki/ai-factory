@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Factory.Core.Attention;
 using Factory.Core.Notify;
 using Factory.Core.Plans;
 using Factory.Core.Stages;
@@ -113,7 +114,19 @@ public sealed record DashboardInput
 /// Something that waits for Daniel. <see cref="Summary"/> is the crux in two or three sentences, why it
 /// stopped and what Daniel decides (ADR-052); <see cref="Why"/> is the short reason the work rows show.
 /// </summary>
-public sealed record WaitItem(int Issue, string Title, string Kind, string Why, string Hint, string IssueUrl, int? Pr, string? PrUrl, string Summary = "", string Product = "");
+public sealed record WaitItem(int Issue, string Title, string Kind, string Why, string Hint, string IssueUrl, int? Pr, string? PrUrl, string Summary = "", string Product = "")
+{
+    /// <summary>For a PR that waits for a merge: what to decide from (ADR-141); null when its approval recorded no card.</summary>
+    public DecisionCard? Card { get; init; }
+}
+
+/// <summary>
+/// The decision card of a PR that waits for Daniel's merge (ADR-141). The reviewer's words
+/// (<see cref="Review"/>) and the factory's own facts stay apart: <see cref="Held"/>, <see cref="Size"/> and
+/// <see cref="Proof"/> come from code. <see cref="Full"/> is false for a PR with nothing special about it,
+/// which the page shows in a sentence.
+/// </summary>
+public sealed record DecisionCard(ReviewCard Review, bool Full, string? Held, PrSize? Size, string Proof);
 
 /// <summary>
 /// One open issue as a work row: <c>running</c> (a stage runs on it), <c>due</c> (the tick starts it
@@ -671,7 +684,10 @@ public static class Dashboard
         if (issue.Statuses is ["in-review"] && last is not null && last["stage"]?.ToString() == "reviewer" && last["outcome"]?.ToString() == Tick.Approved)
         {
             return new WaitItem(issue.Number, "", "merge", "the review approved its PR", pr is null ? "merge its PR on GitHub" : $"merge PR #{Num(pr.Value)} on GitHub", url, pr, prUrl,
-                $"The reviewer approved {PrName(pr)} and it waits for a merge. Read the review and merge it on GitHub if you agree.");
+                $"The reviewer approved {PrName(pr)} and it waits for a merge. Read the review and merge it on GitHub if you agree.")
+            {
+                Card = Card(last, null),
+            };
         }
 
         if (issue.Statuses is ["ready-to-merge"] && issue.Labels.Contains("attention:needs-human", StringComparer.Ordinal))
@@ -689,10 +705,32 @@ public static class Dashboard
             return new WaitItem(issue.Number, "", "merge", "the merge gate held its PR for you: " + Clean(reason ?? "see the PR", TextMax),
                 pr is null ? "merge its PR yourself" : $"merge PR #{Num(pr.Value)} yourself", url, pr, prUrl,
                 Clean($"The merge gate held {PrName(pr)} for you instead of merging it: {Clean(reason ?? "see the PR", HumanBrief.ReasonMax)}. "
-                    + "Read the PR and merge it yourself if you agree, or remove attention:needs-human to have the gate ask again.", SummaryMax));
+                    + "Read the PR and merge it yourself if you agree, or remove attention:needs-human to have the gate ask again.", SummaryMax))
+            {
+                Card = Card(events.LastOrDefault(e => e["stage"]?.ToString() == "reviewer"),
+                    events.LastOrDefault(e => e["stage"]?.ToString() == MergeGate.EventStage && e["outcome"]?.ToString() == MergeGate.OnHold)),
+            };
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The card of the review's last word (ADR-141), only when it is an approval that recorded one and, for a
+    /// held PR, of the very commit the gate held: a card about other code would mislead.
+    /// </summary>
+    private static DecisionCard? Card(JsonObject? approval, JsonObject? hold)
+    {
+        if (approval?["outcome"]?.ToString() != Tick.Approved || ReviewCard.Read(approval) is not { } review
+            || approval["head_sha"]?.ToString() is not { Length: > 0 } sha || (hold is not null && hold["head_sha"]?.ToString() != sha))
+        {
+            return null;
+        }
+
+        var full = hold?["risk_tier"]?.ToString() == "high" || review.Recommendation != ReviewCard.Merge
+            || review.Departures.Count + review.Dangers.Count + review.NotWorkingYet.Count > 0;
+        return new DecisionCard(review, full, hold?["reason"]?.ToString() is { } reason ? Clean(reason, TextMax) : null, PrSize.Read(hold),
+            $"{Num(review.CriteriaMet)} acceptance criteri{(review.CriteriaMet == 1 ? "on" : "a")} met, reviewed at {MergeGate.ShortSha(sha)}");
     }
 
     /// <summary>How long a wait's summary may be on the page: event.schema.json's limit for <c>summary</c>.</summary>

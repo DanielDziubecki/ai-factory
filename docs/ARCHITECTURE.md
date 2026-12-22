@@ -286,6 +286,9 @@ risk merges never default to yes).
 Every output that sends work to a human also gives `brief`: two or three sentences on why it
 stopped and what to decide, which the move to needs-human records as the event's `summary` and
 `factory ui` shows on the waiting item (ADR-052).
+An approving review gives a decision `card` instead ([ADR-141](decisions/ADR-141-decision-card.md)): what
+changes, what the spec didn't ask for, dangers, what doesn't work yet, undo, and merge or wait. The panel
+shows it on the PR that waits, next to facts from code.
 
 Human answers by commenting on the issue (from the GitHub mobile app):
 * `/approve`, `/reject <reason>`, `/answer <text>`, `/pick <n>`.

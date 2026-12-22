@@ -55,6 +55,12 @@ public sealed record StageEvent
     /// <summary>On a move to needs-human: why the work stopped and what Daniel decides (ADR-052, <see cref="HumanBrief"/>).</summary>
     public string? Summary { get; init; }
 
+    /// <summary>On an approval: what the PR means for whoever merges it, in the reviewer's words (ADR-141).</summary>
+    public ReviewCard? Card { get; init; }
+
+    /// <summary>On a hold: the PR's changed lines by kind, counted by code (ADR-141).</summary>
+    public PrSize? PrSize { get; init; }
+
     /// <summary>Jev's answer to the merge gate's questions, for the daily summary (ADR-013).</summary>
     public JevMergeRecord? Jev { get; init; }
 
