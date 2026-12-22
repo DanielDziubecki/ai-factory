@@ -2,8 +2,10 @@
 // Watches the factory for whoever triages it, and prints a line only when something new needs a look:
 // a wait for Daniel, a PR of a product that sits open with green checks, a brake, a failed deploy, a factory
 // that sits idle with work due, or the watch itself failing. Silence means nothing changed. It reads
-// only: the panel's /api/state over ssh, and `gh pr list`. Run it under Claude Code's Monitor, so the
-// model wakes on a line instead of on a timer:
+// only: the panel's /api/state over ssh, and `gh pr list`. In Claude Code, run it as a background command
+// that appends to a log, and a second one that ends on the log's first new line: that wakes the model, which then
+// starts the second one again. The watcher itself keeps running, so it remembers what it already said. (Monitor
+// can end on a time limit, and each end wakes the model for nothing.)
 //
 //   node scripts/triage-watch.mjs --host ai-factory-dev --repo owner/product [--repo …] [--every 300] [--once]
 //
