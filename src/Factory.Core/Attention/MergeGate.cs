@@ -148,7 +148,11 @@ public enum GateKind
 }
 
 /// <summary>One decision of the gate, with the reason in the factory's own words.</summary>
-public sealed record GateDecision(GateKind Kind, string Reason, string? On = null);
+public sealed record GateDecision(GateKind Kind, string Reason, string? On = null)
+{
+    /// <summary>Every file and rule behind the reason, only for the gate's comment on the issue (ADR-140).</summary>
+    public string? Details { get; init; }
+}
 
 /// <summary>Jev's answer to the merge questions, after the fail-closed rules and thresholds (ADR-012).</summary>
 public sealed record MergeVerdict(string Label, string Reason, JevMergeRecord? Record)
@@ -315,7 +319,10 @@ public static class MergeGate
 
         if (!a.Requires.RiskTier.Contains(risk.Tier.ToLabel(), StringComparer.Ordinal))
         {
-            return Hold($"risk:{risk.Tier.ToLabel()}, and only {string.Join(" or ", a.Requires.RiskTier)} merge without Daniel: {string.Join("; ", risk.Reasons)}");
+            return Hold($"risk:{risk.Tier.ToLabel()} because of {string.Join("; ", risk.Causes)}") with
+            {
+                Details = $"Only risk:{string.Join(" or risk:", a.Requires.RiskTier)} merges without Daniel. Every reason: {string.Join("; ", risk.Reasons)}",
+            };
         }
 
         if (!pr.FilesComplete)
@@ -362,7 +369,7 @@ public static class MergeGate
             .Select(l => l["risk:".Length..] switch { "low" => RiskTier.Low, "medium" => RiskTier.Medium, _ => RiskTier.High })
             .DefaultIfEmpty(RiskTier.Low).Max();
         return labelled > result.Tier && (!sizeExempt || labelled > full.Tier)
-            ? result with { Tier = labelled, Reasons = [.. result.Reasons, $"{labelled.ToLabel()}: the PR's risk label"] }
+            ? result with { Tier = labelled, Reasons = [.. result.Reasons, $"{labelled.ToLabel()}: the PR's risk label"], Causes = ["the PR's risk label"] }
             : result;
     }
 
