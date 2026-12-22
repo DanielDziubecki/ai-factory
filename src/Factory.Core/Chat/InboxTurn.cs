@@ -194,6 +194,7 @@ public sealed class InboxTurn(ChatRole role, IInboxWorld world, IAgentRunner run
             Outcome = outcome,
             TokensIn = pi?.InputTokens,
             TokensOut = pi?.OutputTokens,
+            Load = pi?.Load,
             CostUsd = pi?.CostUsd,
             DurationMs = duration is { } d ? (long)d.TotalMilliseconds : null,
             Error = error is null ? null : ChatTurn.Cut(SecretMasker.Mask(error)),

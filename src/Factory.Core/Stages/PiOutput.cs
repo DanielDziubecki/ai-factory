@@ -13,15 +13,36 @@ namespace Factory.Core.Stages;
 /// InputTokens is the whole prompt: Pi splits it into `input`, `cacheRead` and `cacheWrite`, and
 /// the claude-code provider puts nearly all of it in the cache fields (the first planner run:
 /// input 2). The cache parts are kept too, for the trace.
+/// Each message carries the usage of its own model call only, so the counts here are the sum over
+/// every assistant message of the run (ADR-139).
 /// </summary>
 public sealed record PiOutput(string Text, string? Model, string? Provider, string? StopReason, long? InputTokens, long? OutputTokens, double? CostUsd, string? ErrorMessage = null, long? CacheReadTokens = null, long? CacheWriteTokens = null)
 {
     /// <summary>The provider failed: no answer to check, and asking again won't fix it.</summary>
     public bool ProviderFailed => StopReason is "error" or "aborted";
 
+    /// <summary>What the run took from the provider, on one scale (ADR-139, <see cref="PiUsage.Load"/>).</summary>
+    public double? Load => Usage.Load;
+
+    public PiUsage Usage => new(InputTokens, OutputTokens, CacheReadTokens, CacheWriteTokens, CostUsd);
+
+    /// <summary>The usage of a run that gave no answer to read, such as one killed at its timeout: what its finished messages report.</summary>
+    public static PiUsage UsageOf(string stdout)
+    {
+        try
+        {
+            return Parse(stdout).Usage;
+        }
+        catch (FormatException)
+        {
+            return PiUsage.None;
+        }
+    }
+
     public static PiOutput Parse(string stdout)
     {
         PiOutput? last = null;
+        var used = PiUsage.None;
         foreach (var line in stdout.Split('\n'))
         {
             if (string.IsNullOrWhiteSpace(line))
@@ -71,7 +92,8 @@ public sealed record PiOutput(string Text, string? Model, string? Provider, stri
                 }
             }
 
-            last = new PiOutput(text.ToString(), Str(message, "model"), Str(message, "provider"), Str(message, "stopReason"), input, output, cost, Str(message, "errorMessage"), cacheRead, cacheWrite);
+            used = used.Plus(new PiUsage(input, output, cacheRead, cacheWrite, cost));
+            last = new PiOutput(text.ToString(), Str(message, "model"), Str(message, "provider"), Str(message, "stopReason"), used.InputTokens, used.OutputTokens, used.CostUsd, Str(message, "errorMessage"), used.CacheReadTokens, used.CacheWriteTokens);
         }
 
         return last ?? throw new FormatException("Pi's output has no assistant message");
