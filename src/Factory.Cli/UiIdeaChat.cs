@@ -168,7 +168,7 @@ internal sealed class UiIdeaChat
         var events = new EventLog(FactoryState.EventsPath()).For(EventLog.NewJobId(), EventLog.ByUi);
         var world = new GitHubIdeaChatWorld(_product, _gh, new InjectionGate(new OpenRouterJev(_http, attention, openRouterKey), attention), new IncusSandbox());
         var chatRole = new ChatRole(_product.Sandbox, _models.Harness, provider, model, role.Tools is { } set ? _models.Tools[set] : [], _budgets.Timeout(role.Budget),
-            await File.ReadAllTextAsync(Path.Combine(_paths.Prompts, role.Prompt), _stopping), _schemas.Text(role.Schema!), _budgets);
+            await File.ReadAllTextAsync(Path.Combine(_paths.Prompts, role.Prompt), _stopping), _schemas.Text(role.Schema!), _budgets, role.Thinking);
         try
         {
             await new IdeaChatTurn(chatRole, _product, world, new IncusAgentRunner(), _store, events, _schemas).RunAsync(message, live, _stopping);

@@ -157,6 +157,41 @@ public sealed class StageTests : IDisposable
     }
 
     [Fact]
+    public void A_roles_thinking_level_goes_to_pi_before_the_prompt_and_without_one_pi_keeps_its_default()
+    {
+        // ADR-142
+        var harness = new HarnessConfig();
+        var provider = new ProviderConfig { Provider = "claude-code", Model = "m" };
+
+        Assert.Equal(["--model", "claude-code/m", "--thinking", "low", "p"], PiArguments.For(harness, provider, "claude-code/m", tools: null, "p", thinking: "low").TakeLast(5));
+        Assert.DoesNotContain("--thinking", PiArguments.For(harness, provider, "claude-code/m", tools: null, "p"));
+        Assert.Throws<ArgumentException>(() => PiArguments.For(harness, provider, "claude-code/m", tools: null, "p", thinking: "lots"));
+    }
+
+    [Fact]
+    public async Task A_stage_runs_on_its_roles_thinking_level()
+    {
+        var models = ModelsConfig.Load(Path.Combine(Paths.Config, "models.yml"));
+        models.Roles["planner"].Thinking = "high";
+        var fake = new FakeRunner(ValidPlan);
+
+        await Runner(fake, models).Runner.RunAsync(Planner(), CancellationToken.None);
+
+        var args = fake.Calls[0].PiArguments.ToList();
+        Assert.Equal("high", args[args.IndexOf("--thinking") + 1]);
+    }
+
+    [Fact]
+    public void An_unknown_thinking_level_never_loads()
+    {
+        var yaml = File.ReadAllText(Path.Combine(Paths.Config, "models.yml"));
+        string With(string level) => yaml.Replace("  refiner:       {provider: claude,", $"  refiner:       {{provider: claude, thinking: {level},", StringComparison.Ordinal);
+
+        Assert.Equal("low", ModelsConfig.Parse(With("low")).Roles["refiner"].Thinking);
+        Assert.Throws<FormatException>(() => ModelsConfig.Parse(With("lots")));
+    }
+
+    [Fact]
     public void The_model_list_is_read_with_the_same_load_flags_as_the_run()
     {
         // the first planner run passed a check made without --no-extensions, then Pi found no model

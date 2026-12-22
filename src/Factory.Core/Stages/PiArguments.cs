@@ -13,7 +13,7 @@ namespace Factory.Core.Stages;
 public static class PiArguments
 {
     public static IReadOnlyList<string> For(HarnessConfig harness, ProviderConfig provider, string model, IReadOnlyList<string>? tools, string prompt,
-        IReadOnlyList<string>? mcpTools = null)
+        IReadOnlyList<string>? mcpTools = null, string? thinking = null)
     {
         ArgumentNullException.ThrowIfNull(harness);
         var args = new List<string>(harness.Headless);
@@ -47,6 +47,17 @@ public static class PiArguments
 
         args.Add("--model");
         args.Add(model);
+        if (thinking is not null)
+        {
+            if (!RoleConfig.ThinkingLevels.Contains(thinking))
+            {
+                throw new ArgumentException($"unknown thinking level '{thinking}' ({string.Join(", ", RoleConfig.ThinkingLevels)})");
+            }
+
+            args.Add(harness.ThinkingFlag);
+            args.Add(thinking);
+        }
+
         args.Add(prompt);
         return args;
     }
