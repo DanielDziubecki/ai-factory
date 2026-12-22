@@ -17,6 +17,14 @@ public sealed record RunRecord(string? JobId, string? StartedBy, string? Revisio
 
     /// <summary>The schema errors of the first answer this run rejected (ADR-132); null when none was.</summary>
     public string? Rejected { get; init; }
+
+    /// <summary>What every model call of the run used so far, rejected answers and failed attempts included (ADR-139).</summary>
+    public PiUsage Used { get; init; } = PiUsage.None;
+
+    /// <summary>The part of the load spent on the providers the run left at their limit: it isn't the last provider's (ADR-139).</summary>
+    public double LoadElsewhere { get; init; }
+
+    public RunRecord Using(PiUsage usage) => this with { Used = Used.Plus(usage) };
 }
 
 /// <summary>

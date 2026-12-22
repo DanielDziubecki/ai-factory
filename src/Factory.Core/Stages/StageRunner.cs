@@ -158,6 +158,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
 
             if (result.TimedOut)
             {
+                record = record.Using(PiOutput.UsageOf(result.Stdout));
                 generation?.SetStatus(ActivityStatusCode.Error, "timeout");
                 return Finish(request, record, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId,
                     $"timed out after {timeout.TotalMinutes} min (budgets.yml timeouts_minutes.{role.Budget})");
@@ -165,6 +166,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
 
             if (result.ExitCode != 0)
             {
+                record = record.Using(PiOutput.UsageOf(result.Stdout));
                 generation?.SetStatus(ActivityStatusCode.Error, $"exit {result.ExitCode}");
                 return Finish(request, record, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId,
                     $"pi exited {result.ExitCode}: {Tail(SecretMasker.Mask(result.Stderr))}");
@@ -173,6 +175,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
             try
             {
                 pi = PiOutput.Parse(result.Stdout);
+                record = record.Using(pi.Usage);
             }
             catch (FormatException ex)
             {
@@ -224,7 +227,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
                     var hit = provider.Provider;
                     provider = models.Providers[next];
                     model = $"{provider.Provider}/{(next == request.Avoid && authorModel is not null ? authorModel : provider.Model)}";
-                    record = record with { FallbackFrom = from, FallbackTo = next };
+                    record = record with { FallbackFrom = from, FallbackTo = next, LoadElsewhere = record.Used.Load ?? 0 };
                     generation?.SetTag("fallback_from", from);
                     Console.Error.WriteLine($"{request.Role}: {hit} hit its limit; this run goes on with {model} (ADR-085)");
                     attempt--;
@@ -283,9 +286,10 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
             FallbackFrom = record.FallbackFrom,
             Model = model,
             Outcome = Label(outcome),
-            TokensIn = pi?.InputTokens,
-            TokensOut = pi?.OutputTokens,
-            CostUsd = pi?.CostUsd,
+            TokensIn = record.Used.InputTokens,
+            TokensOut = record.Used.OutputTokens,
+            CostUsd = record.Used.CostUsd,
+            Load = record.Used.Load - record.LoadElsewhere,
             DurationMs = stage is null ? null : (long)(_clock.GetUtcNow().UtcDateTime - stage.StartTimeUtc).TotalMilliseconds,
             TraceId = traceId,
             InjectionSuspected = result.InjectionSuspected,
