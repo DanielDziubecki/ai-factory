@@ -433,7 +433,7 @@ public static class MergeGate
         }
 
         sb.AppendLine(CultureInfo.InvariantCulture, $"checks: all passed ({string.Join(", ", pr.Checks.Select(c => c.Name).Distinct(StringComparer.Ordinal))})");
-        sb.AppendLine(CultureInfo.InvariantCulture, $"review: approved by a reviewer agent from another model family, at {reviewed}");
+        sb.AppendLine(CultureInfo.InvariantCulture, $"review: approved by a reviewer agent on another model than the author's, at {reviewed}");
         sb.AppendLine("files (+added -deleted):");
         foreach (var f in pr.Files)
         {
