@@ -20,7 +20,7 @@ namespace Factory.Cli;
 /// factory board --product NAME [--create] [--apply] [--root DIR]                  (the GitHub Projects board, ADR-033)
 /// factory watch [--once]                                                          (the agents at work, live)
 /// factory jev-eval [--pr] [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]   (ADR-024, ADR-035)
-/// factory stage-eval --product NAME --role ROLE [--cases FILE] [--k N] [--root DIR]   (a stage's answer key, ADR-051)
+/// factory stage-eval --product NAME --role ROLE [--cases FILE] [--k N] [--thinking LEVEL] [--root DIR]   (a stage's answer key, ADR-051)
 /// factory stage-eval --capture RUNFILE --commit SHA --accept V[,V] --why TEXT [--name NAME] [--must-mention W[,W]]
 /// factory merge-gate --product NAME [--issue N] [--apply] [--root DIR]              (ADR-013, ADR-035)
 /// factory deploy --product NAME [--apply] [--retry] [--check] [--root DIR]                    (ADR-062)
@@ -140,7 +140,7 @@ public static class Program
               factory board --product NAME [--create] [--apply] [--root DIR]
               factory watch [--once]
               factory jev-eval [--pr] [--cases FILE] [--k N] [--variants [--questions FILE]] [--root DIR]
-              factory stage-eval --product NAME --role ROLE [--cases FILE] [--k N] [--root DIR]
+              factory stage-eval --product NAME --role ROLE [--cases FILE] [--k N] [--thinking LEVEL] [--root DIR]
               factory stage-eval --capture RUNFILE --commit SHA --accept V[,V] --why TEXT [--name NAME] [--must-mention W[,W]]
               factory merge-gate --product NAME [--issue N] [--apply] [--root DIR]
               factory deploy --product NAME [--apply] [--retry] [--check] [--root DIR]

@@ -39,6 +39,8 @@ dotnet run --project src/Factory.Cli -- stage-eval --product job-radar --role sp
   --cases ~/src/ai-factory-evals/stages/spec_critic-cases.jsonl --k 3
 ```
 
+`--thinking low` (or another level Pi knows) runs the key on that level without changing `models.yml` (ADR-142).
+
 Each case runs k times with today's prompt, skills, schema and model; it passes only when every
 run gives an accepted verdict (pass^k). Results:
 

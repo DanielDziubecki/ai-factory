@@ -24,7 +24,7 @@ public interface IChatWorld
 
 /// <summary>The issue_chat role, resolved from models.yml and budgets.yml, and its prompt and schema texts.</summary>
 public sealed record ChatRole(string Sandbox, HarnessConfig Harness, ProviderConfig Provider, string Model, IReadOnlyList<string> Tools, TimeSpan Timeout,
-    string Prompt, string Schema, BudgetsConfig Budgets);
+    string Prompt, string Schema, BudgetsConfig Budgets, string? Thinking = null);
 
 /// <summary>
 /// A turn as it runs, for the page: what the agent has said so far (without the proposal block), the tool it
@@ -257,7 +257,7 @@ public sealed class ChatTurn(ChatRole role, IChatWorld world, IAgentRunner runne
         ArgumentNullException.ThrowIfNull(role);
         ArgumentNullException.ThrowIfNull(runner);
         ArgumentNullException.ThrowIfNull(live);
-        var call = new AgentCall(role.Sandbox, PiArguments.For(role.Harness, role.Provider, role.Model, role.Tools, prompt), role.Timeout, worktree, OnLine: live.Line);
+        var call = new AgentCall(role.Sandbox, PiArguments.For(role.Harness, role.Provider, role.Model, role.Tools, prompt, thinking: role.Thinking), role.Timeout, worktree, OnLine: live.Line);
         live.Phase("thinking");
         var watch = Stopwatch.StartNew();
         var result = await runner.RunAsync(call, cancellationToken);
