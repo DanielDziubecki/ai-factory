@@ -19,7 +19,7 @@ public sealed class LimitResetsTests
 
     private static JsonObject Run(double hoursAgo, string family, bool refused = false, string? error = null)
     {
-        var e = new JsonObject { ["ts"] = Now.AddHours(-hoursAgo), ["model"] = family + "/m", ["family"] = family, ["outcome"] = "done" };
+        var e = new JsonObject { ["ts"] = Now.AddHours(-hoursAgo).ToString("o"), ["model"] = family + "/m", ["family"] = family, ["outcome"] = "done" };
         if (refused)
         {
             e["limit_resets"] = new JsonObject { [Qwen] = Reset.ToString("o") };
