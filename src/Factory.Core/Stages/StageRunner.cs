@@ -26,6 +26,9 @@ public sealed record StageResult(StageOutcome Outcome, JsonObject? Output, int A
     /// <summary>The author's provider judged the work, on the role's other model for it (ADR-137): the approval counts.</summary>
     public bool OnAuthorModel { get; init; }
 
+    /// <summary>The run was stopped at its time limit (budgets.yml timeouts_minutes).</summary>
+    public bool TimedOut { get; init; }
+
     public bool InjectionSuspected => Output?["injection_suspected"]?.GetValue<bool>() == true;
 
     /// <summary>The one-line summary for the terminal; Pi's model and tokens only when Pi ran.</summary>
@@ -54,6 +57,9 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
 
     /// <summary>How much of a first rejection's schema errors the run's event keeps (event.schema.json `rejected`, ADR-132).</summary>
     public const int RejectedMax = 600;
+
+    /// <summary>How the error of a run stopped at its time limit starts.</summary>
+    public const string TimedOutError = "timed out after ";
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private static readonly System.Text.Json.JsonSerializerOptions Indented = new() { WriteIndented = true };
 
@@ -70,6 +76,8 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
         {
             rolePrompt = rolePrompt.TrimEnd() + "\n\n" + rules;
         }
+
+        rolePrompt = PromptBuilder.WithTimeLimit(rolePrompt, timeout);
 
         var schemaText = role.Schema is null ? null : schemas.Text(role.Schema);
         IReadOnlyList<string>? tools = role.Tools is { } set ? models.Tools[set] : null;
@@ -160,8 +168,9 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
             {
                 record = record.Using(PiOutput.UsageOf(result.Stdout));
                 generation?.SetStatus(ActivityStatusCode.Error, "timeout");
-                return Finish(request, record, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId,
-                    $"timed out after {timeout.TotalMinutes} min (budgets.yml timeouts_minutes.{role.Budget})");
+                var stopped = Finish(request, record, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId,
+                    $"{TimedOutError}{timeout.TotalMinutes} min (budgets.yml timeouts_minutes.{role.Budget})");
+                return stopped with { TimedOut = true };
             }
 
             if (result.ExitCode != 0)
