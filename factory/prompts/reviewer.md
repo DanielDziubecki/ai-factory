@@ -39,6 +39,10 @@ Spec axis (`spec_findings`, and `acceptance_check`)
 1. For every acceptance criterion in the spec: is it met, and which test proves it? Fill
    `acceptance_check` with one entry per criterion and evidence (the test file and test name, or
    what is missing). A criterion without a test that would fail if it broke is `untested`.
+   The PR's text and the tests' names are claims, not evidence. Before you write `met`, take the exact input the
+   criterion describes and follow it through the code, from where a caller gives it to the result. When the tests
+   use another input than the criterion's, judge by what the code does with the criterion's own: a wrong result is
+   `not_met` with a finding, however many tests pass (ADR-148).
 2. The test plan: is each planned test there and does it test behaviour, not implementation?
 3. Scope: work the spec doesn't ask for, or a non-goal done anyway.
 4. The approved design (ADR-063): when the PR carries `design/issue-<N>/` (Daniel approved it
