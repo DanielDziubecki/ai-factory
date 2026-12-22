@@ -433,6 +433,17 @@ public sealed class WorkspaceConfig
         ProtectedPaths.Count > 0 && Check.Count > 0
             ? this
             : throw new FormatException("models.yml: workspace needs protected_paths and a check command (ADR-026)");
+
+    /// <summary>
+    /// The command the executor runs on a developer's work before the push. The whole check, unless the product names a
+    /// shorter one and the merge gate covers it: only then does nothing merge before CI ran the whole check on the PR, and
+    /// a red run goes back to the developer by itself (ADR-153).
+    /// </summary>
+    public IReadOnlyList<string> CheckFor(ProductRegistration product, bool mergeGate)
+    {
+        ArgumentNullException.ThrowIfNull(product);
+        return mergeGate && product.CheckBeforeCi.Count > 0 ? product.CheckBeforeCi : Check;
+    }
 }
 
 /// <summary>
