@@ -17,11 +17,22 @@ Decision:
   `fallback_from` and the model, so the metrics can tell these reviews apart. Every other brake stays: green CI, the
   risk rules, protected paths and Jev.
 - models.yml doesn't load when `author_model` is the model that writes on that provider.
+- The reviewer's prompt says when to stop: one pass over the files, no rereading, then the answer. It holds for every
+  model.
 - A provider without `author_model` keeps ADR-085 and ADR-094: its own model may review, but that doesn't count.
+
+Measured on the reviewer's answer key with the MVP's rules (2026-12-22):
+- Without the stopping rule Sonnet was still rereading single lines after 13 minutes and gave no verdict; the stage's
+  limit is 15. With it, 6 of 8 runs answered in 0.3 to 3.2 minutes. The other two were still looping when they were
+  stopped after 6 and 7 minutes, both on the larger PR.
+- Sonnet rightly approved the PR of job-radar #131 (2 of 2). It also approved PR 27 of job-radar (2 of 2, and one more
+  run), which should go back. That case doesn't tell the models apart here: Opus and Qwen approved it under the MVP's
+  rules on 2026-12-20, and ChatGPT did on 2026-12-16. No case showed Sonnet catching a defect.
 
 Rejected:
 - Sonnet as an ordinary member of the pool. A different provider is the more independent reviewer, so it stays first.
 - Opus reviewing Opus. The same model is likelier to miss what it missed while writing.
 
-Consequences: a limit on ChatGPT and Qwen no longer stops merges. Two models of one family can share blind spots, so a
+Consequences: some Sonnet reviews will run into the 15-minute limit. The tick runs such a stage once more (ADR-053),
+and a second one in a row goes to Daniel. A limit on ChatGPT and Qwen no longer stops merges. Two models of one family can share blind spots, so a
 review at the limits is weaker than an independent one. Removing `author_model` restores the old rule.
