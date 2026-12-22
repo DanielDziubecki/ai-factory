@@ -5,6 +5,7 @@
 
 ## Product
 TODO: one paragraph — what it is, for whom. Full plan: `docs/PRODUCT_PLAN.md`.
+**Before changing an area, open its map in `docs/features/README.md`**: where the code is, how to verify, known traps.
 
 ## Stack
 - .NET 10, C#, ASP.NET Core. Nullable enabled, warnings as errors, analyzers on.

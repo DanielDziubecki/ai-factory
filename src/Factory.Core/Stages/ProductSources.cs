@@ -10,9 +10,27 @@ public sealed class ProductSources(HttpClient http)
     public const string PlanPath = "docs/PRODUCT_PLAN.md";
     public const string AgentsPath = "AGENTS.md";
 
+    /// <summary>The index of the product's own knowledge base (ADR-145): one short map per area of the code.</summary>
+    public const string KnowledgePath = "docs/features/README.md";
+
     public async Task<StageInput> PlanAsync(ProductRegistration product, CancellationToken cancellationToken) =>
         await FileAsync(product, PlanPath, cancellationToken)
             ?? throw new InvalidOperationException($"couldn't read {PlanPath} from {product.MainRepo} main");
+
+    /// <summary>What the product tells every agent that works on it: its rules, then the index of its knowledge base; only what it has.</summary>
+    public async Task<IReadOnlyList<StageInput>> GuidesAsync(ProductRegistration product, CancellationToken cancellationToken)
+    {
+        var guides = new List<StageInput>();
+        foreach (var path in new[] { AgentsPath, KnowledgePath })
+        {
+            if (await FileAsync(product, path, cancellationToken) is { } guide)
+            {
+                guides.Add(guide);
+            }
+        }
+
+        return guides;
+    }
 
     /// <summary>A file on main, or null when it doesn't exist.</summary>
     public async Task<StageInput?> FileAsync(ProductRegistration product, string path, CancellationToken cancellationToken)
