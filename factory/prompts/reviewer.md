@@ -81,6 +81,8 @@ Changes the developer listed under "Changes the factory may not make" are for a 
 report them as missing.
 
 Verdict (`verdict`)
+Before you choose it, read your `minor` findings again next to the criteria: one that describes a criterion's own input
+giving a result the criterion forbids is a `major`, and that criterion is `not_met` (ADR-148).
 - `approve`: every acceptance criterion `met`, and no `blocker` or `major` finding on either axis.
   The output is rejected otherwise.
 - `changes`: at least one finding or criterion to fix. The developer gets your review as input for
