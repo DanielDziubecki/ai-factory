@@ -390,7 +390,8 @@ public static class StageCommand
 
         if (develops && workspace is not null && result.Outcome == StageOutcome.Done)
         {
-            var development = new DevelopmentRun(TransitionRules.Load(paths), issueStage!, gh!, tokens!, workspace, work!, baseSha!, budgets.Timeout("check"), startSha);
+            var mergeGate = AttentionConfig.Load(Path.Combine(paths.Config, "attention.yml")).AutoMerge.EnabledFor(product.Name);
+            var development = new DevelopmentRun(TransitionRules.Load(paths), issueStage!, gh!, tokens!, workspace, work!, baseSha!, budgets.Timeout("check"), startSha, mergeGate);
             return await FinishDevelopmentAsync(development, request, result, status!, o.ContainsKey("post"), notifier, model, cancellationToken);
         }
 

@@ -43,6 +43,8 @@ product mvp 'REPOS="a/app"\nSTAGE="mvp"\n';   check   "STAGE=mvp is accepted (AD
 product badstage 'REPOS="a/app"\nSTAGE=beta\n'; refuses "STAGE other than mvp or production is refused" sb load_product badstage
 product ahead 'REPOS="a/app"\nPLAN_AHEAD="yes"\n';   check   "PLAN_AHEAD=yes is accepted (ADR-104)" sb load_product ahead
 product badahead 'REPOS="a/app"\nPLAN_AHEAD=soon\n'; refuses "PLAN_AHEAD other than yes or no is refused" sb load_product badahead
+product quick 'REPOS="a/app"\nCHECK_BEFORE_CI="make restore build"\n';   check   "CHECK_BEFORE_CI is accepted (ADR-153)" sb load_product quick
+product badquick 'REPOS="a/app"\nCHECK_BEFORE_CI="make build; id"\n'; refuses "CHECK_BEFORE_CI with shell characters is refused" sb load_product badquick
 refuses "product names with .. are refused" sb load_product '../x'
 printf '.*\n' > "$FIX/allowlist.txt";         refuses "allowlist line .* is refused" sb allowlist
 printf 'a.com|b.com\n' > "$FIX/allowlist.txt"; refuses "allowlist line with | is refused" sb allowlist

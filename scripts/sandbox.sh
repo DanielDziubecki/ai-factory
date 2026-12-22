@@ -93,7 +93,10 @@ load_product() {
             PLAN_AHEAD)
                 # read by the factory, not here (ADR-104)
                 [[ "$value" =~ ^(yes|no)$ ]] || fail "$file: PLAN_AHEAD is yes or no" ;;
-            *) fail "$file: unknown key $key (known: REPOS, MEMORY, DISK, STAGE, PLAN_AHEAD)" ;;
+            CHECK_BEFORE_CI)
+                # read by the factory (ADR-153), only checked here
+                [[ "$value" =~ ^[A-Za-z0-9_./:=-]+(\ +[A-Za-z0-9_./:=-]+)*$ ]] || fail "$file: CHECK_BEFORE_CI is a command and its arguments" ;;
+            *) fail "$file: unknown key $key (known: REPOS, MEMORY, DISK, STAGE, PLAN_AHEAD, CHECK_BEFORE_CI)" ;;
         esac
     done < "$file"
 }

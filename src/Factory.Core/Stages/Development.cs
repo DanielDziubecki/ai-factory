@@ -71,7 +71,7 @@ public sealed record WorkCheck(bool Passed, string Reason, string? Head, IReadOn
 /// <summary>
 /// The executor's side of a developer run (ADR-026). It prepares a fresh worktree from main inside
 /// the sandbox, then trusts nothing the model says: it requires a clean worktree with commits,
-/// runs the product's check itself in the sandbox, takes the commits out as a bundle into its own
+/// runs the product's check itself in the sandbox (or a shorter one when CI must run the whole, ADR-153), takes the commits out as a bundle into its own
 /// bare repository, checks there that they build on main and touch no protected path, and only
 /// then pushes the branch as the factory. The token reaches git as a header in its environment.
 /// </summary>
@@ -130,12 +130,15 @@ public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceCo
 
     /// <summary>
     /// Every check before anything leaves the sandbox, then the bundle into the executor's bare
-    /// repository and the checks there. Passed means the branch is ready to push.
+    /// repository and the checks there. Passed means the branch is ready to push. With <paramref name="mergeGate"/>
+    /// (the merge gate covers the product) the product's shorter command may stand in for the whole check (ADR-153).
     /// </summary>
     public async Task<WorkCheck> CheckAsync(ProductRegistration product, Workspace w, string baseSha, TimeSpan checkTimeout, string publicUrl, CancellationToken cancellationToken,
-        string? onlyUnder = null, string? startSha = null)
+        string? onlyUnder = null, string? startSha = null, bool mergeGate = false)
     {
         var box = product.Sandbox;
+        var command = config.CheckFor(product, mergeGate);
+        var name = string.Join(' ', command);
         var status = await sandbox.ExecAsync(box, ["git", "status", "--porcelain"], w.Worktree, GitTimeout, cancellationToken);
         if (status.ExitCode != 0)
         {
@@ -160,16 +163,16 @@ public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceCo
 
         // a design is HTML, CSS and pictures in its own folder: no product code to check (ADR-063)
         var check = onlyUnder is null
-            ? await sandbox.ExecAsync(box, config.Check, w.Worktree, checkTimeout, cancellationToken)
+            ? await sandbox.ExecAsync(box, command, w.Worktree, checkTimeout, cancellationToken)
             : new AgentResult(0, "", "", false, TimeSpan.Zero);
         if (check.TimedOut)
         {
-            return Fail($"`{string.Join(' ', config.Check)}` didn't finish within {checkTimeout.TotalMinutes} min (budgets.yml timeouts_minutes.check)", check.Stdout + check.Stderr);
+            return Fail($"`{name}` didn't finish within {checkTimeout.TotalMinutes} min (budgets.yml timeouts_minutes.check)", check.Stdout + check.Stderr);
         }
 
         if (check.ExitCode != 0)
         {
-            return Fail($"`{string.Join(' ', config.Check)}` failed (exit {check.ExitCode.ToString(CultureInfo.InvariantCulture)})", check.Stdout + check.Stderr);
+            return Fail($"`{name}` failed (exit {check.ExitCode.ToString(CultureInfo.InvariantCulture)})", check.Stdout + check.Stderr);
         }
 
         // ADR-036: the product's CI scans every commit of the PR for secrets, so the factory does too, before anything leaves
@@ -240,7 +243,7 @@ public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceCo
         return outside.Count > 0
             ? new WorkCheck(false, $"the design may change only {onlyUnder}/, not {string.Join(", ", outside.Take(5))}", head, files)
             : new WorkCheck(true, onlyUnder is null
-                ? $"{Count(files.Count, "file")} changed, `{string.Join(' ', config.Check)}` passed"
+                ? $"{Count(files.Count, "file")} changed, `{name}` passed{(ReferenceEquals(command, config.Check) ? "" : $"; CI runs `{string.Join(' ', config.Check)}` on the PR (ADR-153)")}"
                 : $"{Count(files.Count, "file")} in {onlyUnder}/, the secret scan passed", head, files);
     }
 
@@ -434,7 +437,7 @@ public sealed record DevelopmentOutcome(WorkCheck Check, IssueDecision Decision,
 /// branch) and moves the issue on <c>pr_opened</c>. Without <c>post</c> it checks and moves nothing.
 /// </summary>
 public sealed class DevelopmentRun(TransitionRules rules, IssueStage stage, IGh gh, IGitHubTokenSource tokens,
-    DevelopmentWorkspace workspace, Workspace work, string baseSha, TimeSpan checkTimeout, string? startSha = null)
+    DevelopmentWorkspace workspace, Workspace work, string baseSha, TimeSpan checkTimeout, string? startSha = null, bool mergeGate = false)
 {
     public const string ChecksFailed = "checks_failed";
     public const string PrOpened = "pr_opened";
@@ -445,7 +448,7 @@ public sealed class DevelopmentRun(TransitionRules rules, IssueStage stage, IGh 
     {
         var output = result.Output ?? throw new InvalidOperationException("a developer run without output has nothing to check");
         var repo = request.Product.MainRepo;
-        var check = await workspace.CheckAsync(request.Product, work, baseSha, checkTimeout, PublicUrl(repo), cancellationToken, startSha: startSha);
+        var check = await workspace.CheckAsync(request.Product, work, baseSha, checkTimeout, PublicUrl(repo), cancellationToken, startSha: startSha, mergeGate: mergeGate);
         if (!check.Passed)
         {
             var stop = rules.Resolve(from, TransitionRules.SystemActor, ChecksFailed);
