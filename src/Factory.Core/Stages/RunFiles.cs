@@ -103,6 +103,29 @@ public sealed class RunFiles(string directory, TimeProvider? clock = null)
             ? [.. System.IO.Directory.GetFiles(Directory, "*.jsonl").Order(StringComparer.Ordinal)]
             : [];
 
+    /// <summary>
+    /// The newest <paramref name="count"/> run files and the last one of each issue at work, oldest first: a stage
+    /// that runs for long is still shown after that many others started (ADR-119).
+    /// </summary>
+    public IReadOnlyList<string> Newest(int count, IEnumerable<(string Product, int Issue)> atWork)
+    {
+        ArgumentNullException.ThrowIfNull(atWork);
+        var runs = Runs();
+        var last = atWork.Select(w => runs.LastOrDefault(r => IsFor(r, w.Product, w.Issue))).OfType<string>();
+        return [.. runs.TakeLast(count).Union(last, StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+    }
+
+    /// <summary>Whether the file is a run of the issue, by the name <see cref="Start"/> gave it: time-product-issue-role-attempt.</summary>
+    private static bool IsFor(string path, string product, int issue)
+    {
+        var name = Path.GetFileName(path);
+        var of = string.Create(CultureInfo.InvariantCulture, $"-{Safe(product)}-{issue}-");
+        var at = name.IndexOf('-', StringComparison.Ordinal);
+        // a role starts with a letter: product "a" #1 isn't product "a-1" #2
+        return at >= 0 && name.AsSpan(at).StartsWith(of, StringComparison.Ordinal)
+            && name.Length > at + of.Length && char.IsAsciiLetter(name[at + of.Length]);
+    }
+
     /// <summary>The newest run file, or null.</summary>
     public string? Newest()
     {
