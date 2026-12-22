@@ -7,7 +7,7 @@ namespace Factory.Core.Evals;
 /// Where a stage's answer key runs (ADR-051): a clone of the product repo of its own in the
 /// sandbox (<c>~/evals/&lt;repo&gt;</c>), apart from the one the factory's stages use, and one
 /// worktree rebuilt detached at the case's commit. The commit is fetched from main and from
-/// GitHub's pull refs, so a PR head that was rebased away is still there. The role's tools only
+/// GitHub's pull refs. A PR head that was replaced since is in neither: GitHub still gives it by its full SHA. The role's tools only
 /// read (models.yml checks it for the roles with a key), so nothing is checked afterwards.
 /// </summary>
 public sealed class EvalCheckout(ISandbox sandbox)
@@ -43,6 +43,12 @@ public sealed class EvalCheckout(ISandbox sandbox)
 
         await RequireAsync(box, ["git", "-C", repo, "fetch", "-q", "--no-tags", "origin",
             "+refs/heads/main:refs/remotes/origin/main", "+refs/pull/*/head:refs/remotes/origin/pull/*"], "git fetch for the evals", cancellationToken);
+        if (commit.Length == 40
+            && (await sandbox.ExecAsync(box, ["git", "-C", repo, "cat-file", "-e", commit + "^{commit}"], IncusAgentRunner.AgentHome, GitTimeout, cancellationToken)).ExitCode != 0)
+        {
+            await RequireAsync(box, ["git", "-C", repo, "fetch", "-q", "--no-tags", "origin", commit], $"fetching commit {commit}", cancellationToken);
+        }
+
         var full = (await RequireAsync(box, ["git", "-C", repo, "rev-parse", "--verify", "--quiet", commit + "^{commit}"],
             $"finding commit {commit}", cancellationToken)).Stdout.Trim();
         if (!PullRequests.IsSha(full))
