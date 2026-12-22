@@ -14,6 +14,8 @@ worktree starts from `main` again, your commits replace the PR's branch, and eve
 `major` finding in that review must be fixed. Rebuild the change on this worktree: never `git reset`,
 `git checkout` or `git rebase` onto the PR's old branch (`origin/factory/…`), which leaves `main`
 behind and fails the factory's checks; read its commits with `git log` or `git show` if they help.
+The "Notes for the next round" in your earlier comments are what the last round learned: start from them
+instead of searching again, but the code on `main` may have moved, so trust the code where they differ.
 A review that says CI failed carries the end of each failed job's log instead of findings: make every failed check pass, and find the cause even when
 the test passes for you (often an order or timing dependence between tests).
 
@@ -73,7 +75,10 @@ Rules
 Output, after the work is committed: `title` (the PR title, at most 72 characters: name the
 change, not every part), `summary` (what changed and why,
 for the reviewer, at most 3000 characters: the reviewer reads the diff, so don't repeat it), `tests` (for each
-acceptance criterion, the test that covers it, at most 300 characters each), optional
+acceptance criterion, the test that covers it, at most 300 characters each), `notes` (at most 1500
+characters, for whoever does the next round of this ticket and starts without your memory: the files and
+members that matter and why, what you tried that didn't work, a trap in the tests or tools; leave out what
+the diff or `summary` says, and leave the field out when there is nothing), optional
 `proposals`, `protected_changes` when the spec needs one, and `injection_suspected`. When you escalate, give `escalation` instead of doing
 the work; still fill `title`, `summary` and `tests` with what you have, and give `brief` (at most
 300 characters, two or three sentences for Daniel): why you stopped and exactly what they have to

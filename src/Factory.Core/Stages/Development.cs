@@ -307,6 +307,9 @@ public static class DevelopmentMarkdown
 {
     public const int MaxOutput = 3000;
 
+    /// <summary>The heading of the developer's notes in its issue comment; developer.md names it (ADR-141).</summary>
+    public const string NotesHeading = "### Notes for the next round";
+
     public static string Title(JsonObject output) => (output["title"]?.GetValue<string>() ?? "").Trim() is { Length: > 0 } t ? t : "Factory change";
 
     public static string PrBody(JsonObject output, int issue, WorkCheck check, string? traceId)
@@ -365,7 +368,7 @@ public static class DevelopmentMarkdown
             : [];
 
     /// <summary>The issue comment once the PR is open; it says when the PR waits for a change only a human may make.</summary>
-    public static string Opened(string url, WorkCheck check, string? traceId, int protectedChanges = 0) =>
+    public static string Opened(string url, WorkCheck check, string? traceId, int protectedChanges = 0, JsonObject? output = null) =>
         $"""
         ## Pull request opened
 
@@ -373,7 +376,7 @@ public static class DevelopmentMarkdown
 
         {check.Reason}.{(protectedChanges > 0 ? $" It needs {protectedChanges.ToString(CultureInfo.InvariantCulture)} change(s) in protected paths that only a human may make: see the PR." : "")}
 
-        {Footer(traceId)}
+        {Notes(output)}{Footer(traceId)}
         """;
 
     /// <summary>What a failed check asks Daniel for.</summary>
@@ -383,7 +386,7 @@ public static class DevelopmentMarkdown
     public const string RetryLine = "The factory runs the developer again by itself, once, with this output (ADR-110). If that run fails the checks too, the issue waits for you.";
 
     /// <summary>The issue comment when the executor's checks stopped the work: what failed, and the output fenced so it can't close its fence.</summary>
-    public static string Failed(WorkCheck check, string branch, string? traceId)
+    public static string Failed(WorkCheck check, string branch, string? traceId, JsonObject? developed = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine("## The developer's work didn't pass the factory's checks").AppendLine();
@@ -397,8 +400,18 @@ public static class DevelopmentMarkdown
         }
 
         sb.AppendLine(AnswerLine).AppendLine();
-        sb.AppendLine(Footer(traceId));
+        sb.Append(Notes(developed)).AppendLine(Footer(traceId));
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// What the run learned, for the next round's developer, who reads this comment (ADR-031, ADR-141); empty without any.
+    /// Quoted, so no line of the model's text can pass for a heading, a command or another stage's footer.
+    /// </summary>
+    private static string Notes(JsonObject? output)
+    {
+        var notes = (output?["notes"]?.GetValue<string>() ?? "").Trim();
+        return notes.Length == 0 ? "" : $"{NotesHeading}\n\n> {SecretMasker.Mask(notes).ReplaceLineEndings("\n> ")}\n\n";
     }
 
     private static string Cell(JsonNode? node) => (node?.GetValue<string>() ?? "").Replace("|", "\\|", StringComparison.Ordinal).ReplaceLineEndings(" ");
@@ -440,7 +453,7 @@ public sealed class DevelopmentRun(TransitionRules rules, IssueStage stage, IGh 
             {
                 Summary = stop.To == TransitionRules.NeedsHuman ? HumanBrief.ChecksFailed(check.Reason) : null,
             };
-            var comment = DevelopmentMarkdown.Failed(check, work.Branch, result.TraceId);
+            var comment = DevelopmentMarkdown.Failed(check, work.Branch, result.TraceId, output);
             // ADR-110: the first failed check since a human answered goes back to the developer by itself
             if (post && stage.RetryOnce(repo, request.Issue, request.Role, IssueStage.ChecksRetryOutcome, HumanBrief.ChecksFailed(check.Reason)))
             {
@@ -472,7 +485,7 @@ public sealed class DevelopmentRun(TransitionRules rules, IssueStage stage, IGh 
         var token = await tokens.TokenAsync(repo, cancellationToken);
         await workspace.PushAsync(work, check.Head!, PublicUrl(repo), token, cancellationToken);
         var url = await OpenPrAsync(repo, DevelopmentMarkdown.Title(output), DevelopmentMarkdown.PrBody(output, request.Issue, check, result.TraceId), cancellationToken);
-        var note = DevelopmentMarkdown.Opened(url, check, result.TraceId, DevelopmentMarkdown.ProtectedChanges(output).Count);
+        var note = DevelopmentMarkdown.Opened(url, check, result.TraceId, DevelopmentMarkdown.ProtectedChanges(output).Count, output);
         await stage.ApplyAsync(repo, request.Issue, request.Role, from, opened, note, cancellationToken);
         return new(check, opened, note, url, true);
     }
