@@ -83,7 +83,7 @@ public static class UiCommand
 
         var tokens = FactoryState.GitHub()
             ?? throw new InvalidOperationException($"the UI reads the issues with the factory's GitHub token in {FactoryState.GitHubEnvPath()} (bash scripts/setup-github.sh)");
-        using var source = new Source(paths, products, new GhCli(tokens));
+        using var source = new Source(paths, products, new GhCli(tokens), tokens.Login);
         var csrf = UiGuard.NewToken();
 
         var builder = WebApplication.CreateSlimBuilder();
@@ -252,7 +252,7 @@ public static class UiCommand
     }
 
     /// <summary>What the page shows, gathered: each product's GitHub at most every 30 seconds, the local files at every view.</summary>
-    private sealed class Source(FactoryPaths paths, IReadOnlyList<ProductRegistration> products, GhCli gh) : IDisposable
+    private sealed class Source(FactoryPaths paths, IReadOnlyList<ProductRegistration> products, GhCli gh, string factoryLogin) : IDisposable
     {
         private readonly SemaphoreSlim _gate = new(1, 1);
         private readonly SemaphoreSlim _backlogGate = new(1, 1);
@@ -351,6 +351,7 @@ public static class UiCommand
                         MergeGate = _autoMerge.EnabledFor(name),
                         Now = now,
                         Issues = p.Issues,
+                        Unclaimed = Scheduler.Unclaimed(repo, p.Issues, _plans.All(repo), events, factoryLogin),
                         Prs = p.Prs,
                         Closed = p.Closed,
                         Events = events,
@@ -484,7 +485,7 @@ public static class UiCommand
             var repo = p.Product.MainRepo;
             try
             {
-                var issues = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "open", "--limit", "1000", "--json", "number,title,labels"], null, cancellationToken);
+                var issues = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "open", "--limit", "1000", "--json", "number,title,labels,author"], null, cancellationToken);
                 var closed = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "closed", "--limit", "100", "--json", "number,title,labels"], null, cancellationToken);
                 var prs = await gh.RunAsync(repo, ["pr", "list", "--repo", repo, "--state", "open", "--limit", "200", "--json", "number,headRefName"], null, cancellationToken);
                 if (issues.ExitCode != 0 || prs.ExitCode != 0 || closed.ExitCode != 0)

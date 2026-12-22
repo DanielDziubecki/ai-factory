@@ -209,6 +209,77 @@ public sealed class SchedulerTests : IDisposable
         Assert.Equal(["issue", "edit", "40", "--repo", "o/shop", "--remove-label", "status:ready", "--add-label", "status:in-dev"], gh.Edits.Single());
     }
 
+    /// <summary>A status move in the factory's own event log.</summary>
+    private void Recorded(int issue, string? from, string to, string repo = "o/shop", string stage = "triage") => Events.Append(new StageEvent
+    {
+        Ts = DateTimeOffset.UtcNow,
+        Repo = repo,
+        Issue = issue,
+        Stage = stage,
+        Actor = stage,
+        Outcome = "accept",
+        FromStatus = from,
+        ToStatus = to,
+    });
+
+    [Theory]
+    [InlineData("proposed")]      // triage accepted it
+    [InlineData("needs-human")]   // Daniel's /approve put it there
+    public async Task An_accepted_issue_is_picked_whoever_opened_it(string from)
+    {
+        // ADR-154: #223 sat in planned for a day, because Daniel had opened it and no plan listed it
+        Recorded(40, from, "planned");
+        var gh = new Gh("40:planned") { By = { [40] = ("someone-else", false) } };
+
+        var d = Assert.Single(await Run(gh, login: "factory-bot"));
+
+        Assert.Equal((40, true, Scheduler.AcceptedTicketKey), (d.Issue, d.Picked, d.Key));
+        Assert.Equal(["40"], gh.Edits.Select(e => e[2]));
+    }
+
+    [Fact]
+    public async Task An_accepted_issue_goes_into_development_after_the_plan_s_tickets_and_within_the_limit()
+    {
+        Approved();
+        Recorded(40, "proposed", "planned");
+        Recorded(41, "proposed", "planned");
+        var gh = new Gh("41:ready", "40:ready", "100:ready");
+
+        var d = await Run(gh, wip: 2, lane: SchedulerLane.Development);
+
+        Assert.Equal([(100, true), (40, true), (41, false)], d.Select(x => (x.Issue, x.Picked)));
+    }
+
+    [Fact]
+    public async Task Only_a_recorded_acceptance_of_this_repo_counts()
+    {
+        Recorded(40, "proposed", "planned", repo: "o/other");
+        Recorded(41, null, "planned", stage: "status_repair");   // a repair repeats a move, it accepts nothing
+        Recorded(42, "proposed", "rejected");
+        var gh = new Gh("40:planned", "41:planned", "42:planned", "43:planned");   // #43: only a label
+
+        Assert.Empty(await Run(gh, login: "factory-bot"));
+        Assert.Empty(gh.Edits);
+    }
+
+    [Fact]
+    public void Unclaimed_names_the_waiting_issues_no_lane_will_move()
+    {
+        Approved();
+        Recorded(40, "proposed", "planned");
+        Notify.StatusIssue Issue(int n, string status, string? author = "someone", params string[] more) => new(n, "t", ["status:" + status, .. more]) { Author = author };
+
+        var unclaimed = Scheduler.Unclaimed("o/shop",
+            [
+                Issue(40, "planned"), Issue(41, "planned"), Issue(42, "ready"), Issue(43, "proposed"), Issue(44, "in-dev"),
+                Issue(45, "planned", "Factory-Bot", "source:agent"), Issue(46, "planned", "factory-bot"), Issue(47, "planned", "someone", "source:human"),
+                Issue(48, "planned", null, "source:agent"), Issue(100, "planned"),
+            ],
+            Store.All("o/shop"), new Notify.EventReader(Events.Path).All(), "factory-bot");
+
+        Assert.Equal([41, 42, 46, 47, 48], unclaimed.Order());
+    }
+
     private List<JsonObject> Logged() =>
         File.Exists(Events.Path) ? File.ReadAllLines(Events.Path).Select(l => JsonNode.Parse(l)!.AsObject()).ToList() : [];
 
