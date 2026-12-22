@@ -276,7 +276,7 @@ public static class MergeGate
     /// An issue in-review whose review approved: it moves to ready-to-merge only when the approval
     /// is for the PR's head, every check passed (the secret scan among them) and GitHub would merge
     /// it. A failed check or a conflict the developer didn't get (<see cref="SendBack"/>, <see cref="Rebuild"/>)
-    /// escalates; checks still running wait.
+    /// escalates; checks still running wait, unless a conflict keeps GitHub from starting them.
     /// </summary>
     public static GateDecision FromReview(PrFacts pr, ReviewApproval? approval, JevConfig jev)
     {
@@ -294,7 +294,8 @@ public static class MergeGate
         return Checks(pr, jev, out var why) switch
         {
             CheckState.Failed => new(GateKind.Escalate, why, OnChecksFailed),
-            CheckState.Pending => new(GateKind.Wait, why),
+            // GitHub runs no CI on a PR that conflicts with main, so its checks may never report: the conflict is Daniel's now (ADR-099)
+            CheckState.Pending when pr.Mergeable != Mergeability.Conflict => new(GateKind.Wait, why),
             _ => pr.Mergeable switch
             {
                 Mergeability.Unknown => new(GateKind.Wait, "GitHub hasn't computed whether the PR can merge yet"),
@@ -333,7 +334,7 @@ public static class MergeGate
         {
             case CheckState.Failed:
                 return Hold(why);
-            case CheckState.Pending:
+            case CheckState.Pending when pr.Mergeable != Mergeability.Conflict:   // a conflict holds below: GitHub runs no CI on it
                 return new(GateKind.Wait, why);
         }
 

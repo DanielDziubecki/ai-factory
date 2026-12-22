@@ -255,6 +255,27 @@ public sealed class MergeGateTests
         static (GateKind, string?) Of(GateDecision d) => (d.Kind, d.On);
     }
 
+    [Fact]
+    public void A_conflict_is_daniels_even_while_no_check_reports()
+    {
+        // GitHub starts no CI on a PR that conflicts with main: after the rebuilds it would wait forever (job-radar PR 253)
+        foreach (var checks in new IReadOnlyList<PrCheck>[] { [], [new("check", CheckState.Pending, "queued"), new("secrets", CheckState.Passed, "success")] })
+        {
+            var stuck = Facts(checks: checks, mergeable: Mergeability.Conflict);
+
+            var review = MergeGate.FromReview(stuck, Approved, Config.Jev);
+            Assert.Equal((GateKind.Escalate, MergeGate.OnNotMergeable), (review.Kind, review.On));
+            Assert.Contains("conflicts with main", review.Reason, StringComparison.Ordinal);
+            var brakes = Brakes(stuck);
+            Assert.Equal(GateKind.Hold, brakes.Kind);
+            Assert.Contains("conflicts with main", brakes.Reason, StringComparison.Ordinal);
+        }
+
+        // without a conflict the gate still waits for the first check, also while GitHub works the merge out
+        Assert.Equal(GateKind.Wait, MergeGate.FromReview(Facts(checks: []), Approved, Config.Jev).Kind);
+        Assert.Equal(GateKind.Wait, MergeGate.FromReview(Facts(checks: [], mergeable: Mergeability.Unknown), Approved, Config.Jev).Kind);
+    }
+
     // --- the brakes before Jev ---
 
     [Fact]
