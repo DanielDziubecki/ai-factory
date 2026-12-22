@@ -205,7 +205,7 @@ function commands(hint) {
 }
 
 /** What a PR changes, risks and still lacks, to decide its merge without the diff (ADR-141). Model text, only ever as text. */
-function decision(card) {
+function decision(card, key) {
   const r = card.review;
   const row = (label, body, cls) => {
     const items = (Array.isArray(body) ? body : [body]).filter(Boolean);
@@ -221,9 +221,9 @@ function decision(card) {
       row("Not in the spec", r.departures, "warn"),
       row("Watch out", r.dangers, "warn"),
       row("Doesn't work yet", r.not_working_yet, "warn"),
-      card.full ? [row("Before", r.before), row("After", r.after), row("Undo", r.undo)].flat() : null,
-      row("Checked", card.proof),
-      card.full && lines ? row("Changed lines", lines) : null));
+      card.full ? null : row("Checked", card.proof)),
+    card.full ? fold(key, false, "sub", "Before, after, undo and proof", el("dl", {},
+      row("Before", r.before), row("After", r.after), row("Undo", r.undo), row("Checked", card.proof), row("Changed lines", lines))) : null);
 }
 
 function renderYou(v) {
@@ -236,7 +236,7 @@ function renderYou(v) {
     return el("div", { class: entering(`wait:${w.product}#${w.issue}:${w.kind}`, "card wait") },
       el("div", { class: "title" }, el("span", { class: "kind" }, w.kind), tag(v, w.product), link(w.issue_url, `#${w.issue}`), " ", w.title),
       // the crux in two or three sentences, why it stopped and what you decide (ADR-052); text, never HTML
-      w.card ? decision(w.card) : w.summary ? el("p", { class: "brief" }, w.summary) : el("div", { class: "why" }, w.why),
+      w.card ? decision(w.card, `card:${w.product}#${w.issue}`) : w.summary ? el("p", { class: "brief" }, w.summary) : el("div", { class: "why" }, w.why),
       typed ? el("div", { class: "hint" }, "Comment on the issue with one of:") : null,
       el("div", { class: "do" }, commands(w.hint)),
       el("div", { class: "do" },

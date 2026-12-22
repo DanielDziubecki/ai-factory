@@ -24,3 +24,8 @@ Rejected:
 
 Consequences: an approving review writes a few hundred more tokens. The card can still miss something, so it says what
 the reviewer found, not that nothing else is there. Whether it is enough is judged on the next ten held PRs.
+
+Trial before the merge: Sonnet, one run per PR, with this prompt and schema, the PR's text and diff and read-only access to the code.
+- job-radar PR 202: it named the sign-in change, that nothing reads the saved data, and the delete without a confirmation.
+- ai-factory PR 232 (a command line tool): no departures, and two dangers and one thing missing, all about metrics.
+No text went over its limit. The trial ran outside the factory's sandbox, so it doesn't show how the configured models do.
