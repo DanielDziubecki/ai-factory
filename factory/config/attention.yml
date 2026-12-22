@@ -13,7 +13,7 @@ jev:
   key_secret: OPENROUTER_API_KEY       # the labeler: a GitHub Environment secret usable only from main;
                                        # the executor: ~/.config/factory/openrouter.env, mode 600 (ADR-024)
   max_diff_chars: 200000               # a longer diff is cut, and the cut is stated in state
-  max_state_chars: 200000              # the most one question sends; a longer stage input isn't sent and fails closed
+  max_state_chars: 200000              # the most one question sends; a longer stage input goes in up to 5 overlapping parts, then fails closed (ADR-138)
   send_after_checks: [secrets]         # the diff is sent only after these checks passed (the template's secret scan job)
 
 # Every answer is checked in this order; the first that applies decides.
