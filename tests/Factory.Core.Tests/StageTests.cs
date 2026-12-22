@@ -43,6 +43,25 @@ public sealed class StageTests : IDisposable
         Assert.Equal(expected, PiOutput.Parse(line).InputTokens);
     }
 
+    private static string Turn(string usage, string provider = "claude-code", string stop = "toolUse", string text = "") =>
+        $$$"""{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"{{{text}}}"}],"provider":"{{{provider}}}","stopReason":"{{{stop}}}","usage":{{{usage}}}}}""" + "\n";
+
+    [Fact]
+    public void Usage_sums_every_model_call_and_weighs_the_cache()
+    {
+        var pi = PiOutput.Parse(
+            Turn("""{"input":10,"cacheRead":0,"cacheWrite":1000,"output":20,"cost":{"total":0.5}}""")
+            + """{"type":"turn_end","message":{"role":"assistant","usage":{"input":999,"output":999}}}""" + "\n"
+            + Turn("""{"input":30,"cacheRead":1000,"cacheWrite":200,"output":40,"cost":{"total":0.25}}""", stop: "stop", text: "OK"));
+
+        Assert.Equal("OK", pi.Text);
+        Assert.Equal((2240L, 60L, 1000L, 1200L), (pi.InputTokens, pi.OutputTokens, pi.CacheReadTokens, pi.CacheWriteTokens));
+        Assert.Equal(0.75, pi.CostUsd);
+        Assert.Equal(40 + (1.25 * 1200) + (0.1 * 1000) + (5 * 60), pi.Load!.Value, 6);
+        Assert.Null(PiUsage.None.Load);
+        Assert.Equal(PiUsage.None, PiOutput.UsageOf("killed before any answer"));
+    }
+
     [Fact]
     public void PiOutput_reads_a_provider_error_that_pi_exits_0_with()
     {
@@ -417,6 +436,9 @@ public sealed class StageTests : IDisposable
         Assert.Contains("Your previous answer was rejected", fake.Calls[1].PiArguments[^1], StringComparison.Ordinal);
         Assert.DoesNotContain("Your previous answer was rejected", fake.Calls[0].PiArguments[^1], StringComparison.Ordinal);
         Assert.Equal(2, OnlyEvent(events)["attempt"]!.GetValue<int>());
+        // ADR-139: both answers were paid for
+        Assert.Equal(2000, OnlyEvent(events)["tokens_in"]!.GetValue<long>());
+        Assert.Equal(4000, OnlyEvent(events)["load"]!.GetValue<double>());
         // ADR-132: the event keeps what the first answer broke, for the judge
         Assert.Contains("milestones", OnlyEvent(events)["rejected"]!.GetValue<string>(), StringComparison.Ordinal);
     }
@@ -549,6 +571,7 @@ public sealed class StageTests : IDisposable
         Assert.Equal(StageOutcome.NeedsHuman, result.Outcome);
         Assert.Contains("timed out", result.Error, StringComparison.Ordinal);
         Assert.Contains("timed out", OnlyEvent(events)["error"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Equal(1000, OnlyEvent(events)["tokens_in"]!.GetValue<long>());   // ADR-139: a killed run used its tokens
     }
 
     [Fact]
@@ -763,6 +786,7 @@ public sealed class StageTests : IDisposable
         Family = family,
         TokensIn = tokens,
         TokensOut = 0,
+        Load = tokens,
     });
 
     [Fact]
@@ -808,6 +832,71 @@ public sealed class StageTests : IDisposable
         Assert.Contains("claude-code/claude-opus-5-5", fake.Calls[1].PiArguments);
     }
 
+    /// <summary>The shipped models.yml with a planner that judges claude's work: codex, then claude on Sonnet (ADR-137).</summary>
+    private static ModelsConfig PlannerJudgesClaude() => ModelsConfig.Parse(File.ReadAllText(Path.Combine(Paths.Config, "models.yml")).Replace("\r\n", "\n", StringComparison.Ordinal)
+        .Replace("  planner:       {provider: claude,", "  planner:       {provider: claude, pool: [claude, codex, qwen], author_model: {claude: claude-sonnet-5},", StringComparison.Ordinal));
+
+    private const string EveryModel = "claude-code claude-opus-5-5\nclaude-code claude-sonnet-5\nopenai-codex gpt-6.2-sol\nqwen-token-plan-individual qwen4-max";
+
+    [Fact]
+    public async Task With_every_other_provider_at_its_limit_the_author_s_judges_on_another_model()
+    {
+        var fake = new FakeRunner(ValidPlan) { FirstStdout = UsageLimit(), FirstCalls = 2, Models = EveryModel };
+        var (runner, events) = Runner(fake, PlannerJudgesClaude());
+
+        var result = await runner.RunAsync(Planner() with { Avoid = "claude" }, CancellationToken.None);
+
+        Assert.Equal(StageOutcome.Done, result.Outcome);
+        Assert.Equal(3, fake.Calls.Count);
+        Assert.Contains("openai-codex/gpt-6.2-sol", fake.Calls[0].PiArguments);
+        Assert.Contains("qwen-token-plan-individual/qwen4-max", fake.Calls[1].PiArguments);
+        Assert.Contains("claude-code/claude-sonnet-5", fake.Calls[2].PiArguments);
+        Assert.True(result.OnAuthorModel);
+        Assert.Equal("claude-code/claude-sonnet-5", OnlyEvent(events)["model"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task The_author_s_other_model_is_last_also_when_qwen_goes_first()
+    {
+        // qwen has no fallback of its own, and claude stays out of the pool as the author
+        var fake = new FakeRunner(ValidPlan) { FirstStdout = UsageLimit(), FirstCalls = 2, Models = EveryModel };
+        var (runner, events) = Runner(fake, PlannerJudgesClaude());
+        Load(events, "openai-codex", 900_000);
+
+        var result = await runner.RunAsync(Planner() with { Avoid = "claude" }, CancellationToken.None);
+
+        Assert.Contains("qwen-token-plan-individual/qwen4-max", fake.Calls[0].PiArguments);
+        Assert.Contains("claude-code/claude-sonnet-5", fake.Calls[2].PiArguments);
+        Assert.True(result.OnAuthorModel);
+    }
+
+    [Fact]
+    public async Task Another_provider_with_room_left_judges_before_the_author_s()
+    {
+        var fake = new FakeRunner(ValidPlan) { Models = EveryModel };
+        var result = await Runner(fake, PlannerJudgesClaude()).Runner.RunAsync(Planner() with { Avoid = "claude" }, CancellationToken.None);
+        Assert.Contains("openai-codex/gpt-6.2-sol", fake.Calls.Single().PiArguments);
+        Assert.False(result.OnAuthorModel);
+
+        // work that codex wrote: claude judges it on its own model, as before
+        var codex = new FakeRunner(ValidPlan) { Models = EveryModel };
+        var own = await Runner(codex, PlannerJudgesClaude()).Runner.RunAsync(Planner() with { Avoid = "codex" }, CancellationToken.None);
+        Assert.Contains("claude-code/claude-opus-5-5", codex.Calls.Single().PiArguments);
+        Assert.False(own.OnAuthorModel);
+    }
+
+    [Fact]
+    public void An_author_model_is_never_the_model_that_writes()
+    {
+        var yaml = File.ReadAllText(Path.Combine(Paths.Config, "models.yml")).Replace("\r\n", "\n", StringComparison.Ordinal);
+        const string Shipped = "author_model: {claude: claude-sonnet-5}";
+        Assert.Equal("claude-sonnet-5", ModelsConfig.Parse(yaml).Roles["reviewer"].AuthorModel["claude"]);
+        Assert.Throws<FormatException>(() => ModelsConfig.Parse(yaml.Replace(Shipped, "author_model: {claude: claude-opus-5-5}", StringComparison.Ordinal)));
+        Assert.Throws<FormatException>(() => ModelsConfig.Parse(yaml.Replace(Shipped, "author_model: {gemini: x}", StringComparison.Ordinal)));
+        // the developer moved to Sonnet: Sonnet may not review it
+        Assert.Throws<FormatException>(() => ModelsConfig.Parse(yaml.Replace("  developer:     {provider: claude,", "  developer:     {provider: claude, model: claude-sonnet-5,", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public void Load_counts_a_week_of_tokens_against_each_provider_s_share()
     {
@@ -817,16 +906,35 @@ public sealed class StageTests : IDisposable
         {
             ["ts"] = now.AddDays(-daysAgo),
             ["family"] = family,
-            ["tokens_in"] = tokens,
-            ["tokens_out"] = 0,
+            ["load"] = (double)tokens,
         };
 
         // claude's share is 2: its 900k weigh like 450k (ADR-136); qwen's is 0.5: its 300k weigh like 600k
         Assert.Equal(["claude", "codex", "qwen"], ProviderBalance.Order(models, ["claude", "codex", "qwen"],
             [Run("claude-code", 900_000, 1), Run("openai-codex", 500_000, 2), Run("qwen-token-plan-individual", 300_000, 3)], now));
+        // an event from before the load was counted says nothing (ADR-139)
+        Assert.Equal(["claude", "codex"], ProviderBalance.Order(models, ["claude", "codex"],
+            [new JsonObject { ["ts"] = now, ["family"] = "claude-code", ["tokens_in"] = 900_000 }], now));
         // older than a week: forgotten, so the pool's order decides
         Assert.Equal(["claude", "codex"], ProviderBalance.Order(models, ["claude", "codex"], [Run("claude-code", 900_000, 8)], now));
         Assert.Equal(["claude"], ProviderBalance.Order(models, ["claude", "codex"], [], now, avoid: "codex"));
+    }
+
+    [Fact]
+    public async Task A_fallback_s_event_counts_all_tokens_but_loads_only_the_provider_it_ended_on()
+    {
+        // codex used 700 tokens before its limit; the fallback's answer used 1000 in and 200 out (ADR-139)
+        var stopped = UsageLimit();
+        var used = Turn("""{"input":700,"output":0}""", provider: "openai-codex");
+        var fake = new FakeRunner(ValidPlan) { FirstStdout = used + stopped };
+        var (runner, events) = Runner(fake, PlannerOnCodex());
+
+        await runner.RunAsync(Planner(), CancellationToken.None);
+
+        var e = OnlyEvent(events);
+        Assert.Equal("claude-code", e["family"]!.GetValue<string>());
+        Assert.Equal(1700, e["tokens_in"]!.GetValue<long>());
+        Assert.Equal(1000 + (5 * 200), e["load"]!.GetValue<double>());
     }
 
     [Fact]

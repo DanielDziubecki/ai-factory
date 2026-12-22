@@ -35,6 +35,9 @@ public sealed record StageEvent
     public long? TokensIn { get; init; }
     public long? TokensOut { get; init; }
     public double? CostUsd { get; init; }
+
+    /// <summary>The run's use of <see cref="Family"/> in weighted tokens (ADR-139, <see cref="PiUsage.Load"/>): what pools pick by. Events before ADR-139 have none, and their token counts are too low.</summary>
+    public double? Load { get; init; }
     public long? DurationMs { get; init; }
     public string? TraceId { get; init; }
     public bool? InjectionSuspected { get; init; }

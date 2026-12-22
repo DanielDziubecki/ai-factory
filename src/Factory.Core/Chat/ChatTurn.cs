@@ -313,6 +313,7 @@ public sealed class ChatTurn(ChatRole role, IChatWorld world, IAgentRunner runne
             Outcome = outcome,
             TokensIn = pi?.InputTokens,
             TokensOut = pi?.OutputTokens,
+            Load = pi?.Load,
             CostUsd = pi?.CostUsd,
             DurationMs = duration is { } d ? (long)d.TotalMilliseconds : null,
             Error = error is null ? null : Cut(SecretMasker.Mask(error)),

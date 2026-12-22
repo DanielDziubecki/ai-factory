@@ -110,7 +110,7 @@
       ]
     },
     "tokens_in": {
-      "description": "Every prompt token of the run, cached ones included (Pi's input + cacheRead + cacheWrite).",
+      "description": "Every prompt token of the run, cached ones included (Pi's input + cacheRead + cacheWrite), summed over every model call and attempt (ADR-139; an event without load counts only the last call).",
       "type": [
         "integer",
         "null"
@@ -119,6 +119,13 @@
     "tokens_out": {
       "type": [
         "integer",
+        "null"
+      ]
+    },
+    "load": {
+      "description": "The run's use of its provider in weighted tokens: fresh input 1, cache write 1.25, cache read 0.1, output 5 (ADR-139).",
+      "type": [
+        "number",
         "null"
       ]
     },

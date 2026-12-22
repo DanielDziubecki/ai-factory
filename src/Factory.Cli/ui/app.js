@@ -1442,7 +1442,7 @@ function renderModels() {
           ? el("span", { class: "pill blocked", title: "The provider answered with its usage or rate limit; the factory pauses it and uses a fallback." }, `limit · ${ago(p.last_limit_hit, v.now)} ago`)
           : el("span", { class: "pill idle" }, "ok")),
       el("div", { class: "ml-load" },
-        el("div", { class: "ml-load-top" }, el("span", { class: "m-big" }, pct(p.load_pct)), el("span", { class: "muted small" }, `of tokens · ${fmtTokens(p.tokens7d)} in 7 days`)),
+        el("div", { class: "ml-load-top" }, el("span", { class: "m-big" }, pct(p.load_pct)), el("span", { class: "muted small" }, `of weighted load · ${fmtTokens(p.tokens7d)} tokens in 7 days`)),
         shareBar(p.load_pct / 100, `${p.load_pct}% of the factory's tokens in the last 7 days`),
         el("div", { class: "muted small" }, `${p.runs_today} runs today · last limit: ${p.last_limit_hit ? ago(p.last_limit_hit, v.now) + " ago" : "none seen"}`),
         // ADR-129: how long the factory waited on this provider's limit, from a hit to its next answer
