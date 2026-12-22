@@ -339,6 +339,25 @@ public sealed class DashboardTests
         Assert.True(rows[5].CanRun);   // "retry now" past ADR-038's pause
     }
 
+    [Theory]
+    [InlineData(true)]    // ADR-079: a "Waits for: #5" line in its body
+    [InlineData(false)]   // ADR-155: its plan depends_on resolves to #5
+    public void An_in_dev_issue_that_waits_for_an_unmerged_one_is_a_waiting_row_that_names_it(bool bodyLine)
+    {
+        var paths = FactoryPaths.Discover(AppContext.BaseDirectory);
+        var models = ModelsConfig.Load(Path.Combine(paths.Config, "models.yml"));
+        var issues = new[] { I(8, "in-dev") with { WaitsFor = bodyLine ? [5] : [] }, I(5, "in-review") };
+        var open = issues.Select(i => new OpenIssue(i.Number, i.Labels) { WaitsFor = i.WaitsFor, PlanDependsOn = bodyLine ? [] : i.Number == 8 ? [5] : [] }).ToList();
+        var plan = Tick.Plan(Repo, open, TransitionRules.Load(paths), models, new EventReader(Path.Combine(AppContext.BaseDirectory, "no-events.jsonl")));
+
+        var view = Build(issues, [], plan: plan);
+
+        var row = view.Pipeline.Single(r => r.Issue == 8);
+        Assert.Equal("waiting", row.State);
+        Assert.Contains("waits for #5", row.Why, StringComparison.Ordinal);
+        Assert.Empty(view.WaitsForYou);
+    }
+
     [Fact]
     public void An_issue_no_lane_will_move_says_so_in_its_row_and_in_a_warning()
     {

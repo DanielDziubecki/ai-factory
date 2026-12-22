@@ -63,6 +63,9 @@ public static class StatusCommand
                 [.. i.GetProperty("labels").EnumerateArray().Select(l => l.GetProperty("name").GetString() ?? "")])
             {
                 Author = i.TryGetProperty("author", out var a) && a.ValueKind == JsonValueKind.Object && a.TryGetProperty("login", out var l) ? l.GetString() : null,
+                WaitsFor = i.TryGetProperty("body", out var body) && body.ValueKind == JsonValueKind.String
+                    ? OpenIssue.Dependencies(i.GetProperty("title").GetString(), body.GetString())
+                    : [],
             })];
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
