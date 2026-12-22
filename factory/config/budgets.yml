@@ -35,7 +35,7 @@ per_run_usd:
 
 # Summed from the events' cost_usd (ADR-040); an event without one counts as 0.
 per_ticket_usd: 100.00      # all stages since the last budget stop; reached → needs-human +flag:budget-exceeded. Daniel raised it from 15 on 2026-12-18: runs go to subscriptions, so these are estimates, not bills
-monthly_usd: 1000.00       # all products, one UTC month; at 100% the tick starts nothing (`factory stage` by hand still runs). Raised from 150 on 2026-12-18, as per_ticket_usd
+monthly_usd: 5000.00       # all products, one UTC month; at 100% the tick starts nothing (`factory stage` by hand still runs). Raised from 150 on 2026-12-18, as per_ticket_usd, and from 1000 on 2026-12-22, when every model call began to count (ADR-139)
 monthly_alert_at: 0.8       # one push per month at this share of monthly_usd
 
 rate_limits:
