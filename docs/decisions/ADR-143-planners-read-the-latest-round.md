@@ -1,4 +1,4 @@
-# ADR-140 An idea's planner and critic read the latest round, not every round — amends ADR-061
+# ADR-143 An idea's planner and critic read the latest round, not every round — amends ADR-061
 
 Status: accepted (2026-12-22)
 

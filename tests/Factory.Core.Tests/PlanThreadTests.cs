@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Factory.Core.Tests;
 
-/// <summary>The part of an idea's thread its planner and critic read (ADR-140): all but superseded plans and critiques.</summary>
+/// <summary>The part of an idea's thread its planner and critic read (ADR-143): all but superseded plans and critiques.</summary>
 public sealed class PlanThreadTests
 {
     private const string Factory = "ddagents-ai";
