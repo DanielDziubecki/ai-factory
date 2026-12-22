@@ -259,7 +259,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
     private StageResult Finish(StageRequest request, RunRecord record, ProviderConfig provider, string model, int attempts, PiOutput? pi,
         StageOutcome outcome, JsonObject? output, Activity? stage, string? traceId, string? error)
     {
-        var result = new StageResult(outcome, output, attempts, pi, error, traceId) 
+        var result = new StageResult(outcome, output, attempts, pi, error, traceId)
         {
             FallbackFrom = record.FallbackFrom,
             FallbackTo = record.FallbackTo,
