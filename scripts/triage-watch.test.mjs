@@ -51,6 +51,14 @@ test("idle must stand for two rounds", () => {
   assert.deepEqual(step(s.memory, { facts: idle }, now).lines, ["idle with work due"]);
 });
 
+test("a tick that stops must stand for two rounds: none runs for a moment after a pull", () => {
+  const stopped = facts({ ...calm, tick_running: false }, [], now);
+  const s = step(start(), { facts: stopped }, now);
+  assert.deepEqual(s.lines, []);
+  assert.deepEqual(step(s.memory, { facts: new Map() }, now).lines, []);
+  assert.deepEqual(step(s.memory, { facts: stopped }, now).lines, ["the tick doesn't run"]);
+});
+
 test("the watch reports its own failure once, forgets nothing meanwhile, and says when it is back", () => {
   const found = facts({ ...calm, paused: true }, [], now);
   let s = step(start(), { facts: found }, now);
