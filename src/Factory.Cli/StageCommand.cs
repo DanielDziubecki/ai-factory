@@ -141,7 +141,7 @@ public static class StageCommand
                     var diff = await PullRequests.DiffAsync(gh!, product.MainRepo, pr.Number, cancellationToken);
                     var prWriters = await RepoWriters.AmongAsync(gh!, product.MainRepo, [pr.Author, .. pr.Comments.Select(c => c.Author)], cancellationToken);
                     inputs.AddRange(PullRequests.Inputs(product.MainRepo, pr, diff, prWriters));
-                    // ADR-133: a later round reads what changed since the last review, and after two rounds of changes, looks for their cause
+                    // ADR-135: a later round reads what changed since the last review, and after two rounds of changes, looks for their cause
                     var rounds = ReviewRounds.Read(snapshot.Comments, tokens!.Login);
                     var previous = ReviewRounds.Previous(rounds, pr.HeadSha);
                     var since = previous is null ? null : await ReviewRounds.SinceAsync(gh!, product.MainRepo, previous.Sha, pr.HeadSha, cancellationToken);

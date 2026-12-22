@@ -315,7 +315,7 @@ public sealed class ReviewRun(IssueStage stage, IGh gh, EventLog events, string 
 /// <summary>One earlier review on the issue: its verdict line and the commit it read.</summary>
 public sealed record ReviewRound(string Verdict, string Sha);
 
-/// <summary>How the reviewer reads this round (ADR-133).</summary>
+/// <summary>How the reviewer reads this round (ADR-135).</summary>
 public enum ReviewMode
 {
     /// <summary>No earlier review read another commit: the whole PR.</summary>
@@ -329,7 +329,7 @@ public enum ReviewMode
 }
 
 /// <summary>
-/// The reviewer's earlier rounds on an issue (ADR-133), read from the factory's own review comments: the
+/// The reviewer's earlier rounds on an issue (ADR-135), read from the factory's own review comments: the
 /// first line `## Review: …` and the line `Reviewed … at `sha`.` that <see cref="OutputMarkdown.Review"/>
 /// writes. Only comments by the factory's login with the reviewer's footer count.
 /// </summary>
