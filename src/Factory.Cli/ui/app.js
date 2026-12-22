@@ -282,7 +282,7 @@ function agentCard(v, a, live) {
       live ? el("span", { class: "dot", "aria-hidden": "true" }) : null,
       el("strong", {}, tag(v, a.product), a.issue ? link(issueUrl(v, a.product, a.issue), `#${a.issue}`) : null, " ", a.role),
       el("span", { class: "meta" }, live ? `for ${a.minutes} min` : `${a.ended ? "done" : "cut off"} · ${a.minutes} min · ${hhmm(a.started)}`)),
-    el("div", { class: "meta" }, `${shortModel(a.model)} · attempt ${a.attempt} · ${(a.tokens_in + a.tokens_out).toLocaleString()} tokens · ${usd(a.cost_usd)}`),
+    el("div", { class: "meta" }, `${shortModel(a.model)} · attempt ${a.attempt} · ${usd(a.cost_usd)}`),
     a.last_tool ? el("div", { class: "tool" }, live ? "now: " : "last: ", a.last_tool) : null,
     fold(`run:${key}`, false, "sub", live ? "Live output, newest first" : "What it did, newest first", stream(a.tail, `run:${key}`)));
 }
@@ -307,7 +307,7 @@ function runRow(v, a) {
       el("strong", {}, tag(v, a.product), a.issue ? `#${a.issue} ` : "", a.role),
       el("span", { class: a.ended ? "meta" : "meta warn" }, `${a.ended ? "done" : "cut off"} · ${a.minutes} min · ${usd(a.cost_usd)}`)],
     el("div", { class: "meta" }, a.issue ? link(issueUrl(v, a.product, a.issue), `issue #${a.issue} ↗`) : null,
-      ` · ${shortModel(a.model)} · attempt ${a.attempt} · ${(a.tokens_in + a.tokens_out).toLocaleString()} tokens`),
+      ` · ${shortModel(a.model)} · attempt ${a.attempt}`),
     a.last_tool ? el("div", { class: "tool" }, "last: ", a.last_tool) : null,
     stream(a.tail, `run:${key}`));
 }
@@ -1287,35 +1287,32 @@ function kpiTile(label, m, b, fmt, value, previous, upIsBetter) {
     el("div", { class: "m-kpi-foot muted" }, m.p90 !== null && m.p90 !== undefined ? `p90 ${fmt(m.p90)} · n=${m.sample}` : `n=${m.sample}`));
 }
 
-const fmtTokens = (t) => (t >= 1e6 ? `${(t / 1e6).toFixed(1)}M` : t >= 1e3 ? `${Math.round(t / 1e3)}k` : `${t}`);
-
-// the average closed ticket (ADR-114): its tokens and its time, each with the median beside the mean
+// the average closed ticket's time (ADR-114), the median beside the mean; no token numbers in the panel (ADR-150)
 function closedTiles(c, b) {
   const tile = (label, big, foot, title) => el("div", { class: "m-kpi", title },
     el("div", { class: "m-kpi-label" }, label),
     el("div", { class: "m-big" }, big),
     ...foot.map((f) => el("div", { class: "m-kpi-foot muted" }, f)));
   const none = (x) => !x || !x.tickets;
-  const was = none(b) ? "week before: none closed" : `week before: ${fmtTokens(b.mean_tokens)} · ${fmtHours(b.mean_hours)} (n=${b.tickets})`;
-  const def = "Issues merged this week: tokens of every stage run on the issue up to its merge (in, cache included, and out; chats left out), and the time from its first event to its merge.";
+  const was = none(b) ? "week before: none closed" : `week before: ${fmtHours(b.mean_hours)} (n=${b.tickets})`;
+  const def = "Issues merged this week: the time from the issue's first event to its merge, and the part of it agents spent running.";
   if (none(c)) return [tile("Per closed ticket", "–", ["n=0", was], def)];
   return [
-    tile("Tokens per closed ticket", fmtTokens(c.mean_tokens), [`avg · median ${fmtTokens(c.median_tokens)} · n=${c.tickets}`, was], def),
     tile("Time per closed ticket", fmtHours(c.mean_hours), [`avg · median ${fmtHours(c.median_hours)} · n=${c.tickets}`,
-      `agents busy avg ${fmtHours(c.mean_busy_hours)} (median ${fmtHours(c.median_busy_hours)})`], def),
+      `agents busy avg ${fmtHours(c.mean_busy_hours)} (median ${fmtHours(c.median_busy_hours)})`, was], def),
   ];
 }
 
-// where the time and the tokens went (ADR-095): two thin bars per role on one 0–100% scale
+// where the time went (ADR-095): one thin bar per role on one scale
 function roleBars(roles) {
   if (!roles.length) return el("div", { class: "empty" }, "No agent ran this week.");
-  const max = Math.max(...roles.map((r) => Math.max(r.time_share, r.token_share)), 0.01);
+  const max = Math.max(...roles.map((r) => r.time_share), 0.01);
   const W = 240, bar = (cls, share, y) => svg("rect", { class: cls, x: 0, y, rx: 2, height: 6, width: Math.max(share > 0 ? 3 : 0, (share / max) * W) });
   return el("div", { class: "m-bars" }, ...roles.map((r) => el("div", { class: "m-bar-row", title: `${r.runs} runs · ${usd(r.cost_usd)}` },
     el("span", { class: "m-name" }, r.role, el("span", { class: "muted small" }, ` ${r.runs} runs`)),
-    svg("svg", { class: "m-chart", viewBox: `0 0 ${W} 16`, role: "img", "aria-label": `${r.role}: ${pct(r.time_share)} of time, ${pct(r.token_share)} of tokens` },
-      bar("m-time", r.time_share, 0), bar("m-tok", r.token_share, 9)),
-    el("span", { class: "m-figure" }, el("b", {}, fmtHours(r.hours)), ` ${pct(r.time_share)} · `, el("b", {}, fmtTokens(r.tokens)), ` tok ${pct(r.token_share)}`))));
+    svg("svg", { class: "m-chart", viewBox: `0 0 ${W} 6`, role: "img", "aria-label": `${r.role}: ${pct(r.time_share)} of time` },
+      bar("m-time", r.time_share, 0)),
+    el("span", { class: "m-figure" }, el("b", {}, fmtHours(r.hours)), ` ${pct(r.time_share)}`))));
 }
 
 // each author–critic loop (ADR-095): median rounds as the headline; three rounds or more is marked
@@ -1379,7 +1376,7 @@ function renderMetrics() {
       el("strong", {}, m.label), " ", m.key === "required_approvals" ? el("span", { class: "tag" }, "routine") : null, m.key === "required_approvals" ? " " : "", m.value, " ",
       el("span", { class: "muted" }, `(n=${m.sample}; week before: ${was[m.key].value}, n=${was[m.key].sample})`),
       el("div", { class: "muted small" }, m.definition))),
-    ...roles.map((r) => el("div", { class: "run" }, el("strong", {}, r.role), ` ${r.runs} runs, ${fmtHours(r.hours)} (${pct(r.time_share)} of time), ${fmtTokens(r.tokens)} tokens (${pct(r.token_share)}), ${usd(r.cost_usd)}`)),
+    ...roles.map((r) => el("div", { class: "run" }, el("strong", {}, r.role), ` ${r.runs} runs, ${fmtHours(r.hours)} (${pct(r.time_share)} of time), ${usd(r.cost_usd)}`)),
     ...loops.map((l) => el("div", { class: "run" }, el("strong", {}, `${l.author} ⇄ ${l.critic}`),
       ` ${l.issues} issues, median ${l.median_rounds} rounds (p90 ${l.p90_rounds}), approved first time ${l.first_pass === null ? "–" : pct(l.first_pass)}, ended with you ${l.ended_with_you === null ? "–" : pct(l.ended_with_you)}`)));
   $("metrics").replaceChildren(
@@ -1390,10 +1387,7 @@ function renderMetrics() {
       kpiTile("Tickets that needed you", now.needs_you, was.needs_you, pct, share, (b) => (b.share === null ? "–" : pct(b.share)), false),
       kpiTile("Waiting for you", now.waited_for_you, was.waited_for_you, fmtHours, p50, (b) => (b.p50 === null ? "–" : fmtHours(b.p50)), false)),
     section("How far the backlog is", "· done against waiting", backlogBars(scope)),
-    section("Where the time and tokens go", "",
-      el("div", { class: "m-legend muted small" },
-        svg("svg", { viewBox: "0 0 12 12", class: "m-key" }, svg("rect", { class: "m-time", x: 0, y: 3, width: 12, height: 6, rx: 2 })), " agent time  ",
-        svg("svg", { viewBox: "0 0 12 12", class: "m-key" }, svg("rect", { class: "m-tok", x: 0, y: 3, width: 12, height: 6, rx: 2 })), " tokens"),
+    section("Where the time goes", "",
       roleBars(roles)),
     section("How the agents agree", "· each critic's verdicts per issue", loopCards(loops)),
     section("This week against the week before", "",
@@ -1437,7 +1431,7 @@ function renderModels() {
   const hit = v.providers.filter((p) => p.limit_hit_recently).map((p) => p.name);
   $("models-sum").textContent = hit.length ? `limit hit lately: ${hit.join(", ")}` : `${v.providers.length} providers · no limit hit in the last 5 hours`;
 
-  // one card per provider (ADR-122): its load, its limit state, how its code fared in review, the roles it may run
+  // one card per provider (ADR-122): its runs, its limit state, how its code fared in review, the roles it may run
   const pct = (x) => `${fmtNum(x)}%`;
   const q = (label, big, foot, title) => el("div", { class: "ml-q", title },
     el("div", { class: "m-kpi-label" }, label), el("div", { class: "ml-q-v" }, big), el("div", { class: "m-kpi-foot muted" }, foot));
@@ -1464,9 +1458,8 @@ function renderModels() {
           ? el("span", { class: "pill blocked", title: "The provider answered with its usage or rate limit; the factory pauses it and uses a fallback." }, `limit · ${ago(p.last_limit_hit, v.now)} ago`)
           : el("span", { class: "pill idle" }, "ok")),
       el("div", { class: "ml-load" },
-        el("div", { class: "ml-load-top" }, el("span", { class: "m-big" }, pct(p.load_pct)), el("span", { class: "muted small" }, `of weighted load · ${fmtTokens(p.tokens7d)} tokens in 7 days`)),
-        shareBar(p.load_pct / 100, `${p.load_pct}% of the factory's tokens in the last 7 days`),
-        el("div", { class: "muted small" }, `${p.runs_today} runs today · last limit: ${p.last_limit_hit ? ago(p.last_limit_hit, v.now) + " ago" : "none seen"}`),
+        el("div", { class: "ml-load-top" }, el("span", { class: "m-big" }, fmtNum(p.runs_today)), el("span", { class: "muted small" }, "runs today")),
+        el("div", { class: "muted small" }, `last limit: ${p.last_limit_hit ? ago(p.last_limit_hit, v.now) + " ago" : "none seen"}`),
         // ADR-129: how long the factory waited on this provider's limit, from a hit to its next answer
         el("div", { class: `ml-wait${p.wait_hours_day > 0 ? " hot" : ""}`, title: "Time this provider was at its usage or rate limit: from a limit hit to its next run that answered, or to now." },
           el("span", { class: "m-kpi-label" }, "at its limit"),
@@ -1494,7 +1487,7 @@ function renderModels() {
     el("span", { class: "muted small" }, l.name), el("strong", {}, `${fmtNum(l.limit)} ${l.unit}`)));
 
   $("models").replaceChildren(
-    section("Providers", "· the factory's own use; the subscriptions' meters aren't readable from here", el("div", { class: "ml-grid" }, ...cards)),
+    section("Providers", "· how much of a subscription is left isn't known here, only when it said it was at its limit", el("div", { class: "ml-grid" }, ...cards)),
     section("Used today", "· against budgets.yml", el("div", { class: "m-kpis" }, ...tiles)),
     section("Settings", "· budgets.yml; hover for the key", el("div", { class: "ml-sets" }, ...settings)));
 }
