@@ -48,6 +48,7 @@ public static class Detectors
     public const string Breaker = "breaker";
     public const string CostOutlier = "cost_outlier";
     public const string RejectedOutput = "rejected_output";
+    public const string UseGrowth = "use_growth";
     public const string Stuck = "stuck";
     public const string GateRefused = "gate_refused";
     public const string Metric = "metrics";
@@ -76,6 +77,7 @@ public static class Detectors
             .. BreakerTrips(all, budgets.CircuitBreakers, from, now, d.Breaker.MinCount),
             .. CostOutliers(window, d.CostOutlier),
             .. RejectedOutputs(window, d.RejectedOutput),
+            .. UseGrowths(all, d.UseGrowth, now),
             .. StuckIssues(all, world, budgets.Stalls, now, d.Stuck.MinCount),
             .. GateRefusals(window, d.GateRefused.MinCount),
             .. MetricLimits(all, d.Metrics, from, now),
@@ -232,6 +234,54 @@ public static class Detectors
 
         return findings;
     }
+
+    /// <summary>
+    /// A stage whose typical run uses more than before (ADR-146): the median weighted use (<see cref="ProviderBalance.LoadOf"/>)
+    /// of its runs in the last <c>days</c> against the <c>days</c> before, each with at least <c>min_runs</c> runs. A single
+    /// dear run is <see cref="CostOutliers"/>' work; this finds the slow growth no single run shows. The evidence is the
+    /// runs above the old median times <c>factor</c>; under it there is none, so an open issue's count falls to zero.
+    /// </summary>
+    public static IReadOnlyList<Finding> UseGrowths(IReadOnlyList<JsonObject> all, UseGrowthConfig config, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(all);
+        ArgumentNullException.ThrowIfNull(config);
+        var middle = now - TimeSpan.FromDays(config.Days);
+        var from = middle - TimeSpan.FromDays(config.Days);
+        var findings = new List<Finding>();
+        var runs = all.Where(e => IsRun(e) && ProviderBalance.LoadOf(e) is > 0 && Spend.Ts(e) is { } ts && ts > from && ts <= now);
+        foreach (var stage in runs.GroupBy(Stage).OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            var recent = stage.Where(e => Spend.Ts(e) > middle).ToList();
+            var before = stage.Where(e => Spend.Ts(e) <= middle).ToList();
+            if (recent.Count < config.MinRuns || before.Count < config.MinRuns)
+            {
+                continue;
+            }
+
+            var (was, latest) = (MedianLoad(before), MedianLoad(recent));
+            var over = latest > config.Factor * was;
+            findings.Add(new Finding($"use-growth:{stage.Key}", UseGrowth,
+                $"a typical {stage.Key} run uses more than it did",
+                $"The {stage.Key}'s median weighted use (ADR-139) went from {Thousands(was)}k over {Int(before.Count)} runs to {Thousands(latest)}k over {Int(recent.Count)} runs, "
+                    + $"comparing the last {Int(config.Days)} days with the {Int(config.Days)} before. Look for an input that grew, a prompt that asks for more reading, "
+                    + "output of a tool pasted whole, or a product area without a map in its knowledge base.",
+                config.MinCount,
+                over ? [.. recent.Where(e => ProviderBalance.LoadOf(e) > config.Factor * was).OrderBy(e => Spend.Ts(e))
+                    .Select(e => ToEvidence(e) with { Detail = $"weighted use {Thousands(ProviderBalance.LoadOf(e)!.Value)}k" })] : []));
+        }
+
+        return findings;
+    }
+
+    private static double MedianLoad(IEnumerable<JsonObject> runs)
+    {
+        var loads = runs.Select(e => ProviderBalance.LoadOf(e)!.Value).Order().ToList();
+        return loads.Count % 2 == 1 ? loads[loads.Count / 2] : (loads[(loads.Count / 2) - 1] + loads[loads.Count / 2]) / 2;
+    }
+
+    private static string Thousands(double load) => (load / 1000).ToString("0", CultureInfo.InvariantCulture);
+
+    private static string Int(int n) => n.ToString(CultureInfo.InvariantCulture);
 
     // a run whose first answer was rejected names the errors (ADR-132). Older events only have their attempt count,
     // and their retries ran before ADR-130 and ADR-131 changed what is rejected: the judge starts from the new field.
