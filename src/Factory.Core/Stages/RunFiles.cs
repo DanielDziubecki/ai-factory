@@ -15,6 +15,9 @@ public sealed record RunRecord(string? JobId, string? StartedBy, string? Revisio
     /// <summary>The models.yml provider the run went on with after <see cref="FallbackFrom"/>'s limit (ADR-100).</summary>
     public string? FallbackTo { get; init; }
 
+    /// <summary>When the limits this run met reset, by provider family, for those that said (ADR-152); null when none did.</summary>
+    public IReadOnlyDictionary<string, DateTimeOffset>? LimitResets { get; init; }
+
     /// <summary>The schema errors of the first answer this run rejected (ADR-132); null when none was.</summary>
     public string? Rejected { get; init; }
 
@@ -23,6 +26,9 @@ public sealed record RunRecord(string? JobId, string? StartedBy, string? Revisio
 
     /// <summary>The part of the load spent on the providers the run left at their limit: it isn't the last provider's (ADR-139).</summary>
     public double LoadElsewhere { get; init; }
+
+    public RunRecord WithReset(string family, DateTimeOffset until) =>
+        this with { LimitResets = new Dictionary<string, DateTimeOffset>(LimitResets ?? new Dictionary<string, DateTimeOffset>(), StringComparer.Ordinal) { [family] = until } };
 
     public RunRecord Using(PiUsage usage) => this with { Used = Used.Plus(usage) };
 }

@@ -73,6 +73,14 @@
       ],
       "description": "the provider whose usage limit sent the run to its fallback provider, named in family (ADR-085)"
     },
+    "limit_resets": {
+      "description": "When the usage limits this run met reset, by provider family, for the providers that said so (ADR-152).",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
     "model": {
       "type": [
         "string",

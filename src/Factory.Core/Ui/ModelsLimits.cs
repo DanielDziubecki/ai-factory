@@ -10,12 +10,13 @@ namespace Factory.Core.Ui;
 /// One provider of models.yml as the panel shows it (ADR-115): its model, the roles that may run on it, its
 /// share, and what the factory's own events say of it: runs today and the last time it answered with its usage or rate limit. `WaitHoursDay` and `WaitHoursWeek` are how
 /// long it was at its limit in the last 24 hours and 7 days (ADR-129): from a limit hit to its next answer. Nothing is read from the provider,
-/// so how much of a subscription is left isn't known, and no token count stands in for it (ADR-150).
+/// so how much of a subscription is left isn't known, and no token count stands in for it (ADR-150). `LimitResetsAt` is
+/// when its limit resets, for a provider that said so when it refused a run (ADR-152).
 /// </summary>
 public sealed record ProviderRow(
     string Name, string Provider, string Model, double Share, IReadOnlyList<string> Roles, IReadOnlyList<string> Fallback,
     int RunsToday, DateTimeOffset? LastLimitHit, bool LimitHitRecently,
-    DeveloperQuality? Developer = null, double WaitHoursDay = 0, double WaitHoursWeek = 0);
+    DeveloperQuality? Developer = null, double WaitHoursDay = 0, double WaitHoursWeek = 0, DateTimeOffset? LimitResetsAt = null);
 
 /// <summary>
 /// How the provider's developer runs of the last 7 days went (ADR-122): how many ended with a result, how many of the
@@ -78,9 +79,16 @@ public static class ModelsLimits
             {
                 Hit(hits, from, at);
             }
+
+            // the limits in the middle of a run's fallbacks, which fallback_from doesn't name (ADR-152)
+            foreach (var (refused, _) in e["limit_resets"] as JsonObject ?? [])
+            {
+                Hit(hits, refused, at);
+            }
         }
 
         var waits = Waits(events, now);
+        var resets = LimitResets.Known(events, now);
         var providers = models.Providers.Select(p =>
         {
             var family = p.Value.Provider;
@@ -91,7 +99,8 @@ public static class ModelsLimits
                 hit is { } t && now - t <= Recent,
                 dev.TryGetValue(family, out var d) && d.Runs > 0
                     ? new DeveloperQuality(d.Runs, d.Results, d.Reviews, d.SentBack, Math.Round(d.Ms / d.Runs / 60000, 1)) : null,
-                Hours(waits, family, now - TimeSpan.FromDays(1), now), Hours(waits, family, now - TimeSpan.FromDays(7), now));
+                Hours(waits, family, now - TimeSpan.FromDays(1), now), Hours(waits, family, now - TimeSpan.FromDays(7), now),
+                resets.TryGetValue(family, out var reset) ? reset.Until : null);
         }).ToList();
 
         var r = budgets.RateLimits;
@@ -139,6 +148,11 @@ public static class ModelsLimits
             if (e["fallback_from"]?.ToString() is { Length: > 0 } from)
             {
                 Start(from, at);
+            }
+
+            foreach (var (refused, _) in e["limit_resets"] as JsonObject ?? [])
+            {
+                Start(refused, at);
             }
 
             if (e["model"] is JsonValue && Family(e) is { } family)
