@@ -1428,8 +1428,11 @@ const fmtNum = (x) => (Number.isInteger(x) ? x.toLocaleString("en") : x.toLocale
 function renderModels() {
   if (!modelsView) { $("models").replaceChildren(el("div", { class: "empty" }, "Loading…")); return; }
   const v = modelsView;
-  const hit = v.providers.filter((p) => p.limit_hit_recently).map((p) => p.name);
-  $("models-sum").textContent = hit.length ? `limit hit lately: ${hit.join(", ")}` : `${v.providers.length} providers · no limit hit in the last 5 hours`;
+  // ADR-152: a provider that said when its limit resets; the date in the reader's own time zone
+  const until = (p) => new Date(p.limit_resets_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const out = (p) => p.limit_hit_recently || p.limit_resets_at;
+  const hit = v.providers.filter(out).map((p) => p.limit_resets_at ? `${p.name} until ${until(p)}` : p.name);
+  $("models-sum").textContent = hit.length ? `at the limit: ${hit.join(", ")}` : `${v.providers.length} providers · no limit hit in the last 5 hours`;
 
   // one card per provider (ADR-122): its runs, its limit state, how its code fared in review, the roles it may run
   const pct = (x) => `${fmtNum(x)}%`;
@@ -1451,10 +1454,12 @@ function renderModels() {
         return el("span", { class: "chip", title: m ? `${m[1]} runs ${m[2]} here` : null }, m ? m[1] : r, m ? el("span", { class: "chip-sub" }, m[2].replace(/^claude-/, "")) : null);
       })
       : [el("span", { class: "muted small" }, "no roles")];
-    return el("article", { class: `ml-card${p.limit_hit_recently ? " ml-hot" : ""}` },
+    return el("article", { class: `ml-card${out(p) ? " ml-hot" : ""}` },
       el("div", { class: "ml-head" },
         el("div", {}, el("strong", { class: "ml-name" }, p.name), el("div", { class: "muted small" }, `${p.model || "its default"} · share ${fmtNum(p.share)}`)),
-        p.limit_hit_recently
+        p.limit_resets_at
+          ? el("span", { class: "pill blocked", title: "The provider said when its limit resets. Until then the factory asks every other provider first, and this one once a day." }, `limit until ${until(p)}`)
+          : p.limit_hit_recently
           ? el("span", { class: "pill blocked", title: "The provider answered with its usage or rate limit; the factory pauses it and uses a fallback." }, `limit · ${ago(p.last_limit_hit, v.now)} ago`)
           : el("span", { class: "pill idle" }, "ok")),
       el("div", { class: "ml-load" },

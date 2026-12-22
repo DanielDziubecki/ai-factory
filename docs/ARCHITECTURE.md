@@ -354,6 +354,7 @@ command posted while one runs and another waits cancels the waiting one.
 | What keeps going wrong in the factory itself? | `friction` issues in this repo from `factory judge`, the panel's "The factory's own friction" and the daily summary (ADR-057) |
 | How well does the factory work, and did a change help? | `factory metrics` and the panel's "How well it works": its numbers per product and for the whole factory, this week and the week before, each with its sample and definition (ADR-083); required plan and design approvals are counted apart from the tickets that needed Daniel, never judged ([ADR-128](decisions/ADR-128-separate-required-approvals.md)); the judge files a product's number past friction.yml's limits as friction (ADR-084) |
 | Fallback provider | models.yml `fallback`: a judge whose provider hit its usage limit runs on the fallback, recorded as `fallback_from`; the merge gate holds an approval given on it (ADR-085) |
+| Known limit reset | A provider that names its reset date when it refuses a run comes last in pools and fallbacks until then, asked again once a day; the panel shows the date (ADR-152) |
 
 ## 6. Data flow of one stage run
 

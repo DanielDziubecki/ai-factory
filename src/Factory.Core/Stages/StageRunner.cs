@@ -68,6 +68,9 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
         var (role, provider, model) = models.Resolve(request.Role);
         var tried = new HashSet<string>(StringComparer.Ordinal);
         List<string> fallbacks = [.. provider.Fallback];
+        var log = new Notify.EventReader(events.Path).All();
+        var now = _clock.GetUtcNow();
+        var resets = LimitResets.Known(log, now);
         var timeout = budgets.Timeout(role.Budget);
         var common = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, "_common.md"), cancellationToken);
         var rolePrompt = await File.ReadAllTextAsync(Path.Combine(paths.Prompts, role.Prompt), cancellationToken);
@@ -104,7 +107,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
         // comes before the provider's own fallbacks when that one hits its limit
         if (role.Pool.Count > 0)
         {
-            var order = ProviderBalance.Order(models, role.Pool, new Notify.EventReader(events.Path).All(), _clock.GetUtcNow(), request.Avoid);
+            var order = LimitResets.Last(models, ProviderBalance.Order(models, role.Pool, log, now, request.Avoid), resets, now);
             foreach (var (name, index) in order.Select((n, i) => (n, i)))
             {
                 var (_, candidate, candidateModel) = models.Resolve(request.Role, name);
@@ -126,6 +129,13 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
         if (authorModel is not null)
         {
             fallbacks = [.. fallbacks.Where(f => f != request.Avoid), request.Avoid!];
+        }
+
+        // ADR-152: a provider that said when its limit resets is asked after every other one until then
+        fallbacks = [.. LimitResets.Last(models, fallbacks, resets, now)];
+        foreach (var (family, reset) in resets.Where(r => r.Value.GoesLast(now)))
+        {
+            Console.Error.WriteLine($"{request.Role}: {family} is at its limit until {reset.Until.UtcDateTime.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture)} UTC, so it comes last (ADR-152)");
         }
 
         var listArguments = PiArguments.ListModels(models.Harness, provider);
@@ -207,6 +217,11 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
             if (pi.ProviderFailed)
             {
                 var reason = $"pi's provider stopped with {pi.StopReason}: {Tail(SecretMasker.Mask(pi.ErrorMessage ?? "no error message"))}";
+                if (Tick.IsThrottledError(reason) && LimitResets.Read(pi.ErrorMessage, _clock.GetUtcNow()) is { } until)
+                {
+                    record = record.WithReset(provider.Provider, until);
+                }
+
                 // ADR-085, ADR-100: its usage limit, and fallbacks in models.yml: the same attempt again on the next one
                 // the sandbox lists (one without a login isn't), each tried once
                 if (Tick.IsThrottledError(reason) && fallbacks.FirstOrDefault(f => !tried.Contains(f)) is not null)
@@ -293,6 +308,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
             Actor = request.Role,
             Family = provider.Provider,
             FallbackFrom = record.FallbackFrom,
+            LimitResets = record.LimitResets,
             Model = model,
             Outcome = Label(outcome),
             TokensIn = record.Used.InputTokens,
