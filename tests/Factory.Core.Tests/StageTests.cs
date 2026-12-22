@@ -604,7 +604,8 @@ public sealed class StageTests : IDisposable
         var result = await runner.RunAsync(Planner(), CancellationToken.None);
 
         Assert.Equal(StageOutcome.NeedsHuman, result.Outcome);
-        Assert.Contains("timed out", result.Error, StringComparison.Ordinal);
+        Assert.True(result.TimedOut);
+        Assert.StartsWith(StageRunner.TimedOutError, result.Error, StringComparison.Ordinal);
         Assert.Contains("timed out", OnlyEvent(events)["error"]!.GetValue<string>(), StringComparison.Ordinal);
         Assert.Equal(1000, OnlyEvent(events)["tokens_in"]!.GetValue<long>());   // ADR-139: a killed run used its tokens
     }

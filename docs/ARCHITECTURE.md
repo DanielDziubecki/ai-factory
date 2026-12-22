@@ -197,6 +197,8 @@ Cap: `budgets.yml: proposals_per_day`.
   it from accounts with write access: the critic's verdict, the developer's own comments, the
   latest review and the `/answer`, `/pick` and `/approve` commands (ADR-031). No spec stops the
   run before the gate.
+* A run stopped at `timeouts_minutes.develop` leaves its changes and notes in `~/work/<repo>-<N>.unfinished/`
+  in the sandbox. The next run starts clean from `main` and gets them as an untrusted input the gate reads (ADR-149).
 * Order: tests from acceptance criteria first, then implementation, `make check`, commits. The
   model never pushes; its output (`development.schema.json`) is the PR's title, summary, the test
   per acceptance criterion, proposals, and changes it may not make (`protected_changes`).

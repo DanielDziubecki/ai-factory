@@ -162,6 +162,7 @@ public static class StageCommand
                 rolePrompt = rolePrompt.TrimEnd() + "\n\n" + stageRules;
             }
 
+            rolePrompt = PromptBuilder.WithTimeLimit(rolePrompt, budgets.Timeout(roleConfig.Budget));
             var skills = SkillLibrary.For(paths.Skills, roleConfig, issueLabels);
             var prompt = PromptBuilder.Build(common, rolePrompt, roleConfig.Schema is null ? null : schemas.Text(roleConfig.Schema), inputs, skills: skills);
             var args = PiArguments.For(models.Harness, provider, model, roleConfig.Tools is { } set ? models.Tools[set] : null, "<prompt>", models.McpToolsOf(roleConfig), roleConfig.Thinking);
@@ -231,11 +232,19 @@ public static class StageCommand
             return 1;
         }
 
+        // ADR-149: what an earlier run left when it hit its time limit, read by the gate below like any untrusted input
+        var unfinished = new UnfinishedWork(new IncusSandbox());
+        if (develops && await unfinished.InputAsync(product.Sandbox, Workspace.For(product, issue, issueTitle), cancellationToken) is { } left)
+        {
+            request = request with { Inputs = [.. request.Inputs, left] };
+            Console.Error.WriteLine($"input: {left.Source}");
+        }
+
         // ADR-024: Jev reads everything the model would read, before it runs
         if (issueStage is not null)
         {
             var attention = AttentionConfig.Load(Path.Combine(paths.Config, "attention.yml"));
-            var verdict = await new InjectionGate(new OpenRouterJev(http, attention, openRouterKey!), attention).CheckAsync(inputs, cancellationToken);
+            var verdict = await new InjectionGate(new OpenRouterJev(http, attention, openRouterKey!), attention).CheckAsync(request.Inputs, cancellationToken);
             events.Append(new StageEvent
             {
                 Ts = DateTimeOffset.UtcNow,
@@ -251,6 +260,12 @@ public static class StageCommand
                 case GateOutcome.Unavailable:
                     throw new InvalidOperationException($"the injection gate couldn't ask Jev ({verdict.Reason}); no model ran and nothing moved");
                 case GateOutcome.Suspected:
+                    if (develops && o.ContainsKey("post"))
+                    {
+                        // Daniel can't edit it, so kept it could stop the ticket again after every answer
+                        await unfinished.DiscardAsync(product.Sandbox, Workspace.For(product, issue, issueTitle), cancellationToken);
+                    }
+
                     return await StopIssueAsync(issueStage, request, status!, verdict, o.ContainsKey("post"), notifier, cancellationToken);
                 default:
                     Console.Error.WriteLine($"injection gate: {verdict.Reason}");
@@ -317,6 +332,15 @@ public static class StageCommand
 
         Console.Error.WriteLine(result.Summary(role, product.Name));
         Console.Error.WriteLine($"event: {events.Path}" + (result.TraceId is null ? "" : $", trace {result.TraceId}"));
+        if (develops && result.TimedOut)
+        {
+            Console.Error.WriteLine(await unfinished.SaveAsync(product.Sandbox, work!, startSha ?? baseSha!, cancellationToken));
+        }
+        else if (develops && result.Outcome == StageOutcome.Done && o.ContainsKey("post"))
+        {
+            await unfinished.DiscardAsync(product.Sandbox, work!, cancellationToken);
+        }
+
         if (result.Output is null)
         {
             Console.Error.WriteLine($"needs a human: {result.Error}");
