@@ -78,7 +78,7 @@ public sealed partial class SchemaValidator
         }
 
         using var doc = JsonDocument.Parse(output.ToJsonString());
-        var result = schema.Evaluate(doc.RootElement, new EvaluationOptions { OutputFormat = OutputFormat.List });
+        var result = schema.Evaluate(doc.RootElement, new EvaluationOptions { OutputFormat = OutputFormat.Hierarchical });
         if (result.IsValid)
         {
             return [];
@@ -129,14 +129,12 @@ public sealed partial class SchemaValidator
     [GeneratedRegex(@"^\S*: (properties|items|prefixItems|anyOf|oneOf|allOf|if|then|else|dependentSchemas|\$ref): ")]
     private static partial Regex ContainerError();
 
-    // ADR-130: an `if` that didn't hold only says its `then` doesn't apply. Its "errors" are no fault of the answer, and a
-    // retry note that lists them tells the model to add what the rule never asked for (an escalation, an open question).
-    private static bool IsCondition(EvaluationResults node) =>
-        node.EvaluationPath.ToString().Split('/').Contains("if", StringComparer.Ordinal);
-
+    // What a rule tried on the way to being met is no fault of the answer (ADR-147), and a retry note that lists it tells
+    // the model to add what no rule asks for: everything under a rule that holds, an `if` that didn't apply (ADR-130), what
+    // a `not` forbids and the answer rightly lacks, and the branches of an `anyOf` or `oneOf` that another branch met.
     private static void Collect(EvaluationResults node, List<string> errors)
     {
-        if (IsCondition(node))
+        if (node.IsValid)
         {
             return;
         }
@@ -149,9 +147,12 @@ public sealed partial class SchemaValidator
             }
         }
 
-        if (node.Details is not null)
+        var depth = node.EvaluationPath.ToString().Split('/').Length;
+        foreach (var child in node.Details ?? [])
         {
-            foreach (var child in node.Details)
+            var rule = child.EvaluationPath.ToString().Split('/').ElementAtOrDefault(depth);
+            var met = rule is "if" or "not" || (rule is "anyOf" or "oneOf" && node.Errors?.ContainsKey(rule) != true);
+            if (!met)
             {
                 Collect(child, errors);
             }
