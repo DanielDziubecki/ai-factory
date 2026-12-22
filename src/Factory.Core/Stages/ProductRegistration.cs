@@ -82,7 +82,7 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
         var repos = new List<string>();
         var stage = ProductStage.Production;
         var planAhead = false;
-        IReadOnlyList<string> checkBeforeCi = [];
+        string[] checkBeforeCi = [];
         foreach (var raw in File.ReadAllLines(file))
         {
             var line = raw.Trim();
@@ -120,7 +120,7 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
                     break;
                 case "CHECK_BEFORE_CI":
                     checkBeforeCi = value.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                    if (checkBeforeCi.Count == 0 || !checkBeforeCi.All(a => CommandWord().IsMatch(a)))
+                    if (checkBeforeCi.Length == 0 || !checkBeforeCi.All(a => CommandWord().IsMatch(a)))
                     {
                         throw new FormatException($"{file}: CHECK_BEFORE_CI is a command and its arguments in letters, digits and _./:=-, not {value}");
                     }
