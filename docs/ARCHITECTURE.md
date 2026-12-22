@@ -232,8 +232,9 @@ Cap: `budgets.yml: proposals_per_day`.
   Its inputs are the issue's, plus the PR's title and body, its diff (cut at 80,000 characters) and
   its comments, gated like every issue stage. The executor rebuilds `~/work/<repo>-<N>` detached at
   the PR's head; Pi runs there with read-only tools (`models.yml tools.read_only`).
-* First the PR's checks (ADR-036): while any runs, the review waits (no model; the tick tries again
-  a minute later). When one failed, no model runs: the failed jobs' log tails go on the PR and the
+* First the PR's checks (ADR-036). While they run, the review starts anyway once the secret scan passed, if the merge gate
+  covers the product and it isn't the loop's last round (ADR-151); otherwise it waits (no model; the tick tries again a
+  minute later). CI that fails after the approval goes back to the developer from the merge gate, twice at most. When one failed, no model runs: the failed jobs' log tails go on the PR and the
   issue as `## Review: changes requested`, and the issue moves `in-review → in-dev` like a review's
   `changes`, within `review_rounds`.
 * Output `schemas/review.schema.json`: `approve | changes | escalate`, a summary, each acceptance

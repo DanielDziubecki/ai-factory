@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Factory.Core.Tests;
 
-// ADR-036: the reviewer reads a PR only once its CI passed; red CI goes back to the developer.
+// ADR-036: red CI goes back to the developer; ADR-151: the review may run beside CI where the merge gate waits for it.
 
 public sealed class PullRequestChecksTests
 {
@@ -133,6 +133,40 @@ public sealed class PullRequestChecksTests
         var fence = body.Split('\n').First(l => l.StartsWith("```", StringComparison.Ordinal) && l.EndsWith("text", StringComparison.Ordinal))[..^"text".Length];
         Assert.True(fence.Length > 3);
         Assert.DoesNotContain("\n## Spec", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_review_runs_beside_ci_only_where_the_merge_gate_waits_for_it()
+    {
+        // ADR-151
+        CiCheck[] running = [Check("pending"), Check("pass", "secrets")];
+        Assert.True(PullRequestChecks.ReviewsBeside(running, true, "in-dev", ["secrets"]));
+
+        Assert.False(PullRequestChecks.ReviewsBeside(running, false, "in-dev", ["secrets"]));   // no gate: nothing would hold the merge
+        Assert.False(PullRequestChecks.ReviewsBeside(running, true, "ready-to-merge", ["secrets"]));   // the loop's last round
+        Assert.False(PullRequestChecks.ReviewsBeside(running, true, "needs-human", ["secrets"]));
+        Assert.False(PullRequestChecks.ReviewsBeside(running, true, null, ["secrets"]));
+        Assert.False(PullRequestChecks.ReviewsBeside(running, true, "in-dev", []));
+    }
+
+    [Fact]
+    public void The_secret_scan_passes_before_any_review()
+    {
+        // ADR-151
+        Assert.False(PullRequestChecks.ReviewsBeside([Check("pending"), Check("pending", "secrets")], true, "in-dev", ["secrets"]));
+        Assert.False(PullRequestChecks.ReviewsBeside([Check("pending")], true, "in-dev", ["secrets"]));   // not reported yet
+        Assert.False(PullRequestChecks.ReviewsBeside([Check("pending"), Check("pass", "secrets"), Check("pending", "secrets")], true, "in-dev", ["secrets"]));
+        Assert.False(PullRequestChecks.ReviewsBeside([Check("pending"), Check("fail", "secrets")], true, "in-dev", ["secrets"]));
+    }
+
+    [Fact]
+    public void A_send_back_after_an_approval_says_the_reviewer_was_fine_with_the_code()
+    {
+        var failed = new[] { Check("fail") };
+        var tails = new Dictionary<string, string>();
+
+        Assert.Contains("after the reviewer approved it", PullRequestChecks.SendBack(Pr(), failed, tails, "reviewer", approved: true), StringComparison.Ordinal);
+        Assert.Contains("didn't review it", PullRequestChecks.SendBack(Pr(), failed, tails, "reviewer"), StringComparison.Ordinal);
     }
 
     [Fact]

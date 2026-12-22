@@ -51,6 +51,7 @@ transitions:
   - {from: in-review, to: ready-to-merge, by: system,   on: checks_green_and_approved}   # the merge gate: approved at the head, checks green (ADR-035)
   - {from: in-review, to: needs-human, by: system,      on: checks_failed}   # the merge gate: a check failed after the approval; /answer sends it back
   - {from: in-review, to: needs-human, by: system,      on: not_mergeable}   # the merge gate: a conflict, or GitHub won't merge it
+  - {from: in-review, to: in-dev,      by: system,      on: ci_failed}   # the merge gate: CI failed after the approval; the developer gets the logs, twice at most (ADR-151)
   - {from: in-review, to: in-dev,      by: system,      on: conflicts_with_main}   # the merge gate: an approved PR that conflicts is built again on main (ADR-099)
   - {from: in-review, to: needs-human, by: reviewer,    on: escalate}
   - {from: in-review, to: needs-human, by: system,      on: injection_suspected}   # the injection gate, before the reviewer runs (ADR-138)

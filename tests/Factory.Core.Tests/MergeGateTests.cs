@@ -186,6 +186,24 @@ public sealed class MergeGateTests
         Assert.Contains("secrets", why, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Ci_that_failed_after_the_approval_goes_back_twice()
+    {
+        // ADR-151
+        var red = Facts(checks: [new("check", CheckState.Failed, "failure"), new("secrets", CheckState.Passed, "success")]);
+        var back = MergeGate.SendBack(red, Approved, 1)!;
+        Assert.Equal((GateKind.SendBack, MergeGate.OnCiFailed), (back.Kind, back.On));
+        Assert.Contains("check (failure)", back.Reason, StringComparison.Ordinal);
+
+        Assert.Null(MergeGate.SendBack(red, Approved, MergeGate.CiSendBacks));   // then Daniel
+        Assert.Null(MergeGate.SendBack(red, null, 0));   // the reviewer's turn
+        Assert.Null(MergeGate.SendBack(red, new ReviewApproval(12, new string('d', 40)), 0));
+        Assert.Null(MergeGate.SendBack(red, Approved with { FallbackFrom = "openai-codex" }, 0));
+        Assert.Null(MergeGate.SendBack(Facts(), Approved, 0));
+        Assert.Null(MergeGate.SendBack(Facts(checks: [new("check", CheckState.Passed, "success")]), Approved, 0));   // a scan that never ran
+        Assert.True(TransitionRules.Load(Paths).Check("in-review", "in-dev", "system", MergeGate.OnCiFailed).Allowed);
+    }
+
     // --- in-review → ready-to-merge ---
 
     [Fact]
@@ -775,7 +793,7 @@ public sealed class MergeGateRunTests : IDisposable
     private const string Diff = "diff --git a/src/Shop.Api/Health/HealthEndpoint.cs b/src/Shop.Api/Health/HealthEndpoint.cs\n--- a/src/Shop.Api/Health/HealthEndpoint.cs\n+++ b/src/Shop.Api/Health/HealthEndpoint.cs\n@@ -1 +1 @@\n-a\n+b\n";
 
     /// <summary>gh for issue 7 with PR 12 at Head; answers reads, records every call, can refuse the merge.</summary>
-    private sealed class Gh(string view = GreenView, bool refuseMerge = false) : IGh
+    private sealed class Gh(string view = GreenView, bool refuseMerge = false, string checkRuns = """{"check_runs":[]}""", bool refuseComment = false) : IGh
     {
         public List<(IReadOnlyList<string> Args, string? Stdin)> Calls { get; } = [];
 
@@ -790,6 +808,9 @@ public sealed class MergeGateRunTests : IDisposable
                 ("pr", "view") when args.Contains(PrFacts.ViewFields) => (0, view, ""),
                 ("pr", "view") => (0, PullRequestTests.Pr(head: Head), ""),
                 ("pr", "diff") => (0, Diff, ""),
+                ("api", _) => (0, checkRuns, ""),
+                ("run", "view") => (0, "check\tRun make check\tAssert.Single() Failure", ""),
+                ("issue", "comment") when refuseComment => (1, "", "HTTP 502"),
                 ("pr", "merge") when refuseMerge => (1, "", "Head branch was modified. Review and try the merge again."),
                 _ => (0, "", ""),
             };
@@ -904,8 +925,77 @@ public sealed class MergeGateRunTests : IDisposable
         Assert.Empty(new SchemaValidator(FactoryPaths.Discover(AppContext.BaseDirectory).Schemas).Validate("event.schema.json", Logged().Single()));
     }
 
+    private static readonly string RedView = GreenView.Replace("\"name\":\"check\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"", "\"name\":\"check\",\"status\":\"COMPLETED\",\"conclusion\":\"FAILURE\"", StringComparison.Ordinal);
+
+    private const string RedRuns = """
+        {"check_runs":[{"name":"check","status":"completed","conclusion":"failure","html_url":"https://github.com/o/shop/actions/runs/1/job/2"},
+                       {"name":"secrets","status":"completed","conclusion":"success","html_url":"https://github.com/o/shop/actions/runs/1/job/3"}]}
+        """;
+
     [Fact]
-    public async Task A_failed_check_after_the_approval_sends_the_issue_to_needs_human_from_review()
+    public async Task Ci_that_failed_after_the_approval_goes_back_to_the_developer_with_its_logs()
+    {
+        // ADR-151
+        Approve();
+        var gh = new Gh(RedView, checkRuns: RedRuns);
+        var notifier = new Notifier();
+        var jev = new MergeGateTests.FakeJev(_ => MergeGateTests.Answers());
+
+        var steps = await Gate(gh, jev, notifier).RunAsync(Repo, Issue("in-review"), apply: true, CancellationToken.None);
+
+        Assert.Equal((GateKind.SendBack, "in-review", "in-dev"), (steps.Single().Kind, steps.Single().From, steps.Single().To));
+        Assert.Equal(
+        [
+            ["issue", "comment", "7", "--repo", Repo, "--body-file", "-"],
+            ["issue", "edit", "7", "--repo", Repo, "--remove-label", "status:in-review", "--add-label", "status:in-dev"],
+        ], gh.Writes);
+        var comment = gh.Calls.Single(c => c.Args[1] == "comment").Stdin!;
+        Assert.True(DeveloperThread.IsReview(comment));
+        Assert.Contains("Assert.Single() Failure", comment, StringComparison.Ordinal);
+        Assert.Equal("ci_failed", Logged().Single()["outcome"]!.ToString());
+        Assert.Empty(new SchemaValidator(MergeGateTests.Paths.Schemas).Validate("event.schema.json", Logged().Single()));
+        Assert.Empty(notifier.Sent);
+        Assert.Equal(0, jev.Calls);
+        // a round of the review loop, as red CI before a review is (ADR-036)
+        Assert.Equal(1, new EventReader(Events.Path).MovesSinceHuman(Repo, 7, "in-review", "in-dev"));
+
+        // the second time too; the third waits for Daniel
+        Approve();
+        await Gate(new Gh(RedView, checkRuns: RedRuns), jev).RunAsync(Repo, Issue("in-review"), apply: true, CancellationToken.None);
+        Approve();
+        var third = await Gate(new Gh(RedView, checkRuns: RedRuns), jev, notifier).RunAsync(Repo, Issue("in-review"), apply: true, CancellationToken.None);
+        Assert.Equal((GateKind.Escalate, "needs-human"), (third.Single().Kind, third.Single().To));
+        Assert.Single(notifier.Sent);
+    }
+
+    [Fact]
+    public async Task A_send_back_whose_logs_cant_be_posted_moves_nothing()
+    {
+        Approve();
+        var gh = new Gh(RedView, checkRuns: RedRuns, refuseComment: true);
+
+        var steps = await Gate(gh, new MergeGateTests.FakeJev(_ => MergeGateTests.Answers())).RunAsync(Repo, Issue("in-review"), apply: true, CancellationToken.None);
+
+        Assert.True(steps.Single().Failed);
+        Assert.DoesNotContain(gh.Writes, w => w[1] == "edit");
+        Assert.Empty(Logged());
+    }
+
+    [Fact]
+    public async Task Without_apply_a_send_back_writes_nothing()
+    {
+        Approve();
+        var gh = new Gh(RedView, checkRuns: RedRuns);
+
+        var steps = await Gate(gh, new MergeGateTests.FakeJev(_ => MergeGateTests.Answers())).RunAsync(Repo, Issue("in-review"), apply: false, CancellationToken.None);
+
+        Assert.Equal(GateKind.SendBack, steps.Single().Kind);
+        Assert.Empty(gh.Writes);
+        Assert.Empty(Logged());
+    }
+
+    [Fact]
+    public async Task A_failed_status_with_no_check_run_behind_it_sends_the_issue_to_needs_human_from_review()
     {
         Approve();
         var view = GreenView.Replace("\"conclusion\":\"SUCCESS\"}]", "\"conclusion\":\"FAILURE\"}]", StringComparison.Ordinal);
