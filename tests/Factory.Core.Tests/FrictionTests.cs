@@ -220,6 +220,52 @@ public sealed class FrictionDetectorTests
         Assert.All(finding.Evidence, e => Assert.NotNull(e.Detail));
     }
 
+    // ADR-146: runs of a stage with a weighted use each, one an hour from the given age
+    private static IEnumerable<JsonObject> Uses(string stage, double hoursAgo, params double[] loads) => loads.Select((load, i) =>
+    {
+        var e = E(hoursAgo + i, stage, "done", "m");
+        e["load"] = load;
+        return e;
+    });
+
+    [Fact]
+    public void A_stage_whose_typical_run_grew_is_a_finding_and_a_steady_one_with_a_dear_run_isn_t()
+    {
+        double[] old = [100_000, 100_000, 100_000, 100_000, 100_000, 100_000, 100_000, 100_000];
+        var found = Find([
+            .. Uses("developer", 100, old), .. Uses("developer", 1, 170_000, 160_000, 160_000, 180_000, 160_000, 160_000, 90_000, 90_000),
+            .. Uses("reviewer", 100, old), .. Uses("reviewer", 1, 100_000, 110_000, 100_000, 110_000, 100_000, 100_000, 100_000, 900_000),
+        ]);
+
+        var grew = Assert.Single(found, f => f.Fingerprint == "use-growth:developer");
+        Assert.True(grew.Over);
+        Assert.Equal(6, grew.Count);
+        Assert.Contains("from 100k over 8 runs to 160k over 8 runs", grew.Explanation, StringComparison.Ordinal);
+        Assert.Equal("weighted use 160k", grew.Evidence[0].Detail);
+        Assert.Equal(0, Assert.Single(found, f => f.Fingerprint == "use-growth:reviewer").Count);
+    }
+
+    [Fact]
+    public void Growth_needs_enough_runs_on_both_sides_that_count_every_model_call()
+    {
+        double[] grown = [300_000, 300_000, 300_000, 300_000, 300_000, 300_000, 300_000, 300_000];
+        var unweighed = Enumerable.Range(0, 20).Select(i => E(100 + i, "planner", "done", "m", cost: 0.1));
+
+        Assert.DoesNotContain(Find([.. Uses("refiner", 100, 100_000, 100_000), .. Uses("refiner", 1, grown), .. unweighed, .. Uses("planner", 1, grown)]),
+            f => f.Detector == Detectors.UseGrowth);
+    }
+
+    [Theory]
+    [InlineData("factor: 1.5, min_runs: 8, days: 4", "factor: 1, min_runs: 8, days: 4")]
+    [InlineData("factor: 1.5, min_runs: 8, days: 4", "factor: 1.5, min_runs: 2, days: 4")]
+    [InlineData("factor: 1.5, min_runs: 8, days: 4", "factor: 1.5, min_runs: 8, days: 0")]
+    public void A_growth_limit_that_would_always_or_never_fire_stops_the_config(string good, string bad)
+    {
+        var yaml = File.ReadAllText(Path.Combine(Paths.Config, "friction.yml"));
+
+        Assert.Throws<FormatException>(() => FrictionConfig.Parse(yaml.Replace(good, bad, StringComparison.Ordinal)));
+    }
+
     [Fact]
     public void A_few_rejections_among_many_runs_are_no_finding()
     {
