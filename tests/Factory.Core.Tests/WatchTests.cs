@@ -116,6 +116,29 @@ public sealed class WatchTests : IDisposable
     }
 
     [Fact]
+    public void The_last_run_of_an_issue_at_work_is_read_however_many_runs_started_after_it()
+    {
+        // on 2026-12-22 the panel said "reviewer runs" on job-radar #246 while its developer ran: eight newer runs hid that run's file
+        var clock = new Clock { Now = DateTimeOffset.Parse("2026-12-22T20:00:00Z", System.Globalization.CultureInfo.InvariantCulture) };
+        var files = new RunFiles(Path.Combine(_tmp, "runs"), clock);
+        string Start(string product, int issue, string role)
+        {
+            clock.Now += TimeSpan.FromSeconds(1);
+            return files.Start(product, issue, role, "m", 1, null);
+        }
+
+        Start("job-radar", 246, "reviewer");
+        var developer = Start("job-radar", 246, "developer");
+        Start("job-radar", 2460, "refiner");
+        Start("factory-self", 246, "refiner");
+        Start("job-radar-246", 7, "refiner");
+        var newest = new[] { Start("job-radar", 283, "plan_critic"), Start("job-radar", 291, "developer") };
+
+        Assert.Equal([developer, .. newest], files.Newest(2, [("job-radar", 246), ("job-radar", 291), ("job-radar", 999)]));
+        Assert.Equal(newest, files.Newest(2, []));
+    }
+
+    [Fact]
     public async Task Pis_output_reaches_the_file_line_by_line_and_the_run_still_gets_all_of_it()
     {
         var files = new RunFiles(Path.Combine(_tmp, "runs"));
