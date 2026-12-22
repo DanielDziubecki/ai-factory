@@ -177,7 +177,7 @@ public sealed class ModelsLimitsTests
         Assert.DoesNotContain("token", json, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("load", json, StringComparison.OrdinalIgnoreCase);
 
-        var js = File.ReadAllText(Path.Combine(Paths.Root, "src", "Factory.Cli", "ui", "app.js"));
+        var js = File.ReadAllText(Path.Combine(FactoryPaths.Discover(AppContext.BaseDirectory).Root, "src", "Factory.Cli", "ui", "app.js"));
         foreach (var gone in new[] { "fmtTokens", "token_share", "mean_tokens", "load_pct", "tokens7d" })
         {
             Assert.DoesNotContain(gone, js, StringComparison.Ordinal);
