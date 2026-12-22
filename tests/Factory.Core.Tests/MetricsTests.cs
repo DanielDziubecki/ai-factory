@@ -521,4 +521,61 @@ public sealed class MetricsTests
         Assert.Contains("crashed, failed or gave no valid output", text, StringComparison.Ordinal);
         Assert.Contains("    review asked for changes: 2 runs, $3.00, 1.0 h", text, StringComparison.Ordinal);
     }
+
+    // ADR-132, ADR-134: the share of runs whose first answer the schema rejected
+    private static JsonObject Rejected(double hoursAgo, int issue, string stage)
+    {
+        var e = E(hoursAgo, issue, stage, "done", run: true);
+        e["rejected"] = "/title: maxLength: Value should be at most 72 characters";
+        return e;
+    }
+
+    private static JsonObject OnCommit(JsonObject e, string sha)
+    {
+        e["factory_sha"] = sha;
+        return e;
+    }
+
+    [Fact]
+    public void Answers_the_schema_rejected_are_a_share_of_the_runs()
+    {
+        var events = new[] { E(1, 1, "refiner", "done", run: true), E(2, 2, "refiner", "done", run: true), Rejected(3, 3, "refiner"), Rejected(4, 4, "developer") };
+
+        var number = Metrics.Build(events, [("shop", "o/shop")], [], Now, 7)[0].Now.Numbers.Single(m => m.Key == "rejected_answers");
+
+        Assert.Equal("50%", number.Value);
+        Assert.Equal(4, number.Sample);
+    }
+
+    [Fact]
+    public void A_split_compares_the_time_since_a_commit_with_as_long_before_it()
+    {
+        var before = new string('a', 40);
+        var after = new string('b', 40);
+        var events = new[]
+        {
+            OnCommit(Rejected(15, 1, "refiner"), before),
+            OnCommit(Rejected(12, 2, "refiner"), before),
+            OnCommit(E(9, 3, "refiner", "done", run: true), after),
+            OnCommit(Rejected(5, 4, "refiner"), after),
+            OnCommit(E(2, 5, "refiner", "done", run: true), after),
+        };
+
+        var since = Metrics.FirstRunOn(events, "bbbbbbb");
+        var scope = Metrics.Build(events, [("shop", "o/shop")], [], Now, 7, since)[0];
+
+        Assert.Equal(Now.AddHours(-9), since);
+        Assert.Equal(Now.AddHours(-9), scope.Now.From);
+        Assert.Equal(Now.AddHours(-18), scope.Before.From);
+        Assert.Equal("33%", scope.Now.Numbers.Single(m => m.Key == "rejected_answers").Value);
+        Assert.Equal("100%", scope.Before.Numbers.Single(m => m.Key == "rejected_answers").Value);
+    }
+
+    [Fact]
+    public void A_commit_no_event_names_has_no_first_run()
+    {
+        Assert.Null(Metrics.FirstRunOn([E(1, 1, "refiner", "done", run: true)], "abcdef1"));
+        Assert.Throws<ArgumentException>(() => Metrics.FirstRunOn([], "abc"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Metrics.Build([], [("shop", "o/shop")], [], Now, 7, Now.AddHours(1)));
+    }
 }
