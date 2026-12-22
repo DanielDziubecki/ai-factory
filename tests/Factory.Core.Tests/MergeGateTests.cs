@@ -297,6 +297,20 @@ public sealed class MergeGateTests
     }
 
     [Fact]
+    public void The_hold_says_the_cause_and_leaves_the_list_of_files_to_the_details()
+    {
+        var d = Brakes(Facts(files: [new("design/issue-7/mockup/index.html", 100, 0, "ADDED"), new("src/Shop.Api/Auth/Login.cs", 3, 1, "MODIFIED")], diff: ""));
+
+        Assert.Equal("risk:high because of authentication/authorization (1 file)", d.Reason);
+        Assert.Contains("design/issue-7/mockup/index.html", d.Details, StringComparison.Ordinal);
+        Assert.Contains("src/Shop.Api/Auth/Login.cs", d.Details, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_risk_label_above_the_rules_is_the_cause() =>
+        Assert.Equal("risk:high because of the PR's risk label", Brakes(Facts(labels: ["risk:high"])).Reason);
+
+    [Fact]
     public void A_very_large_change_is_high()
     {
         var d = Brakes(Facts(files: [new("src/Shop.Api/Big.cs", 900, 0, "ADDED")]));
