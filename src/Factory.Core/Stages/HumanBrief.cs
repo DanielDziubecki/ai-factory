@@ -62,7 +62,12 @@ public static class HumanBrief
     /// and that this is the model's slip rather than a question for Daniel.
     /// </summary>
     public static string NoOutput(string role, string? error = null) =>
-        Clean(
+        error?.StartsWith(StageRunner.TimedOutError, StringComparison.Ordinal) == true
+        ? Clean(
+            $"The {Name(role)} {error}, so the work stopped. The ticket may be too big for one run: "
+            + "/answer with a narrower plan, or /answer run it again; /reject ends the ticket.",
+            Stored)
+        : Clean(
             (Cause(error) is { } cause
                 ? $"The {Name(role)}'s answer broke its format on every attempt ({cause}), so the work stopped. "
                 : $"The {Name(role)} ran but gave no answer the factory could use, so the work stopped. ")
