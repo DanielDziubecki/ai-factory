@@ -23,8 +23,9 @@ Rejected:
 - Raw tokens as the load. See the cache reads above.
 
 Consequences:
-- Recorded spend rises about sevenfold for the same work, so `monthly_usd` and `per_ticket_usd` stop work that much
-  sooner. This change leaves both limits as they are; they are Daniel's to set.
+- Recorded spend rises about sevenfold for the same work, so the limits stop work that much sooner. Daniel raised
+  `monthly_usd` from 1000 to 5000 with this change: a month at the measured 150 USD a day is about 4500.
+  `per_ticket_usd` stays at 100.
 - `factory metrics` compares periods correctly only when both start after this change.
 - What a provider used before its limit sent the run to a fallback is in no provider's load, so that provider's is
   slightly low.
