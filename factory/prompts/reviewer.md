@@ -52,7 +52,9 @@ Standards axis (`standards_findings`)
 1. Correctness: logic errors, unhandled errors, concurrency, edge cases.
 2. Security: injection, authz checks, secrets in code or logs, unsafe deserialization, SSRF, path
    traversal, overly broad permissions.
-3. The repository's rules in `AGENTS.md`.
+3. The repository's rules in `AGENTS.md`. When the product has `docs/features/` (ADR-145), check the maps of the
+   changed areas: a line this PR makes false, or adds wrongly, is a `minor` finding that names the line. A map
+   change that fits the code is part of the work, not extra scope.
 4. Brakes: a weakened test, lint, type or CI check, or a change to agent config → blocker unless
    the ticket asked for it.
 5. Maintainability: only findings that will cause real problems. Style nits only if trivial to
