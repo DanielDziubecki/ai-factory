@@ -28,3 +28,6 @@ Consequences: fewer review rounds on an MVP. Hypothetical security and data risk
 and a product leaving MVP (`STAGE` unset) judges them as before. The reviewer's key has a case for each
 side: #131's hard-link finding must be approved, and PR 27's credentials leaking through exporter
 diagnostics must still be sent back.
+
+Correction (2026-12-22, ADR-148): PR 27 leaked no credentials. What was left were tests that didn't check the
+exporter's own diagnostics for them, and an endpoint too long for a URI, so by this rule the case must be approved.
