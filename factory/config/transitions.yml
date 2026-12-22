@@ -53,6 +53,7 @@ transitions:
   - {from: in-review, to: needs-human, by: system,      on: not_mergeable}   # the merge gate: a conflict, or GitHub won't merge it
   - {from: in-review, to: in-dev,      by: system,      on: conflicts_with_main}   # the merge gate: an approved PR that conflicts is built again on main (ADR-099)
   - {from: in-review, to: needs-human, by: reviewer,    on: escalate}
+  - {from: in-review, to: needs-human, by: system,      on: injection_suspected}   # the injection gate, before the reviewer runs (ADR-138)
   - {from: in-review, to: ready-to-merge, by: system,   on: rounds_out}   # the last round found no blocker: held for Daniel's merge (attention:needs-human), findings in a follow-up (ADR-053)
 
   # merge and deploy (code decides these; Jev can only keep a merge for Daniel, ADR-035)
