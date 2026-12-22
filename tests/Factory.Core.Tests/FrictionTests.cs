@@ -938,7 +938,7 @@ public sealed class FrictionReportTests
     // ---- the numbers (ADR-084)
 
     private static JsonObject M(double hoursAgo, int issue, string stage, string outcome, bool run = false, string? to = null, string repo = "o/shop",
-        string? from = null)
+        string? from = null, string? error = null)
     {
         var e = new JsonObject
         {
@@ -963,6 +963,11 @@ public sealed class FrictionReportTests
         if (from is not null)
         {
             e["from_status"] = from;
+        }
+
+        if (error is not null)
+        {
+            e["error"] = error;
         }
 
         return e;
@@ -1048,6 +1053,61 @@ public sealed class FrictionReportTests
         Assert.Empty(Detectors.MetricLimits(events, limits, MetricNow - TimeSpan.FromDays(7), MetricNow - TimeSpan.FromDays(6)));   // nothing in that window
         Assert.DoesNotContain(Detectors.MetricLimits(events, new MetricLimitsConfig { MinSample = 4, LoopToYouAbove = 0.3 }, MetricNow - TimeSpan.FromDays(7), MetricNow),
             f => f.Fingerprint.StartsWith("metric:loop", StringComparison.Ordinal));   // rounds off, and too few issues for the share
+    }
+
+    private const string UsageLimit = "pi's provider stopped with error: Codex error: The usage limit has been reached";
+
+    [Fact]
+    public void Reviewer_runs_a_usage_limit_stopped_are_no_redone_runs_finding()
+    {
+        // ADR-133: four PRs reviewed once each, every review retried after the provider's usage limit
+        var events = Enumerable.Range(1, 4).SelectMany(i => new[]
+        {
+            M(30 - i, i, "developer", "done", run: true),
+            M(29.4 - i, i, "reviewer", Tick.FailedRun, run: true, error: UsageLimit),
+            M(29.3 - i, i, "reviewer", Tick.FailedRun, run: true, error: UsageLimit),
+            M(29.2 - i, i, "reviewer", Tick.FailedRun, run: true, error: UsageLimit),
+            M(29.1 - i, i, "reviewer", Tick.FailedRun, run: true, error: UsageLimit),
+            M(29 - i, i, "reviewer", "done", run: true),
+        }).ToList();   // on main: 4 of each PR's 6 runs redone, 67% of cost
+        var limits = new MetricLimitsConfig { MinSample = 3, RedoneCostAbove = 0.6 };
+        foreach (var e in events)
+        {
+            e["cost_usd"] = 1.0;
+        }
+
+        Assert.DoesNotContain(Detectors.MetricLimits(events, limits, MetricNow - TimeSpan.FromDays(7), MetricNow),
+            f => f.Fingerprint == "metric:reruns:o/shop");
+    }
+
+    [Fact]
+    public void A_redone_runs_finding_cites_no_run_a_usage_limit_stopped()
+    {
+        // two review rounds per PR above the limit, with a throttled review in between
+        var events = Enumerable.Range(1, 3).SelectMany(i => new[]
+        {
+            M(40 - i, i, "developer", "done", run: true),
+            M(39 - i, i, "reviewer", "done", run: true),
+            M(39 - i, i, "reviewer", "changes", to: "in-dev"),
+            M(38 - i, i, "developer", "done", run: true),
+            M(37 - i, i, "reviewer", Tick.FailedRun, run: true, error: UsageLimit),
+            M(36 - i, i, "reviewer", "done", run: true),
+            M(36 - i, i, "reviewer", "changes", to: "in-dev"),
+            M(35 - i, i, "developer", "done", run: true),
+            M(34 - i, i, "reviewer", "done", run: true),
+        }).ToList();
+        foreach (var e in events.Where(e => e["model"] is not null))
+        {
+            e["cost_usd"] = e["outcome"]!.ToString() == Tick.FailedRun ? 1.0 : 2.0;
+        }
+
+        var limits = new MetricLimitsConfig { MinSample = 3, RedoneCostAbove = 0.6 };
+        var reruns = Assert.Single(Detectors.MetricLimits(events, limits, MetricNow - TimeSpan.FromDays(7), MetricNow),
+            f => f.Fingerprint == "metric:reruns:o/shop");
+
+        var throttled = events.Where(e => e["error"] is not null).Select(e => e["id"]!.ToString()).ToHashSet();
+        Assert.Equal(12, reruns.Evidence.Count);   // per PR: the developer twice and the reviewer twice again
+        Assert.DoesNotContain(reruns.Evidence, x => throttled.Contains(x.Id));
     }
 
     [Fact]

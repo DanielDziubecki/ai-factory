@@ -9,7 +9,7 @@ public sealed class MetricsTests
     private static readonly DateTimeOffset Now = new(2026, 12, 18, 12, 0, 0, TimeSpan.Zero);
 
     private static JsonObject E(double hoursAgo, int issue, string stage, string outcome, double? cost = null, bool run = false,
-        string? to = null, long? ms = null, string repo = "o/shop", string? from = null)
+        string? to = null, long? ms = null, string repo = "o/shop", string? from = null, string? error = null)
     {
         var e = new JsonObject
         {
@@ -45,8 +45,15 @@ public sealed class MetricsTests
             e["duration_ms"] = ms;
         }
 
+        if (error is not null)
+        {
+            e["error"] = error;
+        }
+
         return e;
     }
+
+    private const string UsageLimit = "pi's provider stopped with error: Codex error: The usage limit has been reached";
 
     // issue 1: spec approved first time, review asked for changes once, merged; issue 2: escalated to Daniel, answered, still open
     private static readonly JsonObject[] Story =
@@ -133,6 +140,92 @@ public sealed class MetricsTests
         Assert.Equal(1, causes["a failed run"].Runs);   // the refiner after the crash
         Assert.Equal(3, causes.Count);
         Assert.Equal("review asked for changes", Metrics.Reruns(byIssue, _ => true)[0].Cause);   // the costliest first
+    }
+
+    private static Dictionary<string, List<JsonObject>> ByIssue(IEnumerable<JsonObject> events) =>
+        events.GroupBy(e => $"{e["repo"]}#{e["issue"]}").ToDictionary(g => g.Key, g => g.ToList());
+
+    [Fact]
+    public void A_run_a_usage_limit_stopped_is_no_redone_run_and_names_no_rerun()
+    {
+        // ADR-133: the throttled run is a pause; the run after it is still the review's round
+        var throttled = E(37, 1, "reviewer", Tick.FailedRun, cost: 0.5, run: true, ms: 600_000, error: UsageLimit);
+        JsonObject[] events =
+        [
+            E(40, 1, "reviewer", "done", cost: 1, run: true),
+            E(39, 1, "reviewer", "changes", to: "in-dev"),
+            throttled,
+            E(36, 1, "reviewer", "done", cost: 1, run: true),
+        ];
+
+        var causes = Metrics.Reruns(ByIssue(events), _ => true);
+        var against = Metrics.Against(events, "reruns", Now - TimeSpan.FromDays(7), Now);
+
+        Assert.Equal([new RerunCause("review asked for changes", 1, 1, 0)], causes);
+        Assert.DoesNotContain(throttled, against);
+        Assert.Single(against);
+    }
+
+    [Fact]
+    public void A_rerun_after_a_usage_limit_with_no_cause_before_it_is_other()
+    {
+        JsonObject[] events =
+        [
+            E(40, 1, "reviewer", "done", cost: 1, run: true),
+            E(38, 1, "reviewer", Tick.FailedRun, cost: 0.5, run: true, error: UsageLimit),
+            E(36, 1, "reviewer", "done", cost: 1, run: true),
+        ];
+
+        Assert.Equal([new RerunCause("other", 1, 1, 0)], Metrics.Reruns(ByIssue(events), _ => true));
+    }
+
+    [Fact]
+    public void The_first_run_after_a_usage_limit_on_a_new_stage_is_no_redone_run()
+    {
+        JsonObject[] events =
+        [
+            E(38, 1, "reviewer", Tick.FailedRun, cost: 0.5, run: true, error: UsageLimit),
+            E(36, 1, "reviewer", "done", cost: 1, run: true),
+        ];
+
+        Assert.Empty(Metrics.Reruns(ByIssue(events), _ => true));
+        Assert.Empty(Metrics.Against(events, "reruns", Now - TimeSpan.FromDays(7), Now));
+    }
+
+    [Fact]
+    public void A_rerun_after_a_failed_run_without_a_usage_limit_is_still_a_failed_run()
+    {
+        JsonObject[] events =
+        [
+            E(40, 1, "developer", "done", cost: 1, run: true),
+            E(38, 1, "developer", Tick.FailedRun, cost: 0.5, run: true, error: "no valid output after 3 attempts: missing title"),
+            E(36, 1, "developer", "done", cost: 1, run: true),
+        ];
+
+        var causes = Metrics.Reruns(ByIssue(events), _ => true).ToDictionary(c => c.Cause);
+
+        Assert.Equal(1, causes["other"].Runs);          // the failed run itself is redone
+        Assert.Equal(1, causes["a failed run"].Runs);   // and names the run after it
+    }
+
+    [Fact]
+    public void The_redone_runs_number_leaves_out_runs_a_usage_limit_stopped_but_failed_runs_keeps_them()
+    {
+        JsonObject[] events =
+        [
+            .. Story,
+            E(15, 1, "reviewer", Tick.FailedRun, cost: 1, run: true, error: UsageLimit),
+            E(14, 1, "reviewer", Tick.FailedRun, cost: 1, run: true, error: UsageLimit),
+        ];
+
+        var n = Numbers(events);
+
+        Assert.StartsWith("45% of runs, 38% of cost", n["reruns"].Value, StringComparison.Ordinal);   // as Story alone
+        Assert.Equal(Numbers(Story)["reruns"].Share, n["reruns"].Share);
+        Assert.Equal(11, n["reruns"].Sample);
+        Assert.Contains("usage or rate limit", n["reruns"].Definition, StringComparison.Ordinal);
+        Assert.Equal("23%", n["failed_runs"].Value);   // the crash and both throttled runs, of 13
+        Assert.Equal(13, n["failed_runs"].Sample);
     }
 
     private static JsonObject WithTokens(JsonObject e, long tokensIn, long tokensOut)

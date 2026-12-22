@@ -151,11 +151,12 @@ public static class Metrics
         // 2. why stages ran again
         var reruns = Reruns(byIssue, In);
         var runs = events.Where(e => In(e) && IsRun(e)).ToList();
+        var counted = runs.Where(e => !Tick.IsThrottled(e)).ToList();   // a usage or rate limit is a pause, not a run (ADR-133)
         var again = reruns.Sum(r => r.Runs);
         var againCost = reruns.Sum(r => r.CostUsd);
-        var allCost = runs.Sum(Cost);
-        numbers.Add(new("reruns", "Runs that were redone", $"{Percent(again, runs.Count)} of runs, {Percent(againCost, allCost)} of cost",
-            runs.Count, "Runs of a stage on an issue after its first run of that stage, and their share of the window's cost; the causes are below.", Share(againCost, allCost)));
+        var allCost = counted.Sum(Cost);
+        numbers.Add(new("reruns", "Runs that were redone", $"{Percent(again, counted.Count)} of runs, {Percent(againCost, allCost)} of cost",
+            counted.Count, "Runs of a stage on an issue after its first run of that stage, and their share of the window's cost; runs a usage or rate limit stopped are not counted. The causes are below.", Share(againCost, allCost)));
 
         // 3. cost and time per ticket that merged in the window
         var merged = Merged(byIssue, In);
@@ -267,7 +268,11 @@ public static class Metrics
             .OrderByDescending(c => c.CostUsd).ThenByDescending(c => c.Runs).ThenBy(c => c.Cause, StringComparer.Ordinal)];
     }
 
-    /// <summary>Every redone run, each issue's events in time order, with what came right before it.</summary>
+    /// <summary>
+    /// Every redone run, each issue's events in time order, with what came right before it. A run a usage
+    /// or rate limit stopped (<see cref="Tick.IsThrottled"/>) is skipped (ADR-133): it is no run of its
+    /// stage, no redone run and no cause.
+    /// </summary>
     private static IEnumerable<(JsonObject Run, string Cause)> Redone(IEnumerable<List<JsonObject>> issues)
     {
         foreach (var list in issues)
@@ -278,6 +283,11 @@ public static class Metrics
             {
                 if (IsRun(e))
                 {
+                    if (Tick.IsThrottled(e))
+                    {
+                        continue;
+                    }
+
                     if (!seen.Add(e["stage"]?.ToString() ?? ""))
                     {
                         yield return (e, last ?? "other");
