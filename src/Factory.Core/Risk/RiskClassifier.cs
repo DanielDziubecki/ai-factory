@@ -1,6 +1,13 @@
 namespace Factory.Core.Risk;
 
-public sealed record RiskResult(RiskTier Tier, IReadOnlyList<string> Reasons, int Files, int ChangedLines);
+public sealed record RiskResult(RiskTier Tier, IReadOnlyList<string> Reasons, int Files, int ChangedLines)
+{
+    /// <summary>
+    /// What gave the change its tier, for a person (ADR-140): only the reasons at <see cref="Tier"/>, each rule once
+    /// with how many files it matched, and never a path. <see cref="Reasons"/> lists every file.
+    /// </summary>
+    public IReadOnlyList<string> Causes { get; init; } = [];
+}
 
 /// <summary>
 /// Deterministic risk classification (ADR-003).
@@ -20,10 +27,12 @@ public static class RiskClassifier
 
         var tier = RiskTier.Low;
         var reasons = new List<string>();
+        var causes = new List<(RiskTier Tier, string Text, bool PerFile)>();
         var changedLines = changes.Sum(c => c.ChangedLines);
 
-        void Raise(RiskTier t, string reason)
+        void Raise(RiskTier t, string reason, string? rule = null)
         {
+            causes.Add((t, rule ?? reason, rule is not null));
             tier = RiskTierExtensions.Max(tier, t);
             if (t > RiskTier.Low)
             {
@@ -45,11 +54,11 @@ public static class RiskClassifier
 
             if (top is null)
             {
-                Raise(rules.DefaultTier, $"{change.Path} (no rule matched, default)");
+                Raise(rules.DefaultTier, $"{change.Path} (no rule matched, default)", "files no risk rule covers");
             }
             else
             {
-                Raise(top.Tier, $"{change.Path} ({top.Reason ?? top.Glob})");
+                Raise(top.Tier, $"{change.Path} ({top.Reason ?? top.Glob})", top.Reason ?? top.Glob);
             }
         }
 
@@ -81,6 +90,10 @@ public static class RiskClassifier
             reasons.Add("low: only low-risk files, small change");
         }
 
-        return new RiskResult(tier, reasons, changes.Count, changedLines);
+        return new RiskResult(tier, reasons, changes.Count, changedLines)
+        {
+            Causes = tier == RiskTier.Low ? [] : [.. causes.Where(c => c.Tier == tier).GroupBy(c => (c.Text, c.PerFile))
+                .Select(g => g.Key.PerFile ? $"{g.Key.Text} ({g.Count()} file{(g.Count() == 1 ? "" : "s")})" : g.Key.Text)],
+        };
     }
 }
