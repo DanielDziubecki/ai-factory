@@ -35,6 +35,11 @@ public static class StageEvalCommand
         var product = ProductRegistration.Load(paths, Program.Require(o, "product"));
         var role = Program.Require(o, "role");
         var (roleConfig, _, model) = models.Resolve(role);
+        if (o.TryGetValue("thinking", out var level))
+        {
+            roleConfig.Thinking = level;   // ADR-142: measured on the key before models.yml gets it
+        }
+
         if (roleConfig.Tools is { } set && !models.Tools[set].All(RoleConfig.ReadOnlyTools.Contains))
         {
             throw new ArgumentException($"the {role} has tools that write ({set}); a stage's answer key only runs roles that read");
@@ -54,7 +59,7 @@ public static class StageEvalCommand
         var events = new EventLog(log).For(EventLog.NewJobId(), EventLog.ByHuman);
         var stages = new StageRunner(paths, models, budgets, new SchemaValidator(paths.Schemas), new IncusAgentRunner(), events);
         var checkout = new EvalCheckout(new IncusSandbox());
-        Console.WriteLine($"{cases.Count} {role} case(s) × {k} run(s), {model}, events in {log}");
+        Console.WriteLine($"{cases.Count} {role} case(s) × {k} run(s), {model}, thinking {roleConfig.Thinking ?? "default"}, events in {log}");
 
         var results = new List<StageEvalResult>();
         foreach (var c in cases)

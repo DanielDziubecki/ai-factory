@@ -166,7 +166,7 @@ internal sealed class UiChat
         var world = new GitHubChatWorld(_product, _gh, _login, _rules, events, _plans,
             new InjectionGate(new OpenRouterJev(_http, attention, openRouterKey), attention), new IncusSandbox(), _waitText);
         var chatRole = new ChatRole(_product.Sandbox, _models.Harness, provider, model, role.Tools is { } set ? _models.Tools[set] : [], _budgets.Timeout(role.Budget),
-            await File.ReadAllTextAsync(Path.Combine(_paths.Prompts, role.Prompt), _stopping), _schemas.Text(role.Schema!), _budgets);
+            await File.ReadAllTextAsync(Path.Combine(_paths.Prompts, role.Prompt), _stopping), _schemas.Text(role.Schema!), _budgets, role.Thinking);
         try
         {
             await new ChatTurn(chatRole, world, new IncusAgentRunner(), _store, events, _schemas).RunAsync(_product.MainRepo, issue, message, live, _stopping);

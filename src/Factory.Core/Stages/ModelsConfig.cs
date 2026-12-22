@@ -53,6 +53,11 @@ public sealed class ModelsConfig
                 throw new FormatException($"models.yml: role {name} uses tool set '{set}', which isn't in `tools`");
             }
 
+            if (role.Thinking is { } level && !RoleConfig.ThinkingLevels.Contains(level))
+            {
+                throw new FormatException($"models.yml: role {name} has unknown thinking '{level}' ({string.Join(", ", RoleConfig.ThinkingLevels)})");
+            }
+
             SkillLibrary.Check(name, role.Skills, skillsDir);
 
             if (!RoleConfig.Inputs.Contains(role.Input))
@@ -273,6 +278,9 @@ public sealed class HarnessConfig
 
     /// <summary>Ignores the trust-gated project files of the checkout (its `.pi/`), for a role with `mcp:` (ADR-063).</summary>
     public string NoApproveFlag { get; init; } = "--no-approve";
+
+    /// <summary>Sets the model's thinking level, for a role with `thinking:` (ADR-142).</summary>
+    public string ThinkingFlag { get; init; } = "--thinking";
 }
 
 public sealed class ProviderConfig
@@ -324,6 +332,16 @@ public sealed class RoleConfig
     /// fallback provider's own model.
     /// </summary>
     public string? Model { get; init; }
+
+    /// <summary>
+    /// How much the role's model thinks: one of <see cref="ThinkingLevels"/>, passed as `--thinking` (ADR-142);
+    /// null: Pi's own default. It holds on whichever provider the run ends up.
+    /// </summary>
+    public string? Thinking { get; set; }
+
+    /// <summary>The levels Pi's `--thinking` takes (Pi 1.10.0 `--help`).</summary>
+    public static readonly IReadOnlyList<string> ThinkingLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
     public string Prompt { get; init; } = "";
     public string? Schema { get; init; }
     public string Budget { get; init; } = "";

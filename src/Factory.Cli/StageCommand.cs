@@ -167,7 +167,7 @@ public static class StageCommand
 
             var skills = SkillLibrary.For(paths.Skills, roleConfig, issueLabels);
             var prompt = PromptBuilder.Build(common, rolePrompt, roleConfig.Schema is null ? null : schemas.Text(roleConfig.Schema), inputs, skills: skills);
-            var args = PiArguments.For(models.Harness, provider, model, roleConfig.Tools is { } set ? models.Tools[set] : null, "<prompt>", models.McpToolsOf(roleConfig));
+            var args = PiArguments.For(models.Harness, provider, model, roleConfig.Tools is { } set ? models.Tools[set] : null, "<prompt>", models.McpToolsOf(roleConfig), roleConfig.Thinking);
             var where = designs ? $"\nworktree: {DesignFiles.Work(product, issue).Worktree} on {DesignFiles.Work(product, issue).Branch}, from main; the design in {DesignFiles.Dir(issue)}/"
                 : develops ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} on {Workspace.For(product, issue, issueTitle).Branch}"
                 : pr is not null ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} at {pr.Url} head {pr.HeadSha}"
