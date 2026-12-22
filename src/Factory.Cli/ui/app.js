@@ -1430,6 +1430,9 @@ function renderModels() {
   const v = modelsView;
   // ADR-152: a provider that said when its limit resets; the date in the reader's own time zone
   const until = (p) => new Date(p.limit_resets_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  // the card has room for the day, or for the time when it is within a day
+  const untilShort = (p) => new Date(p.limit_resets_at).toLocaleString("en-GB", new Date(p.limit_resets_at) - new Date(v.now) < 864e5
+    ? { hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short" });
   const out = (p) => p.limit_hit_recently || p.limit_resets_at;
   const hit = v.providers.filter(out).map((p) => p.limit_resets_at ? `${p.name} until ${until(p)}` : p.name);
   $("models-sum").textContent = hit.length ? `at the limit: ${hit.join(", ")}` : `${v.providers.length} providers · no limit hit in the last 5 hours`;
@@ -1458,7 +1461,7 @@ function renderModels() {
       el("div", { class: "ml-head" },
         el("div", {}, el("strong", { class: "ml-name" }, p.name), el("div", { class: "muted small" }, `${p.model || "its default"} · share ${fmtNum(p.share)}`)),
         p.limit_resets_at
-          ? el("span", { class: "pill blocked", title: "The provider said when its limit resets. Until then the factory asks every other provider first, and this one once a day." }, `limit until ${until(p)}`)
+          ? el("span", { class: "pill blocked", title: "The provider said when its limit resets. Until then the factory asks every other provider first, and this one once a day." }, `limit until ${untilShort(p)}`)
           : p.limit_hit_recently
           ? el("span", { class: "pill blocked", title: "The provider answered with its usage or rate limit; the factory pauses it and uses a fallback." }, `limit · ${ago(p.last_limit_hit, v.now)} ago`)
           : el("span", { class: "pill idle" }, "ok")),

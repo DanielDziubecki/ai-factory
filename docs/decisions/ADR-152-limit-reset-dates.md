@@ -12,7 +12,7 @@ Decision:
 - Until the reset, that provider comes last in a role's pool and among the fallbacks. It is never left out.
 - One day after its last refusal it takes its usual place again for one run, in case Daniel raised the plan. An answer ends the wait.
 - The text is untrusted: only a "reset at" date in UTC counts, still ahead and at most 35 days away.
-- The panel shows "limit until 20 Jan, 17:00" in the reader's time zone.
+- The panel's card shows "limit until 20 Jan", and the box's heading the time too, in the reader's time zone.
 
 Consequences:
 - A role whose other providers are at their limits still ends on the one with the known reset, as before.
