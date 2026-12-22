@@ -4,7 +4,7 @@ using Factory.Core.Stages;
 
 namespace Factory.Core.Tests;
 
-// ADR-133: a later review round reads what changed since the last review; after changes asked on two commits, it looks for their cause.
+// ADR-135: a later review round reads what changed since the last review; after changes asked on two commits, it looks for their cause.
 public sealed class ReviewRoundsTests
 {
     private const string Factory = "factory-bot";
