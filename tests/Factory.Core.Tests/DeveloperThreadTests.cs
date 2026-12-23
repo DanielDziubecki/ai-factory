@@ -57,7 +57,7 @@ public sealed class DeveloperThreadTests
     [Fact]
     public void Daniels_rebuild_guidance_is_read_and_a_strangers_rebuild_is_not()
     {
-        // ADR-157: /rebuild may carry guidance for the developer, as /answer does
+        // ADR-158: /rebuild may carry guidance for the developer, as /answer does
         var snapshot = Issue(
             (Factory, Spec("the only round")),
             (Daniel, "/rebuild reuse UsageKinds.All"),
