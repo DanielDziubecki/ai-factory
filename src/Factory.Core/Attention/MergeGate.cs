@@ -239,7 +239,8 @@ public static class MergeGate
     /// <summary>
     /// ADR-099: a PR that conflicts with main goes back to the developer, whose next round starts from today's main,
     /// instead of to Daniel. In review only once the review approved this head (before that the loop is the reviewer's),
-    /// and at most <see cref="ConflictRebuilds"/> times since Daniel last decided; after that the conflict waits for him.
+    /// and at most <see cref="ConflictRebuilds"/> times since Daniel last decided (he answered, or sent it back with
+    /// /rebuild, which starts the count again: ADR-157); after that the conflict waits for him.
     /// </summary>
     public static GateDecision? Rebuild(string status, PrFacts pr, ReviewApproval? approval, int rebuilds)
     {
