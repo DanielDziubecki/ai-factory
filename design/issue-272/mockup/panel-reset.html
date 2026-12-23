@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>factory · all products · ETA with a limit reset</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<header class="top">
+  <span class="brand"><span class="mark" aria-hidden="true"></span>factory</span>
+  <span class="pill">working</span>
+  <span class="scope" aria-label="Product filter">all products ▾</span>
+</header>
+<main>
+  <section class="status" aria-labelledby="hl">
+    <div class="kicker">factory status</div>
+    <h1 class="headline" id="hl">Working: 3 agents on 2 products</h1>
+    <dl class="stats">
+      <div class="eta warn" tabindex="0" title="11 tickets in the automated queue; excludes 3 waiting for you; n=9 merged tickets across all products, last 30 days. anthropic limit resets in 2h 40m; throughput may be slower until then.">
+        <dt>ETA open tickets · likely–cautious</dt>
+        <dd aria-label="Estimated 11.5 to 18.0 hours"><span class="p50">11.5</span><span class="p75">–18.0</span><span class="unit">h</span></dd>
+        <dd class="strip w-62" aria-hidden="true"><i class="to75"></i><i class="to50"></i></dd>
+        <dd class="why"><span>11 tickets</span><span class="you">excludes 3 waiting for you</span><span>n=9, cross-product</span></dd>
+        <dd class="reset" role="note"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="M8 4.5V8l2.4 1.6"/></svg>anthropic limit resets in 2h 40m; it may run slower until then</dd>
+      </div>
+      <div><dt>runs today</dt><dd>97/120</dd></div>
+      <div><dt>running</dt><dd>3/3</dd></div>
+      <div><dt>spent today</dt><dd>$9.62</dd></div>
+      <div><dt>this month of $300</dt><dd>$214.05</dd></div>
+      <div><dt>tick</dt><dd>40s ago</dd></div>
+      <div><dt>GitHub read</dt><dd>1m ago</dd></div>
+    </dl>
+  </section>
+  <section class="sec" aria-labelledby="you-h">
+    <h2 id="you-h">Waits for you <span class="count hot">3</span></h2>
+  </section>
+</main>
+</body>
+</html>
