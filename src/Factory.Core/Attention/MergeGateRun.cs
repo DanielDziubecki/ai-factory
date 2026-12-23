@@ -149,7 +149,7 @@ public sealed class MergeGateRun(IGh gh, IJev jev, AttentionConfig attention, Ri
         var decision = brakes;
         if (brakes.Kind == GateKind.AskJev)
         {
-            var (verdict, reason) = await MergeGate.AskAsync(jev, attention, MergeGate.State(pr, riskResult, MergeGate.ShortSha(approval!.HeadSha)), cancellationToken);
+            var (verdict, reason) = await MergeGate.AskAsync(jev, attention, MergeGate.Parts(pr, riskResult, MergeGate.ShortSha(approval!.HeadSha), attention.Jev.MaxStateChars), cancellationToken);
             if (verdict is null)
             {
                 steps.Add(new(issue, pr.Number, GateKind.Wait, $"Jev couldn't be asked: {reason}"));

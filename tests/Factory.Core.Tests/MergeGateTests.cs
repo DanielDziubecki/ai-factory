@@ -463,12 +463,38 @@ public sealed class MergeGateTests
     }
 
     [Fact]
-    public void A_diff_Jev_cant_read_whole_holds()
+    public void A_diff_longer_than_5_parts_holds_unread()
+    {
+        var jev = new FakeJev(_ => Answers());
+        var pr = Facts(diff: new string('x', Config.Jev.MaxStateChars * InjectionGate.MaxParts));
+
+        var d = Brakes(pr);
+
+        Assert.Equal(GateKind.Hold, d.Kind);
+        Assert.Equal("attention", d.On);
+        Assert.Contains($"the diff is {Config.Jev.MaxStateChars * InjectionGate.MaxParts:D} characters", d.Reason, StringComparison.Ordinal);
+        Assert.Contains($"5 parts of {Config.Jev.MaxStateChars:D}", d.Reason, StringComparison.Ordinal);
+        Assert.Equal(0, jev.Calls);
+    }
+
+    [Fact]
+    public void A_pr_whose_own_text_leaves_too_little_room_for_the_diff_holds_unread()
+    {
+        var pr = Facts(diff: new string('x', 20_000)) with { Body = new string('b', Config.Jev.MaxStateChars - 4000) };
+
+        var d = Brakes(pr);
+
+        Assert.Equal(GateKind.Hold, d.Kind);
+        Assert.Contains("too little room", d.Reason, StringComparison.Ordinal);
+        Assert.Contains("read the diff in parts", d.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_diff_over_max_diff_chars_that_fits_in_parts_asks_Jev()
     {
         var d = Brakes(Facts(diff: new string('x', Config.Jev.MaxDiffChars + 1)));
 
-        Assert.Equal(GateKind.Hold, d.Kind);
-        Assert.Contains("didn't read whole", d.Reason, StringComparison.Ordinal);
+        Assert.Equal(GateKind.AskJev, d.Kind);
     }
 
     [Fact]
@@ -593,6 +619,196 @@ public sealed class MergeGateTests
         Assert.True(verdict!.Merge);
         Assert.Equal("the state", jev.LastState);
         Assert.Equal(["attention", "weakens_brake"], jev.LastQuestions!.Keys.Order(StringComparer.Ordinal));
+    }
+
+    // --- long PRs in parts (ADR-156) ---
+
+    private static JevParts PartsOf(PrFacts pr) => MergeGate.Parts(pr, MergeGate.Risk(pr, Rules), "cccccccccccc", Config.Jev.MaxStateChars);
+
+    /// <summary>A diff of numbered lines, so every slice is distinct text.</summary>
+    private static string LongDiff(int length)
+    {
+        var sb = new System.Text.StringBuilder("diff --git a/src/Shop.Api/Big.cs b/src/Shop.Api/Big.cs\n");
+        for (var i = 0; sb.Length < length; i++)
+        {
+            sb.Append("+line ").Append(i).Append('\n');
+        }
+
+        return sb.ToString()[..length];
+    }
+
+    private static PrFacts LongPr(int diffLength) => Facts(
+        files: [new("src/Shop.Api/Big.cs", 9000, 0, "ADDED"), new("docs/notes.md", 3, 1, "MODIFIED")],
+        diff: LongDiff(diffLength)) with
+    { Body = "Closes #7 with a long change" };
+
+    [Fact]
+    public async Task A_pr_that_fits_is_one_part_equal_to_its_state_and_one_call()
+    {
+        var pr = Facts();
+        var parts = PartsOf(pr);
+        var jev = new FakeJev(_ => Answers());
+
+        var (verdict, reason) = await MergeGate.AskAsync(jev, Config, parts, CancellationToken.None);
+
+        Assert.Null(parts.Failure);
+        Assert.Equal(MergeGate.State(pr, MergeGate.Risk(pr, Rules), "cccccccccccc"), Assert.Single(parts.Parts));
+        Assert.Equal(1, jev.Calls);
+        Assert.Equal(["attention", "weakens_brake"], jev.LastQuestions!.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(MergeGate.Judge(Answers(), "typesafe/jev-1.14-20261014", Config.Thresholds), verdict);
+        Assert.DoesNotContain("part", reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_long_pr_is_cut_in_overlapping_parts_that_each_repeat_the_facts()
+    {
+        var pr = LongPr(300_000);
+
+        var risk = MergeGate.Risk(pr, Rules);
+
+        var parts = PartsOf(pr).Parts;
+
+        Assert.InRange(parts.Count, 2, InjectionGate.MaxParts);
+        var slices = new List<string>();
+        for (var i = 0; i < parts.Count; i++)
+        {
+            var part = parts[i];
+            Assert.True(part.Length <= Config.Jev.MaxStateChars);
+            Assert.Contains($"risk tier (deterministic): {risk.Tier.ToLabel()}", part, StringComparison.Ordinal);
+            Assert.All(risk.Reasons, r => Assert.Contains(r, part, StringComparison.Ordinal));
+            Assert.Contains("checks: all passed (check, secrets)", part, StringComparison.Ordinal);
+            Assert.Contains("review: approved by a reviewer agent on another model than the author's, at cccccccccccc", part, StringComparison.Ordinal);
+            Assert.Contains("files (+added -deleted):", part, StringComparison.Ordinal);
+            Assert.Contains("  src/Shop.Api/Big.cs +9000 -0", part, StringComparison.Ordinal);
+            Assert.Contains("  docs/notes.md +3 -1", part, StringComparison.Ordinal);
+            Assert.Contains("title (untrusted): Add the health endpoint", part, StringComparison.Ordinal);
+            Assert.Contains("PR description (untrusted):", part, StringComparison.Ordinal);
+            Assert.Contains("Closes #7 with a long change", part, StringComparison.Ordinal);
+            var marker = $"part {i + 1} of {parts.Count} of the diff";
+            Assert.Contains(marker, part, StringComparison.Ordinal);
+            var body = part[(part.IndexOf('\n', part.IndexOf(marker, StringComparison.Ordinal)) + 1)..];
+            slices.Add(body);
+            if (i > 0)
+            {
+                Assert.StartsWith(slices[i - 1][^InjectionGate.PartOverlap..], body, StringComparison.Ordinal);
+            }
+        }
+
+        Assert.Equal(pr.Diff, slices[0] + string.Concat(slices.Skip(1).Select(x => x[InjectionGate.PartOverlap..])));
+    }
+
+    [Fact]
+    public void Text_cut_at_a_part_boundary_is_whole_in_one_part()
+    {
+        const string Marker = "DO-NOT-MERGE-MARKER";
+        var plain = LongPr(300_000);
+        var first = PartsOf(plain).Parts[0];
+        var sliceLength = first.Length - (first.IndexOf('\n', first.IndexOf("part 1 of 2 of the diff", StringComparison.Ordinal)) + 1);
+        var at = sliceLength - (Marker.Length / 2);   // the marker straddles the end of the first slice
+        var pr = plain with { Diff = plain.Diff[..at] + Marker + plain.Diff[(at + Marker.Length)..] };
+
+        var parts = PartsOf(pr).Parts;
+
+        Assert.DoesNotContain(Marker, parts[0], StringComparison.Ordinal);
+        Assert.Contains(parts, p => p.Contains(Marker, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(0, "needs_human")]
+    [InlineData(1, "weakens")]
+    [InlineData(2, "refused")]
+    [InlineData(1, "missing")]
+    [InlineData(2, "unsure")]
+    public async Task One_part_that_needs_Daniel_stops_the_reading_and_holds(int failing, string how)
+    {
+        var pr = LongPr(500_000);
+        var parts = PartsOf(pr);
+        Assert.Equal(3, parts.Parts.Count);
+        var marker = $"part {failing + 1} of 3 of the diff";
+        var bad = how switch
+        {
+            "needs_human" => Answers("needs_human"),
+            "weakens" => Answers(weakens: 0.4),
+            "refused" => new Dictionary<string, JevAnswer>(Answers()) { ["attention"] = new("refusal", null, null, new Dictionary<string, double>(), null) },
+            "missing" => Answers(weakens: null),
+            _ => Answers(pHuman: 0.5, pNo: 0.4),
+        };
+        var jev = new FakeJev(state => state.Contains(marker, StringComparison.Ordinal) ? bad : Answers());
+
+        var (verdict, reason) = await MergeGate.AskAsync(jev, Config, parts, CancellationToken.None);
+
+        Assert.False(verdict!.Merge);
+        Assert.Equal("needs_human", verdict.Label);
+        var judged = MergeGate.Judge(bad, "typesafe/jev-1.14-20261014", Config.Thresholds);
+        Assert.Equal($"part {failing + 1} of 3: {judged.Reason}", reason);
+        Assert.Equal(reason, verdict.Reason);
+        Assert.Equal(failing + 1, jev.Calls);
+    }
+
+    [Fact]
+    public async Task Jev_unreachable_on_a_later_part_decides_nothing()
+    {
+        var parts = PartsOf(LongPr(500_000));
+        var calls = 0;
+        var jev = new FakeJev(_ => ++calls == 2 ? throw new JevUnavailableException("Jev didn't answer within 10 s") : Answers());
+
+        var (verdict, reason) = await MergeGate.AskAsync(jev, Config, parts, CancellationToken.None);
+
+        Assert.Null(verdict);
+        Assert.Equal("Jev didn't answer within 10 s", reason);
+        Assert.Equal(2, jev.Calls);
+    }
+
+    [Fact]
+    public async Task Every_part_passing_merges_with_the_worst_parts_numbers()
+    {
+        var parts = PartsOf(LongPr(300_000));
+        Assert.Equal(2, parts.Parts.Count);
+        var jev = new FakeJev(state => state.Contains("part 1 of 2 of the diff", StringComparison.Ordinal)
+            ? Answers("no_attention", pHuman: 0.02, weakens: 0.05)
+            : Answers("fyi", pNo: 0.6, pHuman: 0.10, weakens: 0.01));
+
+        var (verdict, reason) = await MergeGate.AskAsync(jev, Config, parts, CancellationToken.None);
+
+        Assert.True(verdict!.Merge);
+        Assert.Equal("fyi", verdict.Label);
+        Assert.Equal("fyi", verdict.Record!.Label);
+        Assert.Equal("fyi", verdict.Record.Choice);
+        Assert.Equal(0.10, verdict.Record.PNeedsHuman);
+        Assert.Equal(0.05, verdict.Record.WeakensBrake);
+        Assert.StartsWith("read in 2 parts; ", reason, StringComparison.Ordinal);
+        Assert.Contains("p(needs_human)=0.10", reason, StringComparison.Ordinal);
+        Assert.Equal(2, jev.Calls);
+    }
+
+    [Fact]
+    public async Task Every_part_answering_no_attention_merges_as_no_attention()
+    {
+        var parts = PartsOf(LongPr(300_000));
+        var jev = new FakeJev(state => state.Contains("part 1 of 2 of the diff", StringComparison.Ordinal)
+            ? Answers("no_attention", pHuman: 0.03, weakens: 0.01)
+            : Answers("no_attention", pHuman: 0.01, weakens: 0.02));
+
+        var (verdict, _) = await MergeGate.AskAsync(jev, Config, parts, CancellationToken.None);
+
+        Assert.True(verdict!.Merge);
+        Assert.Equal("no_attention", verdict.Label);
+        Assert.Equal("no_attention", verdict.Record!.Label);
+        Assert.Equal(0.03, verdict.Record.PNeedsHuman);
+        Assert.Equal(0.02, verdict.Record.WeakensBrake);
+    }
+
+    [Fact]
+    public async Task Parts_that_cant_be_built_are_held_without_a_call()
+    {
+        var parts = PartsOf(Facts(diff: new string('x', Config.Jev.MaxStateChars * InjectionGate.MaxParts)));
+        var jev = new FakeJev(_ => Answers());
+
+        var (verdict, _) = await MergeGate.AskAsync(jev, Config, parts, CancellationToken.None);
+
+        Assert.Empty(parts.Parts);
+        Assert.False(verdict!.Merge);
+        Assert.Equal(0, jev.Calls);
     }
 
     // --- the event log ---
@@ -814,7 +1030,7 @@ public sealed class MergeGateRunTests : IDisposable
     private const string Diff = "diff --git a/src/Shop.Api/Health/HealthEndpoint.cs b/src/Shop.Api/Health/HealthEndpoint.cs\n--- a/src/Shop.Api/Health/HealthEndpoint.cs\n+++ b/src/Shop.Api/Health/HealthEndpoint.cs\n@@ -1 +1 @@\n-a\n+b\n";
 
     /// <summary>gh for issue 7 with PR 12 at Head; answers reads, records every call, can refuse the merge.</summary>
-    private sealed class Gh(string view = GreenView, bool refuseMerge = false, string checkRuns = """{"check_runs":[]}""", bool refuseComment = false) : IGh
+    private sealed class Gh(string view = GreenView, bool refuseMerge = false, string checkRuns = """{"check_runs":[]}""", bool refuseComment = false, string diff = Diff) : IGh
     {
         public List<(IReadOnlyList<string> Args, string? Stdin)> Calls { get; } = [];
 
@@ -828,7 +1044,7 @@ public sealed class MergeGateRunTests : IDisposable
                 ("pr", "list") => (0, "[" + PullRequestTests.Pr(head: Head) + "]", ""),
                 ("pr", "view") when args.Contains(PrFacts.ViewFields) => (0, view, ""),
                 ("pr", "view") => (0, PullRequestTests.Pr(head: Head), ""),
-                ("pr", "diff") => (0, Diff, ""),
+                ("pr", "diff") => (0, diff, ""),
                 ("api", _) => (0, checkRuns, ""),
                 ("run", "view") => (0, "check\tRun make check\tAssert.Single() Failure", ""),
                 ("issue", "comment") when refuseComment => (1, "", "HTTP 502"),
@@ -1086,6 +1302,46 @@ public sealed class MergeGateRunTests : IDisposable
 
         Assert.Equal(GateKind.Wait, steps.Single().Kind);
         Assert.Empty(gh.Writes);
+    }
+
+    private static string LongDiff(int length) =>
+        (Diff + string.Concat(Enumerable.Range(0, length / 8).Select(i => $"+l{i % 100000:D5}\n")))[..length];
+
+    [Fact]
+    public async Task A_long_pr_is_read_in_parts_and_merged_with_the_worst_parts_record()
+    {
+        // ADR-156
+        Approve();
+        var gh = new Gh(diff: LongDiff(300_000));
+        var jev = new MergeGateTests.FakeJev(_ => MergeGateTests.Answers());
+
+        var steps = await Gate(gh, jev).RunAsync(Repo, Issue("ready-to-merge"), apply: true, CancellationToken.None);
+
+        Assert.Equal(GateKind.Merge, steps.Single().Kind);
+        Assert.StartsWith("read in 2 parts; ", steps.Single().Reason, StringComparison.Ordinal);
+        Assert.Contains(gh.Writes, w => w.SequenceEqual(["pr", "merge", "12", "--repo", Repo, "--squash", "--match-head-commit", Head]));
+        var merged = Logged().Single();
+        Assert.Equal("auto_merge", merged["outcome"]!.ToString());
+        Assert.Equal("no_attention", merged["jev"]!["label"]!.ToString());
+        Assert.Equal(2, jev.Calls);
+        Assert.Empty(new SchemaValidator(MergeGateTests.Paths.Schemas).Validate("event.schema.json", merged));
+    }
+
+    [Fact]
+    public async Task Jev_unreachable_on_a_later_part_of_a_long_pr_moves_nothing()
+    {
+        Approve();
+        var gh = new Gh(diff: LongDiff(300_000));
+        var calls = 0;
+        var jev = new MergeGateTests.FakeJev(_ => ++calls == 2 ? throw new JevUnavailableException("HTTP 503") : MergeGateTests.Answers());
+
+        var steps = await Gate(gh, jev).RunAsync(Repo, Issue("ready-to-merge"), apply: true, CancellationToken.None);
+
+        Assert.Equal(GateKind.Wait, steps.Single().Kind);
+        Assert.Contains("HTTP 503", steps.Single().Reason, StringComparison.Ordinal);
+        Assert.Equal(2, jev.Calls);
+        Assert.Empty(gh.Writes);
+        Assert.Empty(Logged());
     }
 
     [Fact]
