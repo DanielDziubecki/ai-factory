@@ -99,6 +99,18 @@ public sealed class SpecToolsConfigTests
     }
 
     [Fact]
+    public void The_spec_critic_never_lets_a_sibling_on_the_same_schema_pass_as_minor()
+    {
+        // ADR-157: job-radar #301's spec critic noted a column #300 also added as `minor`, and both collided
+        var text = File.ReadAllText(Path.Combine(Paths.Prompts, "spec-critic.md"))
+            .Replace("\r", "", StringComparison.Ordinal).Replace("\n   ", " ", StringComparison.Ordinal);
+
+        Assert.Contains("the same database table, column, constraint or migration, that is never `minor`", text, StringComparison.Ordinal);
+        Assert.Contains("names the sibling's issue number and the shared object", text, StringComparison.Ordinal);
+        Assert.Contains("only one of the two tickets makes the schema change", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_common_rules_spell_out_a_question_s_shape_from_its_schema()
     {
         // job-radar #14 and #16: the refiner wrote `recommended` as 0 and as a string, and left fields out

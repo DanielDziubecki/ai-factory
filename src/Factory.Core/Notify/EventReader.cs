@@ -137,7 +137,7 @@ public sealed class EventReader(string path)
     /// <summary>
     /// How many events of <paramref name="stage"/> with <paramref name="outcome"/> the issue has
     /// since a human last took it out of needs-human (ADR-053: the one automatic retry), or last
-    /// sent it back with /rebuild (ADR-157: a fresh conflict-rebuild count is Daniel's explicit decision).
+    /// sent it back with /rebuild (ADR-158: a fresh conflict-rebuild count is Daniel's explicit decision).
     /// </summary>
     public int OutcomesSinceHuman(string repo, int issue, string stage, string outcome)
     {
