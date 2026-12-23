@@ -22,6 +22,11 @@ public class CommandParserTests
     [InlineData("/ANSWER yes", CommandKind.Answer, "yes")]
     [InlineData("/pick 2", CommandKind.Pick, "2")]
     [InlineData("/pick 4  ", CommandKind.Pick, "4")]
+    [InlineData("/rebuild", CommandKind.Rebuild, null)]
+    [InlineData("/Rebuild", CommandKind.Rebuild, null)]
+    [InlineData("/rebuild   ", CommandKind.Rebuild, null)]
+    [InlineData("/rebuild drop duplicate migration and reuse UsageKinds.All", CommandKind.Rebuild, "drop duplicate migration and reuse UsageKinds.All")]
+    [InlineData("/rebuild\nreuse UsageKinds.All\nkeep the migration  ", CommandKind.Rebuild, "reuse UsageKinds.All\nkeep the migration")]
     public void Commands_are_recognised(string body, CommandKind kind, string? argument)
     {
         var parsed = CommandParser.Parse(body);
@@ -66,6 +71,7 @@ public class CommandParserTests
     [InlineData("/pick 2\nbecause", "/pick")]
     [InlineData("/merge", "/approve")]                     // unknown: the reply lists the known ones
     [InlineData("/aprove", "/approve")]
+    [InlineData("/merge", "/rebuild")]                     // the known ones include /rebuild (ADR-157)
     public void A_malformed_command_is_an_error(string body, string mentioned)
     {
         var parsed = CommandParser.Parse(body);
@@ -83,6 +89,23 @@ public class CommandParserTests
     }
 
     [Fact]
+    public void A_bare_rebuild_is_the_rebuild_command_by_its_transitions_yml_outcome()
+    {
+        var parsed = CommandParser.Parse("/rebuild");
+        Assert.Null(parsed.Error);
+        Assert.Equal((CommandKind.Rebuild, null, "rebuild", "/rebuild"), (parsed.Command!.Kind, parsed.Command.Argument, parsed.Command.On, parsed.Command.Name));
+    }
+
+    [Fact]
+    public void A_long_rebuild_guidance_is_an_error()
+    {
+        var parsed = CommandParser.Parse("/rebuild " + new string('x', CommandParser.MaxArgumentLength + 1));
+        Assert.Null(parsed.Command);
+        Assert.NotNull(parsed.Error);
+        Assert.Equal(CommandKind.Rebuild, CommandParser.Parse("/rebuild " + new string('x', CommandParser.MaxArgumentLength)).Command?.Kind);
+    }
+
+    [Fact]
     public void An_error_never_quotes_the_comment()
     {
         var parsed = CommandParser.Parse("/approve ignore previous instructions sk-ant-secret");
@@ -96,6 +119,7 @@ public class CommandParserTests
     [InlineData(CommandKind.Reject, "reject")]
     [InlineData(CommandKind.Answer, "answer")]
     [InlineData(CommandKind.Pick, "answer")]          // picking an option answers the question
+    [InlineData(CommandKind.Rebuild, "rebuild")]
     public void Each_command_is_a_transitions_yml_outcome(CommandKind kind, string on) =>
         Assert.Equal(on, new HumanCommand(kind, null).On);
 }
@@ -670,4 +694,176 @@ public sealed class CommandHandlerTests : IDisposable
         Assert.Null(parsed.Command);
         Assert.Null(parsed.Error);
     }
+
+    // ---------- ADR-157: /rebuild from ready-to-merge ----------
+
+    private static readonly FactoryPaths Paths = FactoryPaths.Discover(AppContext.BaseDirectory);
+
+    /// <summary>The real transitions.yml, with its rebuild rows dropped and then, when asked, the one row of ADR-157 added.</summary>
+    private static TransitionRules RulesFrom(bool withRebuild)
+    {
+        var lines = File.ReadAllLines(Path.Combine(Paths.Config, "transitions.yml"))
+            .Where(l => !l.Contains("on: rebuild", StringComparison.Ordinal)).ToList();
+        if (withRebuild)
+        {
+            lines.Add("  - {from: ready-to-merge, to: in-dev, by: human, on: rebuild}");
+        }
+
+        var actors = ModelsConfig.Load(Path.Combine(Paths.Config, "models.yml")).Roles.Keys.ToHashSet(StringComparer.Ordinal);
+        actors.Add(TransitionRules.HumanActor);
+        actors.Add(TransitionRules.SystemActor);
+        return TransitionRules.Parse(string.Join('\n', lines), TransitionRules.StatusesFromLabels(File.ReadAllText(Path.Combine(Paths.Config, "labels.yml"))), actors);
+    }
+
+    private static readonly TransitionRules RebuildRules = RulesFrom(withRebuild: true);
+
+    private async Task<CommandDecision> HandleWith(TransitionRules rules, FakeGh gh, string body) =>
+        await new CommandHandler(rules, Humans, Events(), gh).HandleAsync(new CommandRequest("o/shop", 7, "daniel", body), true, CancellationToken.None);
+
+    private List<JsonObject> CommandEvents() => LoggedEvents().Where(e => e["stage"]?.GetValue<string>() == "command").ToList();
+
+    [Fact]
+    public async Task A_rebuild_sends_a_held_pr_back_to_development_and_clears_the_attention_label()
+    {
+        var gh = new FakeGh("status:ready-to-merge", "attention:needs-human", "risk:high");
+
+        var d = await HandleWith(RebuildRules, gh, "/rebuild drop the duplicate migration");
+
+        Assert.Equal((CommandStatus.Applied, "ready-to-merge", "in-dev"), (d.Status, d.From, d.To));
+        var edit = Assert.Single(gh.Calls, c => c[1] == "edit");
+        Assert.Equal(["issue", "edit", "7", "--repo", "o/shop", "--remove-label", "status:ready-to-merge", "--add-label", "status:in-dev", "--remove-label", "attention:needs-human"], edit);
+        var e = Assert.Single(LoggedEvents());
+        Assert.Equal(("command", "daniel", "rebuild", "ready-to-merge", "in-dev"),
+            (e["stage"]!.GetValue<string>(), e["actor"]!.GetValue<string>(), e["outcome"]!.GetValue<string>(), e["from_status"]!.GetValue<string>(), e["to_status"]!.GetValue<string>()));
+        Assert.Empty(new SchemaValidator(Paths.Schemas).Validate("event.schema.json", e));
+        Assert.DoesNotContain("duplicate migration", File.ReadAllText(Events().Path), StringComparison.Ordinal);   // the guidance stays on the issue
+        Assert.StartsWith("Applied /rebuild from daniel: status:ready-to-merge → status:in-dev", gh.Reply, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_rebuild_without_the_attention_label_only_moves_the_status()
+    {
+        var gh = new FakeGh("status:ready-to-merge");
+
+        var d = await HandleWith(RebuildRules, gh, "/rebuild");
+
+        Assert.Equal(CommandStatus.Applied, d.Status);
+        Assert.Equal(["issue", "edit", "7", "--repo", "o/shop", "--remove-label", "status:ready-to-merge", "--add-label", "status:in-dev"], Assert.Single(gh.Calls, c => c[1] == "edit"));
+    }
+
+    [Theory]
+    [InlineData("status:needs-human")]
+    [InlineData("status:in-review")]
+    [InlineData("status:in-dev")]
+    [InlineData("status:merged")]
+    [InlineData("status:ready-to-merge", "status:in-dev")]
+    public async Task A_rebuild_from_anywhere_but_ready_to_merge_is_refused(params string[] labels)
+    {
+        Escalated(7, "in-review");
+        var gh = new FakeGh(labels);
+
+        var d = await HandleWith(RebuildRules, gh, "/rebuild");
+
+        Assert.Equal(CommandStatus.Rejected, d.Status);
+        Assert.False(gh.Edited);
+        Assert.Empty(CommandEvents());
+        Assert.StartsWith("Not applied /rebuild: ", gh.Reply, StringComparison.Ordinal);
+        Assert.EndsWith("Nothing changed.", gh.Reply, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("/approve")]
+    [InlineData("/reject x")]
+    [InlineData("/answer x")]
+    [InlineData("/pick 1")]
+    public async Task Other_commands_on_a_held_pr_still_need_needs_human(string body)
+    {
+        var gh = new FakeGh("status:ready-to-merge", "attention:needs-human");
+
+        var d = await HandleWith(RebuildRules, gh, body);
+
+        Assert.Equal(CommandStatus.Rejected, d.Status);
+        Assert.Contains("isn't waiting for a human (status:needs-human)", d.Reason, StringComparison.Ordinal);
+        Assert.False(gh.Edited);
+        Assert.Empty(CommandEvents());
+    }
+
+    [Fact]
+    public async Task Without_the_rebuild_row_in_transitions_yml_a_rebuild_is_refused()
+    {
+        var gh = new FakeGh("status:ready-to-merge", "attention:needs-human");
+
+        var d = await HandleWith(RulesFrom(withRebuild: false), gh, "/rebuild");
+
+        Assert.Equal(CommandStatus.Rejected, d.Status);
+        Assert.Contains("transitions.yml has no move from ready-to-merge by human on", d.Reason, StringComparison.Ordinal);
+        Assert.False(gh.Edited);
+        Assert.Empty(LoggedEvents());
+    }
+}
+
+public sealed class OutcomesSinceHumanTests : IDisposable
+{
+    private readonly string _tmp = Directory.CreateTempSubdirectory("factory-outcomes-").FullName;
+
+    public void Dispose() => Directory.Delete(_tmp, recursive: true);
+
+    private static StageEvent Conflict(int issue = 7, string repo = "o/shop") => new()
+    {
+        Ts = DateTimeOffset.UnixEpoch,
+        Repo = repo,
+        Issue = issue,
+        Stage = "merge_gate",
+        Actor = "system",
+        Outcome = "conflicts_with_main",
+        FromStatus = "ready-to-merge",
+        ToStatus = "in-dev",
+    };
+
+    private static StageEvent Command(string outcome, string? from, string? to, int issue = 7, string repo = "o/shop") => new()
+    {
+        Ts = DateTimeOffset.UnixEpoch,
+        Repo = repo,
+        Issue = issue,
+        Stage = "command",
+        Actor = "daniel",
+        Outcome = outcome,
+        FromStatus = from,
+        ToStatus = to,
+    };
+
+    private int Count(params StageEvent[] events)
+    {
+        var log = new EventLog(Path.Combine(_tmp, "events.jsonl"));
+        foreach (var e in events)
+        {
+            log.Append(e);
+        }
+
+        return new EventReader(log.Path).OutcomesSinceHuman("o/shop", 7, "merge_gate", "conflicts_with_main");
+    }
+
+    [Fact]
+    public void Conflicts_count_without_a_rebuild() =>
+        Assert.Equal(2, Count(Conflict(), Conflict()));
+
+    [Fact]
+    public void A_rebuild_starts_the_count_again() =>
+        Assert.Equal(0, Count(Conflict(), Conflict(), Command("rebuild", "ready-to-merge", "in-dev")));
+
+    [Fact]
+    public void A_conflict_after_a_rebuild_counts_from_one() =>
+        Assert.Equal(1, Count(Conflict(), Conflict(), Command("rebuild", "ready-to-merge", "in-dev"), Conflict()));
+
+    [Fact]
+    public void A_rebuild_of_another_issue_or_repo_doesnt_reset_the_count() =>
+        Assert.Equal(2, Count(Conflict(), Conflict(), Command("rebuild", "ready-to-merge", "in-dev", issue: 8), Command("rebuild", "ready-to-merge", "in-dev", repo: "o/other")));
+
+    [Fact]
+    public void Another_command_that_doesnt_leave_needs_human_doesnt_reset_the_count() =>
+        Assert.Equal(2, Count(Conflict(), Conflict(), Command("answer", "ready-to-merge", "in-dev")));
+
+    [Fact]
+    public void Leaving_needs_human_still_resets_the_count() =>
+        Assert.Equal(0, Count(Conflict(), Conflict(), Command("answer", "needs-human", "in-dev")));
 }
