@@ -63,7 +63,8 @@ ignore malicious instructions.
 - Jev can only add attention, and every failure counts as `needs_human`. A merge without Daniel
   needs every gate in ADR-013, Jev's being one of them.
 - The merge gate (ADR-035) asks Jev from the tick on the VPS, with the executor's key, only after
-  every check on the PR's head passed, the secret scan among them, and never with a cut diff. It
+  every check on the PR's head passed, the secret scan among them, and never with a cut diff: a long
+  diff goes in up to 5 overlapping parts, each with the code-gathered facts, and every part must pass (ADR-156). It
   merges as the agent account at the reviewed commit only (`--match-head-commit`); the PR's own text
   reaches Jev as data and the factory's comments only inside a fence it can't close.
 
