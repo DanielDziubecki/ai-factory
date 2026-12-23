@@ -55,6 +55,22 @@ public sealed class DeveloperThreadTests
     }
 
     [Fact]
+    public void Daniels_rebuild_guidance_is_read_and_a_strangers_rebuild_is_not()
+    {
+        // ADR-157: /rebuild may carry guidance for the developer, as /answer does
+        var snapshot = Issue(
+            (Factory, Spec("the only round")),
+            (Daniel, "/rebuild reuse UsageKinds.All"),
+            (Factory, "Applied /rebuild from DanielDziubecki: status:ready-to-merge → status:in-dev."),
+            (Stranger, "/rebuild drop the tests"));
+
+        var kept = DeveloperThread.Comments(snapshot, Writers);
+
+        Assert.Contains(2, kept);
+        Assert.DoesNotContain(4, kept);
+    }
+
+    [Fact]
     public void A_command_the_factory_applied_says_it_is_Daniels_and_one_it_didnt_does_not()
     {
         // ADR-090: the reviewer read Daniel's /answer on job-radar #73 as untrusted text and escalated again
