@@ -1280,7 +1280,7 @@ public sealed class MergeGateRunTests : IDisposable
     [Fact]
     public async Task After_daniels_rebuild_a_held_conflict_gets_a_fresh_rebuild_count()
     {
-        // ADR-157: two rebuilds used, so the gate holds the PR; Daniel's /rebuild starts the count again
+        // ADR-158: two rebuilds used, so the gate holds the PR; Daniel's /rebuild starts the count again
         Approve();
         var view = GreenView.Replace("\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"CLEAN\"", "\"mergeable\":\"CONFLICTING\",\"mergeStateStatus\":\"DIRTY\"", StringComparison.Ordinal);
         var jev = new MergeGateTests.FakeJev(_ => MergeGateTests.Answers());

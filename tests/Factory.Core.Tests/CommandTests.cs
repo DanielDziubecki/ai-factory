@@ -71,7 +71,7 @@ public class CommandParserTests
     [InlineData("/pick 2\nbecause", "/pick")]
     [InlineData("/merge", "/approve")]                     // unknown: the reply lists the known ones
     [InlineData("/aprove", "/approve")]
-    [InlineData("/merge", "/rebuild")]                     // the known ones include /rebuild (ADR-157)
+    [InlineData("/merge", "/rebuild")]                     // the known ones include /rebuild (ADR-158)
     public void A_malformed_command_is_an_error(string body, string mentioned)
     {
         var parsed = CommandParser.Parse(body);
@@ -695,11 +695,11 @@ public sealed class CommandHandlerTests : IDisposable
         Assert.Null(parsed.Error);
     }
 
-    // ---------- ADR-157: /rebuild from ready-to-merge ----------
+    // ---------- ADR-158: /rebuild from ready-to-merge ----------
 
     private static readonly FactoryPaths Paths = FactoryPaths.Discover(AppContext.BaseDirectory);
 
-    /// <summary>The real transitions.yml, with its rebuild rows dropped and then, when asked, the one row of ADR-157 added.</summary>
+    /// <summary>The real transitions.yml, with its rebuild rows dropped and then, when asked, the one row of ADR-158 added.</summary>
     private static TransitionRules RulesFrom(bool withRebuild)
     {
         var lines = File.ReadAllLines(Path.Combine(Paths.Config, "transitions.yml"))

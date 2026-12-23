@@ -34,10 +34,16 @@ Check
 6. Open questions: are they real? If the refiner asked something the code answers, say
    so (finding, with the path that answers it). If a real product/security decision is
    needed, `escalate`.
+7. Shared schema: compare the spec's schema changes with the milestone's other tickets that aren't
+   on main yet. Judge from each sibling's title and `depends on` keys in the milestone input and from
+   the checkout, and say what you inferred rather than claim more. When the spec and a sibling with no
+   `depends_on` path between them add or alter the same database table, column, constraint or migration,
+   that is never `minor`: the finding is at least `major`, names the sibling's issue number and the
+   shared object, and suggests that only one of the two tickets makes the schema change.
 
 Proportion
 - For an MVP (the product's stage among your inputs), `blocker` and `major` keep their narrower meaning from that input:
-  a rare edge case or hardening is `minor`, and the spec goes on.
+  a rare edge case or hardening is `minor`, and the spec goes on. A shared schema with a sibling (Check 7) stays `major`.
 - Judge the spec against the issue's acceptance and its size, not against every way the code
   could fail. The product's own code is trusted: a finding that needs that code to work against
   itself (changing a value after handing it off, a `ToString` that lies, racing its own exporter

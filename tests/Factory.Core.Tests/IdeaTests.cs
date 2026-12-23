@@ -104,6 +104,17 @@ public sealed class IdeaFlowTests
     }
 
     [Fact]
+    public void The_plan_critic_makes_two_parallel_tickets_on_the_same_schema_a_major_also_for_an_mvp()
+    {
+        // ADR-157: job-radar #300 and #301 wrote colliding migrations for one column in parallel
+        var prompt = File.ReadAllText(Path.Combine(Paths.Prompts, "plan-critic.md"))
+            .Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\n   ", " ", StringComparison.Ordinal);
+        Assert.Contains("the same database table, column, constraint or migration are a `major` ordering finding", prompt, StringComparison.Ordinal);
+        Assert.Contains("fixes it by adding the dependency", prompt, StringComparison.Ordinal);
+        Assert.Contains("except a parallel pair touching the same database table, column, constraint or migration (Check 3), which stays `major` for an MVP too", prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_plan_approve_couldnt_build_is_named()
     {
         Assert.Null(IdeaPlan.Unbuildable(Plans.Valid()));

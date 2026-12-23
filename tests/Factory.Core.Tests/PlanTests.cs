@@ -257,6 +257,17 @@ public sealed class PlanApprovalTests : IDisposable
     }
 
     [Fact]
+    public void The_idea_planner_orders_two_tickets_on_the_same_schema()
+    {
+        // ADR-157: job-radar #300 and #301 wrote colliding migrations for one column in parallel
+        var text = File.ReadAllText(Path.Combine(FactoryPaths.Discover(AppContext.BaseDirectory).Prompts, "idea-planner.md"))
+            .Replace("\r", "", StringComparison.Ordinal).Replace("\n   ", " ", StringComparison.Ordinal);
+
+        Assert.Contains("the same database table, column, constraint or migration need a `depends_on` edge", text, StringComparison.Ordinal);
+        Assert.Contains("Tickets on unrelated schema or files stay parallel", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_plan_reviews_notes_go_into_the_tickets_they_name()
     {
         // ADR-075: the critic's findings on its approval are details for each ticket's spec

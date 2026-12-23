@@ -11,7 +11,7 @@ public enum CommandKind
     Answer,
     Pick,
 
-    /// <summary>Daniel's /rebuild from ready-to-merge: built again on main, with a fresh conflict-rebuild count (ADR-157).</summary>
+    /// <summary>Daniel's /rebuild from ready-to-merge: built again on main, with a fresh conflict-rebuild count (ADR-158).</summary>
     Rebuild,
 }
 
