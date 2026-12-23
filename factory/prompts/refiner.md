@@ -50,7 +50,14 @@ Steps
    Each question has the shape under Output in the common rules (`recommended` counts from 1).
    With open questions, give `brief` (at most 300 characters, two or three sentences for
    Daniel): why the spec can't go on and exactly what they have to decide.
-9. If a critic gave findings, address every blocker and major one; read the code again where
-   a finding says the spec and the code disagree.
+9. Before you answer, go through every claim the spec makes about how the code works today: the order of
+   steps, when a branch runs, what an event, log line or record holds, who calls what, what a fixture or
+   test already covers. For each, open the code that does it, not only a doc, a comment, a config file or
+   a name that suggests it, and follow it to the branch the claim depends on. Name that file and method
+   where you make the claim. Correct what the code contradicts. What you could not confirm goes in
+   `assumptions` as unconfirmed, never in an acceptance criterion as a fact; code an unfinished ticket
+   delivers follows step 6.
+10. If a critic gave findings, address every blocker and major one; read the code again where
+    a finding says the spec and the code disagree.
 
 Output schema: `refined-spec.schema.json`.
