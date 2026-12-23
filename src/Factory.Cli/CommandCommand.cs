@@ -12,7 +12,7 @@ namespace Factory.Cli;
 /// <summary>
 /// factory command --product NAME --issue N --author LOGIN [--repo OWNER/NAME] [--body FILE|-] [--dry-run] [--no-wake] [--root DIR]
 ///
-/// Applies a human's comment command (/approve, /reject, /answer, /pick) to an issue of the
+/// Applies a human's comment command (/approve, /reject, /answer, /pick, /rebuild) to an issue of the
 /// product's main repo. --repo, when given, must be that repo (factory-commands.yml passes the
 /// event's). The comment's text comes from a file or stdin, never from an argument, and
 /// FACTORY_HUMANS from the environment (a JSON array of logins). --dry-run decides and writes
