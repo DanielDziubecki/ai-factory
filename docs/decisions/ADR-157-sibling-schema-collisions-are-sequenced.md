@@ -32,7 +32,7 @@ Rejected:
 Consequences:
 - A collision is stopped where the dependency graph is made, at plan time, and the spec critic's finding sends the
   refiner to leave the schema change to one ticket. A collision the spec critic finds does not hold the developer by itself.
-- The prompt edits are in `factory/**`, which the factory never pushes, so Daniel applies them from the PR. The text:
+- The prompts now carry these rules (applied after the factory PR, which could not push `factory/**`):
   - `factory/prompts/idea-planner.md`, Rule 3, after "be able to start together.": "Two tickets of the milestone that
     add or alter the same database table, column, constraint or migration need a `depends_on` edge between them, the
     later one building on the earlier one's schema: in parallel each writes its own migration and they collide at

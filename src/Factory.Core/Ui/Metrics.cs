@@ -435,7 +435,7 @@ public static class Metrics
             ("reviewer", "changes") => "review asked for changes",
             ("spec_critic", "changes") => "spec critic asked for changes",
             ("plan_critic", "changes") => "plan critic asked for changes",
-            ("command", "rebuild") => "your /rebuild",   // ADR-157: no answer to a question
+            ("command", "rebuild") => "your /rebuild",   // ADR-158: no answer to a question
             ("command", _) => "your answer",
             _ when Failures.Contains(outcome ?? "") || outcome == "no_output_retry" => "a failed run",
             _ => null,

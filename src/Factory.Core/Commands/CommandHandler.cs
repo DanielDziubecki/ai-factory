@@ -113,7 +113,7 @@ public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> h
         TransitionResolution target;
         if (from == ReadyToMerge && command.Kind == CommandKind.Rebuild)
         {
-            // ADR-157: the one command outside needs-human; a held PR is built again on main, no escalation to return to
+            // ADR-158: the one command outside needs-human; a held PR is built again on main, no escalation to return to
             target = rules.Resolve(from, TransitionRules.HumanActor, command.On);
         }
         else if (command.Kind == CommandKind.Rebuild)
@@ -165,7 +165,7 @@ public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> h
         List<string> args = ["issue", "edit", Number(request), "--repo", request.Repo, "--remove-label", StatusPrefix + from, "--add-label", StatusPrefix + to];
         if (command.Kind == CommandKind.Rebuild && attention)
         {
-            // ADR-157: the PR is no longer held for Daniel
+            // ADR-158: the PR is no longer held for Daniel
             args.AddRange(["--remove-label", IssueStage.AttentionLabel]);
         }
 

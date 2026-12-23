@@ -145,7 +145,7 @@ public sealed class MetricsTests
     [Fact]
     public void A_run_after_your_rebuild_is_named_by_the_rebuild_not_as_an_answer()
     {
-        // ADR-157: /rebuild is no answer to a question
+        // ADR-158: /rebuild is no answer to a question
         var events = new List<JsonObject>
         {
             E(30, 3, "developer", "done", cost: 2, run: true),

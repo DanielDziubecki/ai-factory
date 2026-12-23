@@ -321,7 +321,7 @@ within seconds; the tick's lock keeps it to one tick (ADR-041).
   `/answer`. `/reject` needs a reason, `/pick` an option number (1–4).
 * Comments from anyone not in `FACTORY_HUMANS` are ignored without a reply or a log line.
 * The issue's labels are read from GitHub at that moment: exactly one, `status:needs-human`.
-  The one exception is `/rebuild [guidance]` (ADR-157), which acts only on `status:ready-to-merge`: a PR
+  The one exception is `/rebuild [guidance]` (ADR-158), which acts only on `status:ready-to-merge`: a PR
   the merge gate holds (for example after its two conflict rebuilds) goes to `in-dev` by the
   `ready-to-merge → in-dev` human row of `transitions.yml`, `attention:needs-human` is removed in the same
   edit, and its `command`/`rebuild` event starts the conflict-rebuild count (and every other

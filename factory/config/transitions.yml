@@ -42,7 +42,7 @@ transitions:
   - {from: design,    to: needs-human, by: ux_designer, on: escalate}
   - {from: design,    to: needs-human, by: system,      on: checks_failed}         # the executor's own checks of the design (ADR-063)
   - {from: design,    to: needs-human, by: system,      on: injection_suspected}
-  - {from: design,    to: ready,       by: human,       on: approve}    # taken only out of needs-human (a command acts on nothing else): an approved design goes back to the scheduler
+  - {from: design,    to: ready,       by: human,       on: approve}    # taken only out of needs-human (a command acts on nothing else but /rebuild from ready-to-merge, ADR-158): an approved design goes back to the scheduler
   - {from: in-dev,    to: in-review,   by: developer,   on: pr_opened}   # the executor pushed the branch and opened the PR (ADR-026)
   - {from: in-dev,    to: needs-human, by: developer,   on: escalate}
   - {from: in-dev,    to: needs-human, by: system,      on: checks_failed}         # the executor's own checks of the work (ADR-026)
@@ -98,6 +98,7 @@ transitions:
   - {from: needs-human, to: idea,     by: human, on: answer}    # an answer sends an idea's plan back to the planner (ADR-061)
   - {from: needs-human, to: merged,   by: human, on: approve}   # high-risk merge approved
   - {from: needs-human, to: rejected, by: human, on: reject}
+  - {from: ready-to-merge, to: in-dev, by: human, on: rebuild}   # Daniel's /rebuild: built again on main, rebuild count reset (ADR-158)
 
 # Leaving needs-human also needs the escalation's origin: the status the issue was in when it
 # escalated, from the executor's own records (never from issue text). A human exit must return

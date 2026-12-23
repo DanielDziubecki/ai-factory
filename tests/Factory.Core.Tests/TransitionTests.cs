@@ -36,6 +36,7 @@ public class TransitionRulesTests
     [InlineData("ready-to-merge", "merged", "system", "auto_merge")]
     [InlineData("ready-to-merge", "needs-human", "system", "attention")]
     [InlineData("ready-to-merge", "needs-human", "system", "high_risk")]
+    [InlineData("ready-to-merge", "in-dev", "human", "rebuild")]   // ADR-158: Daniel's /rebuild
     [InlineData("merged", "deployed", "system", "deploy_healthy")]
     [InlineData("merged", "needs-human", "system", "rollback_failed")]
     public void Listed_transitions_are_allowed(string from, string to, string by, string on) =>
@@ -51,7 +52,7 @@ public class TransitionRulesTests
     [InlineData("in-dev", "in-review", "developer", "done")]      // right move, wrong outcome
     [InlineData("in-dev", "merged", "developer", "pr_opened")]
     [InlineData("deployed", "planned", "system", "picked")]
-    [InlineData("rejected", "planned", "human", "approve")]       // only needs-human has human exits
+    [InlineData("rejected", "planned", "human", "approve")]       // human exits are needs-human, or /rebuild from ready-to-merge (ADR-158)
     [InlineData("planned", "refining", "human", "picked")]
     public void Unlisted_transitions_are_rejected(string from, string to, string by, string on)
     {

@@ -1,4 +1,4 @@
-# Human decisions as issue comments: /approve, /reject <reason>, /answer <text>, /pick <n>
+# Human decisions as issue comments: /approve, /reject <reason>, /answer <text>, /pick <n>, /rebuild [guidance]
 # (ai-factory docs/ARCHITECTURE.md §4). Runs `factory command` on the VPS runner as the factory's
 # user, outside every sandbox (ADR-017); the factory's own token moves the label (ADR-022).
 #

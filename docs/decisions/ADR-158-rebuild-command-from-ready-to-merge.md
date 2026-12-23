@@ -1,4 +1,4 @@
-# ADR-157 /rebuild sends a held PR back from ready-to-merge — extends ADR-099
+# ADR-158 /rebuild sends a held PR back from ready-to-merge — extends ADR-099
 
 Status: accepted (2026-12-23)
 
@@ -30,14 +30,13 @@ Rejected:
 - Removing the attention label as the signal: it is a display label, and the factory's own count would still hold the PR.
 - Raising `ConflictRebuilds`: that loosens Daniel's brake for every PR, not just the one he looked at.
 
-Consequences: `factory/config/transitions.yml` and both copies of `factory-commands.yml` are protected paths, so
-Daniel adds by hand, in one commit:
+Consequences: `factory/config/transitions.yml` and both copies of `factory-commands.yml` carry the protected edits:
 
 ```yaml
-  - {from: ready-to-merge, to: in-dev, by: human, on: rebuild}   # Daniel's /rebuild: built again on main, rebuild count reset (ADR-157)
+  - {from: ready-to-merge, to: in-dev, by: human, on: rebuild}   # Daniel's /rebuild: built again on main, rebuild count reset (ADR-158)
 ```
 
-under the human decisions in `transitions.yml` (its remark "a command acts on nothing else" now has this one
+under the human decisions in `transitions.yml` (its remark "a command acts on nothing else" has this one
 exception), and as the first line of `.github/workflows/factory-commands.yml` and of
 `templates/product-repo/.github/workflows/factory-commands.yml`:
 
@@ -45,5 +44,5 @@ exception), and as the first line of `.github/workflows/factory-commands.yml` an
 # Human decisions as issue comments: /approve, /reject <reason>, /answer <text>, /pick <n>, /rebuild [guidance]
 ```
 
-Until the row lands, `/rebuild` is refused with the transitions.yml reason. Bounded extra automatic rebuilds when main
+Without the row, `/rebuild` is refused with the transitions.yml reason (fail closed). Bounded extra automatic rebuilds when main
 advanced and the PR's head changed (a hard cap of 4) are a follow-up with their own ADR.

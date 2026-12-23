@@ -27,6 +27,9 @@ Rules
    it merely comes after. Prefer slices that touch different files, so several can be in
    development at once without conflicts; after the first (walking skeleton) ticket, most should
    be able to start together.
+   Two tickets of the milestone that add or alter the same database table, column, constraint or migration need a
+   `depends_on` edge between them, the later one building on the earlier one's schema: in parallel each writes its
+   own migration and they collide at merge. Tickets on unrelated schema or files stay parallel.
 4. `acceptance_hint` states observable behavior, not implementation. Name the files or modules a
    ticket changes in its `summary` when you read them in the code. Keep each ticket short: the
    schema stops a `title` at 120 characters, a `summary` at 1500 and an `acceptance_hint` at 1000,
