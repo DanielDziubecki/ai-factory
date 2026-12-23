@@ -44,6 +44,12 @@ public sealed record DashboardLimits(int StageRunsPerDay, int TickParallel, doub
     /// <summary>budgets.yml rate_limits.retry_after_minutes, resolved as the tick resolves it (ADR-078): the base pause after a throttle or crash.</summary>
     public TimeSpan RetryAfter { get; init; } = TimeSpan.FromMinutes(30);
 
+    /// <summary>budgets.yml rate_limits.wip_refining: most tickets in refining or critique per product (the ETA's spec lane, ADR-159).</summary>
+    public int WipRefining { get; init; }
+
+    /// <summary>budgets.yml rate_limits.wip_in_dev: most tickets in design, in-dev or in-review per product (the ETA's dev lane, ADR-159).</summary>
+    public int WipInDev { get; init; }
+
     /// <summary>From budgets.yml; a key it lacks (or renames) is 0, shown as no limit, never an error.</summary>
     public static DashboardLimits Parse(string budgetsYaml)
     {
@@ -59,6 +65,8 @@ public sealed record DashboardLimits(int StageRunsPerDay, int TickParallel, doub
             MinRuns1h = budgets.CircuitBreakers.MinRuns1h,
             MonthlyAlertAt = budgets.MonthlyAlertAt,
             RetryAfter = budgets.RateLimits.RetryAfter,
+            WipRefining = budgets.RateLimits.WipRefining,
+            WipInDev = budgets.RateLimits.WipInDev,
         };
     }
 
@@ -91,6 +99,9 @@ public sealed record DashboardInput
 
     /// <summary>Open issues in planned or ready that no scheduler lane will ever move (ADR-154, <c>Scheduler.Unclaimed</c>).</summary>
     public IReadOnlySet<int> Unclaimed { get; init; } = new HashSet<int>();
+
+    /// <summary>Each open issue's dependencies, its plan's and its text's (ADR-079, ADR-155) together, for the delivery ETA (ADR-159).</summary>
+    public IReadOnlyDictionary<int, IReadOnlyList<int>> Dependencies { get; init; } = new Dictionary<int, IReadOnlyList<int>>();
 
     /// <summary>What `Tick.Plan` makes of the open issues now: who runs next, and why the rest wait.</summary>
     public IReadOnlyList<TickStep> Plan { get; init; } = [];
@@ -183,6 +194,9 @@ public sealed record DashboardView(
 
     /// <summary>The inbox's brief on what needs Daniel across the products (ADR-080), or null with nothing waiting; set by `factory ui`.</summary>
     public Chat.InboxBriefView? Brief { get; init; }
+
+    /// <summary>How long the open automated queue takes, p50 to p75 (ADR-159): this product's, or the whole factory's for several.</summary>
+    public DeliveryEtaView? Eta { get; init; }
 }
 
 /// <summary>
@@ -192,7 +206,11 @@ public sealed record DashboardView(
 public sealed record DeployView(string Sha, string State, string Phase, DateTimeOffset? At, IReadOnlyList<int> Issues, int? BugIssue, string? BugUrl, string Text);
 
 /// <summary>One product on the page (ADR-060): its repo, whether Daniel paused it, what of it waits for him, its tickets, and what went wrong reading its GitHub.</summary>
-public sealed record ProductView(string Name, string Repo, bool Paused, int WaitsForYou, int Tickets, string? GitHubError);
+public sealed record ProductView(string Name, string Repo, bool Paused, int WaitsForYou, int Tickets, string? GitHubError)
+{
+    /// <summary>This product's delivery ETA (ADR-159), its tickets alone with the whole tick_parallel.</summary>
+    public DeliveryEtaView? Eta { get; init; }
+}
 
 /// <summary>
 /// What `factory ui` shows (ADR-043), from GitHub's open issues and PRs, the event log, the tick's
@@ -345,14 +363,24 @@ public static class Dashboard
             overall = overall with { Warnings = [.. overall.Warnings, "last deploy: " + deploy.Text] };
         }
 
+        var eta = DeliveryEta.Product(input.Events, EtaScopeOf(input, waits), input.Limits, input.Now);
         return new DashboardView(repo, input.Now, input.TickRunning, input.Paused, input.GitHubRead, githubError,
             [.. waits.OrderBy(w => w.Issue).Select(w => w with { Product = input.Product })], rows, agents, shown,
             [.. input.TickLog.TakeLast(LogLines).Select(l => Clean(l, 400))], health, overall)
         {
             Deploy = deploy,
-            Products = [new ProductView(input.Product, repo, input.ProductPaused, waits.Count, rows.Count, githubError)],
+            Products = [new ProductView(input.Product, repo, input.ProductPaused, waits.Count, rows.Count, githubError) { Eta = eta }],
+            Eta = eta,
         };
     }
+
+    /// <summary>What the delivery ETA reads of one product (ADR-159): its open issues, their dependencies, and what waits for Daniel.</summary>
+    private static EtaScope EtaScopeOf(DashboardInput input, IEnumerable<WaitItem> waits) => new(input.Repo, input.Issues)
+    {
+        Dependencies = input.Dependencies,
+        Unclaimed = input.Unclaimed,
+        WaitingForYou = waits.Select(w => w.Issue).ToHashSet(),
+    };
 
     /// <summary>The newest deploy's events, one commit and one outcome, as one view (ADR-062).</summary>
     public static DeployView? LastDeploy(IReadOnlyList<JsonObject> events, string repo)
@@ -446,6 +474,8 @@ public static class Dashboard
         {
             Deploy = views.Select(x => x.View.Deploy).OfType<DeployView>().OrderByDescending(d => d.At ?? DateTimeOffset.MinValue).FirstOrDefault(),
             Products = [.. views.SelectMany(x => x.View.Products)],
+            Eta = products.Count == 1 ? views[0].View.Eta
+                : DeliveryEta.Whole(first.Events, [.. views.Select(x => EtaScopeOf(x.Input, x.View.WaitsForYou))], first.Limits, first.Now),
         };
     }
 
