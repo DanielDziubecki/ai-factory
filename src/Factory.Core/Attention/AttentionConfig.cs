@@ -89,7 +89,7 @@ public sealed class JevConfig
     /// <summary>The most text one question sends; a longer state is not sent, and the gate fails closed.</summary>
     public int MaxStateChars { get; init; }
 
-    /// <summary>The most of a PR's diff the merge gate sends; a longer diff is cut, and a cut diff never merges (ADR-035).</summary>
+    /// <summary>Required by the config check; the merge gate no longer holds on it, it reads a long diff in up to 5 parts of <see cref="MaxStateChars"/> (ADR-156).</summary>
     public int MaxDiffChars { get; init; }
 
     /// <summary>The checks that must have passed before a diff leaves the VPS for Jev (the secret scan, ADR-012).</summary>
