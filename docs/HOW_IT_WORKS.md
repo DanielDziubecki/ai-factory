@@ -201,7 +201,9 @@ Daniel decides in a few clear places, and nowhere else.
 command on the first line of a comment: `/approve`, `/answer` with text, `/pick` with an option
 number, or `/reject` with a reason. Only comments from people on the factory's list of humans count;
 anyone else is ignored without a reply. A command on the factory's pull request works the same as one
-on its issue.
+on its issue. One more command, `/rebuild`, works on a pull request held at the merge step instead of on
+a question: it sends the work back to be built again on the latest main, with any guidance on the lines
+after it.
 
 **The panel.** Instead of typing a command, Daniel can talk a wait through with the issue chat agent,
 which ends with one proposed command. The inbox gathers every wait across the products in one

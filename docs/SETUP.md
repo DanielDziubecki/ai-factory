@@ -638,7 +638,7 @@ command shows what it would change.
 
 ## 13. You: commands from comments (Phase 2 step 3)
 
-The product repo's `factory-commands.yml` turns your `/approve`, `/reject`, `/answer` and `/pick`
+The product repo's `factory-commands.yml` turns your `/approve`, `/reject`, `/answer`, `/pick` and `/rebuild`
 comments into label moves (docs/ARCHITECTURE.md §4). It runs on a self-hosted runner labelled
 `factory`, on the VPS as `dev`, outside every sandbox (ADR-017).
 
