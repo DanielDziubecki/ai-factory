@@ -81,7 +81,7 @@ public static class DeveloperThread
 
     // a decision made in `factory ui` is the same answer, posted by the factory's account (ADR-054)
     private static bool IsAnswer(string body) =>
-        (CommandParser.Parse(body).Command?.Kind ?? PanelDecision.KindOf(body)) is CommandKind.Answer or CommandKind.Pick or CommandKind.Approve;
+        (CommandParser.Parse(body).Command?.Kind ?? PanelDecision.KindOf(body)) is CommandKind.Answer or CommandKind.Pick or CommandKind.Approve or CommandKind.Rebuild;
 
     private static string[] Lines(string body) => body.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
 }
