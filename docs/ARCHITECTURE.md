@@ -272,7 +272,7 @@ Until Phase 4 "auto-merge" is Jev's merge gate (ADR-013, ADR-035), on only for t
 attention.yml lists. After an approving review the tick moves the issue to `ready-to-merge` once
 every check on the PR's head passed (a failed check or a conflict → `needs-human`, a conflict also before any check reports: GitHub runs no CI on it). There the gate
 checks every brake again (not the factory's repo, the approval is for the head, checks and merge
-state, tier `low`/`medium` over every path the diff names, the whole diff fits Jev, the daily
+state, tier `low`/`medium` over every path the diff names, the whole diff fits in Jev's 5 overlapping parts (ADR-156), the daily
 limit), then asks Jev; only a clear `no_attention` merges, at the reviewed commit. Anything else
 stays in `ready-to-merge` with `attention:needs-human` and a push, for Daniel's merge.
 
