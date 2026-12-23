@@ -1,0 +1,101 @@
+/* #272 mockup: the panel's status masthead with the new ETA item, in #168's approved tokens (unchanged).
+   Aliases as in src/Factory.Cli/ui/app.css; body.light swaps them the way prefers-color-scheme does there. */
+:root {
+  --bg: var(--color-bg); --panel: var(--color-panel); --ink: var(--color-ink); --muted: var(--color-muted);
+  --line: var(--color-line); --edge: var(--color-edge); --grid: var(--color-line); --accent: var(--color-accent);
+  --run: var(--color-run); --run-bg: var(--color-run-bg); --ok: var(--color-ok); --bad: var(--color-bad);
+  --well: var(--color-bg);
+  color-scheme: dark;
+}
+body.light {
+  --bg: var(--color-light-bg); --panel: var(--color-light-panel); --ink: var(--color-light-ink); --muted: var(--color-light-muted);
+  --line: var(--color-light-line); --edge: var(--color-light-edge); --grid: var(--color-light-line); --accent: var(--color-light-accent);
+  --run: var(--color-light-run); --run-bg: var(--color-light-run-bg); --ok: var(--color-light-ok); --bad: var(--color-light-bad);
+  --well: var(--color-light-bg);
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { background: var(--bg); }
+body {
+  margin: 0; color: var(--ink); min-height: 100vh;
+  background-image: radial-gradient(circle at center, var(--grid) 1px, transparent 1.5px);
+  background-size: var(--space-xl) var(--space-xl);
+  font-family: var(--font-sans); font-size: var(--font-size-body); line-height: var(--line-height-body);
+}
+:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; border-radius: var(--radius-sm); }
+.muted { color: var(--muted); font-size: var(--font-size-small); }
+
+/* header, as on the panel */
+.top { display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-md) var(--space-lg); border-bottom: 1px solid var(--line); background: var(--bg); }
+.brand { font-weight: var(--font-weight-bold); font-size: var(--font-size-title); letter-spacing: -.02em; display: inline-flex; align-items: center; gap: var(--space-sm); }
+.mark { width: var(--space-xl); height: var(--space-xl); border-radius: var(--radius-sm); background: var(--ink); position: relative; }
+.mark::after { content: ""; position: absolute; top: 30%; right: 30%; width: var(--space-sm); height: var(--space-sm); border-radius: var(--radius-pill); background: var(--run); }
+.brand .repo { font-weight: var(--font-weight-regular); color: var(--muted); font-size: var(--font-size-small); }
+.pill { display: inline-flex; align-items: center; gap: var(--space-sm); padding: var(--space-xxs) var(--space-md); border-radius: var(--radius-pill);
+  font-family: var(--font-mono); font-size: var(--font-size-micro); font-weight: var(--font-weight-semibold); text-transform: uppercase; letter-spacing: .08em;
+  background: var(--run-bg); color: var(--run); border: 1px solid var(--run); }
+.pill::before { content: ""; width: var(--space-sm); height: var(--space-sm); border-radius: var(--radius-pill); background: var(--run); }
+.pill.idle { background: var(--well); color: var(--ok); border-color: var(--ok); }
+.pill.idle::before { background: var(--ok); }
+.scope { margin-left: auto; font: inherit; font-size: var(--font-size-small); min-height: var(--space-tap); display: inline-flex; align-items: center;
+  padding: var(--space-sm) var(--space-lg); border: 1px solid var(--edge); border-radius: var(--radius-md); background: var(--panel); color: var(--ink); }
+
+main { max-width: 80rem; margin: 0 auto; padding-bottom: var(--space-xxxl); }
+
+/* status masthead */
+.status { position: relative; padding: var(--space-xl) var(--space-lg) var(--space-lg); border-bottom: 1px solid var(--line); }
+.status::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--run); }
+.status.idle::before { background: var(--ok); }
+.kicker { font-family: var(--font-mono); font-size: var(--font-size-micro); color: var(--muted); letter-spacing: .08em; text-transform: uppercase; }
+.headline { margin: var(--space-sm) 0 0; font-size: var(--font-size-headline); line-height: var(--line-height-tight); font-weight: var(--font-weight-semibold); letter-spacing: -.03em; max-width: 30ch; }
+.notes { list-style: none; margin: var(--space-md) 0 0; padding: 0; display: grid; gap: var(--space-sm); }
+.notes li { padding: var(--space-sm) var(--space-md); border-left: 2px solid var(--edge); background: var(--panel); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; font-size: var(--font-size-small); overflow-wrap: anywhere; }
+
+/* the stats line: unchanged figures, plus the ETA item */
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-lg) var(--space-md); margin: var(--space-xl) 0 0; }
+.stats > div { display: flex; flex-direction: column; gap: var(--space-xxs); min-width: 0; }
+.stats dt { order: 2; font-size: var(--font-size-micro); color: var(--muted); font-family: var(--font-mono); text-transform: uppercase; letter-spacing: .06em; }
+.stats dd { order: 1; margin: 0; font-size: var(--font-size-headline); font-weight: var(--font-weight-semibold); letter-spacing: -.03em; line-height: var(--line-height-tight); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
+/* ETA: first in the line, two columns wide on a phone; the range reads "likely – cautious" */
+.stats > .eta { grid-column: 1 / -1; padding-bottom: var(--space-md); border-bottom: 1px dashed var(--line); }
+.eta dd { display: flex; align-items: baseline; gap: var(--space-xxs); }
+.eta .p75 { color: var(--muted); font-weight: var(--font-weight-medium); }
+.eta .unit { font-size: var(--font-size-title); color: var(--muted); font-weight: var(--font-weight-medium); margin-left: var(--space-xs); }
+.eta .why { order: 3; display: flex; flex-wrap: wrap; gap: var(--space-xxs) var(--space-md); margin-top: var(--space-xs);
+  font-size: var(--font-size-micro); font-family: var(--font-mono); color: var(--muted); }
+.eta .why span + span::before { content: "·"; margin-right: var(--space-md); color: var(--edge); }
+.eta .why .you { color: var(--ink); }
+.eta.warn dd .p50 { text-decoration: underline wavy var(--edge); text-underline-offset: 6px; }
+.eta .reset { order: 4; display: inline-flex; align-items: center; gap: var(--space-sm); margin-top: var(--space-sm); align-self: flex-start;
+  padding: var(--space-xs) var(--space-md); border-left: 2px solid var(--edge); background: var(--panel); border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  font-size: var(--font-size-small); color: var(--ink); }
+.eta .reset svg { width: var(--space-lg); height: var(--space-lg); flex: none; stroke: var(--muted); fill: none; stroke-width: 1.6; }
+.eta.none dd { color: var(--muted); }
+
+/* the range strip: p50 solid, p50→p75 faded, on a hairline track */
+.eta .strip { order: 2; position: relative; height: var(--space-xs); margin: var(--space-xs) 0; max-width: 14rem; border-radius: var(--radius-pill); background: var(--line); }
+.strip i { position: absolute; top: 0; bottom: 0; left: 0; border-radius: var(--radius-pill); }
+.strip .to75 { background: var(--run-bg); outline: 1px solid var(--run); outline-offset: -1px; }
+.strip .to50 { background: var(--run); }
+.strip.w-62 .to50 { width: 62%; } .strip.w-62 .to75 { width: 100%; }
+.stats > .eta dt { order: 5; }
+.eta .strip, .eta .why, .eta .reset { font-weight: var(--font-weight-regular); letter-spacing: 0; line-height: var(--line-height-snug); }
+
+/* a little of the page below, for context */
+.sec { padding: 0 var(--space-lg); margin-top: var(--space-xl); }
+.sec h2 { margin: 0 0 var(--space-md); font-size: var(--font-size-section); font-weight: var(--font-weight-semibold); letter-spacing: -.015em; display: flex; align-items: center; gap: var(--space-sm); }
+.count { display: inline-flex; align-items: center; justify-content: center; min-width: var(--space-xl); height: var(--space-xl); padding: 0 var(--space-sm);
+  border-radius: var(--radius-pill); background: var(--well); color: var(--muted); border: 1px solid var(--line); font-family: var(--font-mono); font-size: var(--font-size-micro); font-weight: var(--font-weight-semibold); }
+.count.hot { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+.lanes { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: var(--space-sm); }
+.lane { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-md); padding: var(--space-md); font-size: var(--font-size-small); }
+.lane b { display: block; font-family: var(--font-mono); font-size: var(--font-size-micro); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); font-weight: var(--font-weight-medium); }
+
+@media (min-width: 760px) {
+  .top { padding: var(--space-md) var(--space-xl); }
+  .status { margin: 0 var(--space-xl); padding: var(--space-xxl) 0 var(--space-xl); }
+  .sec { padding: 0 var(--space-xl); }
+  .stats { grid-template-columns: minmax(16rem, 1.6fr) repeat(6, minmax(7rem, 1fr)); align-items: start; }
+  .stats > .eta { grid-column: auto; padding: 0 var(--space-xl) 0 0; border-bottom: 0; border-right: 1px dashed var(--line); }
+}
