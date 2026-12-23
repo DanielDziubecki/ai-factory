@@ -55,7 +55,9 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
         + "- Reviewer: checks that only staging can show (rehearsals, readbacks, smoke runs) are post-deploy checks, not a reason to hold the "
         + "PR; `approve` with them as `minor`.\n"
         + "- Plan critic: a plan whose tickets deliver the milestone's main path is approved; CI depth, optional integrations and test "
-        + "machinery beyond its acceptance are `minor`. Only a plan that misses the milestone or breaks security or data is `changes`.\n"
+        + "machinery beyond its acceptance are `minor`. Only a plan that misses the milestone, breaks security or data, or plans two parallel tickets on the same schema (next line) is `changes`.\n"
+        + "- Plan critic and spec critic: two tickets that can be built in parallel and touch the same database table, column, constraint or migration are `major`, "
+        + "not `minor`: they collide at merge (ADR-157). The fix is a `depends_on` edge, or only one of the two making the schema change.\n"
         + "- A review loop that runs out of rounds with no blocker goes to the merge gate like an approval; Daniel is not asked. One that "
         + "still finds a blocker goes back to the author once more (ADR-113), and only then to Daniel.";
 
