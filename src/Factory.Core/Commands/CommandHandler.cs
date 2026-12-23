@@ -62,6 +62,7 @@ public sealed record CommandDecision(CommandStatus Status, string? Command, stri
 public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> humans, EventLog events, IGh gh, TimeProvider? clock = null, PlanStore? plans = null)
 {
     private const string StatusPrefix = "status:";
+    private const string ReadyToMerge = "ready-to-merge";
 
     /// <summary>What the event of an MVP default records as its reason (ADR-112).</summary>
     public const string MvpDefaultReason = "mvp_default";
@@ -101,7 +102,7 @@ public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> h
             return await RejectAsync(request, null, null, parsed.Error!, apply, cancellationToken);
         }
 
-        var statuses = await StatusLabelsAsync(request, cancellationToken);
+        var (statuses, attention) = await LabelsAsync(request, cancellationToken);
         if (statuses.Count != 1)
         {
             return await RejectAsync(request, command, null,
@@ -109,34 +110,48 @@ public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> h
         }
 
         var from = statuses[0];
-        if (from != TransitionRules.NeedsHuman)
+        TransitionResolution target;
+        if (from == ReadyToMerge && command.Kind == CommandKind.Rebuild)
+        {
+            // ADR-157: the one command outside needs-human; a held PR is built again on main, no escalation to return to
+            target = rules.Resolve(from, TransitionRules.HumanActor, command.On);
+        }
+        else if (command.Kind == CommandKind.Rebuild)
+        {
+            return await RejectAsync(request, command, null,
+                $"/rebuild acts only on a PR held in status:{ReadyToMerge}", apply, cancellationToken);
+        }
+        else if (from != TransitionRules.NeedsHuman)
         {
             return await RejectAsync(request, command, null,
                 $"the issue isn't waiting for a human (status:{TransitionRules.NeedsHuman})", apply, cancellationToken);
         }
-
-        // a plan the factory posted: /approve builds it, /reject ends it like any other issue; an
-        // idea's plan also takes /answer, which sends it back to the planner (ADR-061)
-        if (plans?.Load(request.Repo, request.Issue) is { } plan)
+        else
         {
-            switch (command.Kind)
+            // a plan the factory posted: /approve builds it, /reject ends it like any other issue; an
+            // idea's plan also takes /answer, which sends it back to the planner (ADR-061)
+            if (plans?.Load(request.Repo, request.Issue) is { } plan)
             {
-                case CommandKind.Approve:
-                    return await ApprovePlanAsync(request, command, plan, apply, cancellationToken);
-                case CommandKind.Answer when plan.Idea && plan.Built:
-                    return await RejectAsync(request, command, from,
-                        "an approval already started building this plan; /approve again finishes it, or /reject", apply, cancellationToken);
-                case CommandKind.Answer when plan.Idea:
-                    break;
-                case CommandKind.Answer or CommandKind.Pick:
-                    return await RejectAsync(request, command, from,
-                        plan.Idea ? "an idea's plan takes /approve, /answer with what to change, or /reject" : "a plan takes /approve, or /reject with a reason",
-                        apply, cancellationToken);
+                switch (command.Kind)
+                {
+                    case CommandKind.Approve:
+                        return await ApprovePlanAsync(request, command, plan, apply, cancellationToken);
+                    case CommandKind.Answer when plan.Idea && plan.Built:
+                        return await RejectAsync(request, command, from,
+                            "an approval already started building this plan; /approve again finishes it, or /reject", apply, cancellationToken);
+                    case CommandKind.Answer when plan.Idea:
+                        break;
+                    case CommandKind.Answer or CommandKind.Pick:
+                        return await RejectAsync(request, command, from,
+                            plan.Idea ? "an idea's plan takes /approve, /answer with what to change, or /reject" : "a plan takes /approve, or /reject with a reason",
+                            apply, cancellationToken);
+                }
             }
+
+            var origin = new EventReader(events.Path).OriginOf(request.Repo, request.Issue);
+            target = rules.Resolve(from, TransitionRules.HumanActor, command.On, origin);
         }
 
-        var origin = new EventReader(events.Path).OriginOf(request.Repo, request.Issue);
-        var target = rules.Resolve(from, TransitionRules.HumanActor, command.On, origin);
         if (target.To is not { } to)
         {
             return await RejectAsync(request, command, from, target.Reason, apply, cancellationToken);
@@ -147,9 +162,14 @@ public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> h
             return new(CommandStatus.Accepted, command.Name, from, to, target.Reason);
         }
 
-        var edit = await gh.RunAsync(request.Repo,
-            ["issue", "edit", Number(request), "--repo", request.Repo, "--remove-label", StatusPrefix + from, "--add-label", StatusPrefix + to],
-            null, cancellationToken);
+        List<string> args = ["issue", "edit", Number(request), "--repo", request.Repo, "--remove-label", StatusPrefix + from, "--add-label", StatusPrefix + to];
+        if (command.Kind == CommandKind.Rebuild && attention)
+        {
+            // ADR-157: the PR is no longer held for Daniel
+            args.AddRange(["--remove-label", IssueStage.AttentionLabel]);
+        }
+
+        var edit = await gh.RunAsync(request.Repo, args, null, cancellationToken);
         if (edit.ExitCode != 0)
         {
             throw new InvalidOperationException($"gh issue edit failed: {SecretMasker.Mask(edit.Stderr.Trim())}");
@@ -250,8 +270,11 @@ public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> h
         return new(CommandStatus.Rejected, command?.Name, from, null, reason);
     }
 
-    /// <summary>The issue's bare status names, read from GitHub now rather than from the event payload.</summary>
-    private async Task<List<string>> StatusLabelsAsync(CommandRequest request, CancellationToken cancellationToken)
+    /// <summary>
+    /// The issue's bare status names, and whether it carries attention:needs-human, read from GitHub now
+    /// rather than from the event payload.
+    /// </summary>
+    private async Task<(List<string> Statuses, bool Attention)> LabelsAsync(CommandRequest request, CancellationToken cancellationToken)
     {
         var view = await gh.RunAsync(request.Repo, ["issue", "view", Number(request), "--repo", request.Repo, "--json", "labels"], null, cancellationToken);
         if (view.ExitCode != 0)
@@ -262,11 +285,11 @@ public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> h
         try
         {
             using var doc = JsonDocument.Parse(view.Stdout);
-            return doc.RootElement.GetProperty("labels").EnumerateArray()
+            var names = doc.RootElement.GetProperty("labels").EnumerateArray()
                 .Select(l => l.GetProperty("name").GetString() ?? "")
-                .Where(n => n.StartsWith(StatusPrefix, StringComparison.Ordinal))
-                .Select(n => n[StatusPrefix.Length..])
                 .ToList();
+            return (names.Where(n => n.StartsWith(StatusPrefix, StringComparison.Ordinal)).Select(n => n[StatusPrefix.Length..]).ToList(),
+                names.Contains(IssueStage.AttentionLabel, StringComparer.Ordinal));
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException)
         {

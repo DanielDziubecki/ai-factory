@@ -10,6 +10,9 @@ public enum CommandKind
     Reject,
     Answer,
     Pick,
+
+    /// <summary>Daniel's /rebuild from ready-to-merge: built again on main, with a fresh conflict-rebuild count (ADR-157).</summary>
+    Rebuild,
 }
 
 /// <summary>A human's command from an issue comment (ARCHITECTURE.md §4).</summary>
@@ -20,6 +23,7 @@ public sealed record HumanCommand(CommandKind Kind, string? Argument)
     {
         CommandKind.Approve => "approve",
         CommandKind.Reject => "reject",
+        CommandKind.Rebuild => "rebuild",
         _ => "answer",
     };
 
@@ -44,7 +48,7 @@ public static partial class CommandParser
     /// <summary>Escalations offer 2–4 options (escalation.schema.json).</summary>
     public const int MaxOption = 4;
 
-    private const string Known = "/approve, /reject <reason>, /answer <text> or /pick <n>";
+    private const string Known = "/approve, /reject <reason>, /answer <text>, /pick <n> or /rebuild [guidance]";
 
     [GeneratedRegex(@"^/(?<name>[A-Za-z]+)(?=\s|$)", RegexOptions.CultureInvariant)]
     private static partial Regex CommandLine();
@@ -80,6 +84,7 @@ public static partial class CommandParser
             "pick" => int.TryParse(rest, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n is >= 1 and <= MaxOption
                 ? Ok(CommandKind.Pick, rest)
                 : Error($"/pick takes only an option number from 1 to {MaxOption}"),
+            "rebuild" => Ok(CommandKind.Rebuild, rest.Length > 0 ? rest : null),
             _ => Error($"unknown command; use {Known}"),
         };
     }
