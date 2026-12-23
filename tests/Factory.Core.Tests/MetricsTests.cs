@@ -142,6 +142,24 @@ public sealed class MetricsTests
         Assert.Equal("review asked for changes", Metrics.Reruns(byIssue, _ => true)[0].Cause);   // the costliest first
     }
 
+    [Fact]
+    public void A_run_after_your_rebuild_is_named_by_the_rebuild_not_as_an_answer()
+    {
+        // ADR-157: /rebuild is no answer to a question
+        var events = new List<JsonObject>
+        {
+            E(30, 3, "developer", "done", cost: 2, run: true),
+            E(20, 3, "merge_gate", "conflicts_with_main", from: "ready-to-merge", to: "in-dev"),
+            E(15, 3, "command", "rebuild", from: "ready-to-merge", to: "in-dev"),
+            E(10, 3, "developer", "done", cost: 2, run: true),
+        };
+
+        var causes = Metrics.Reruns(ByIssue(events), _ => true).ToDictionary(c => c.Cause);
+
+        Assert.Equal(1, causes["your /rebuild"].Runs);
+        Assert.DoesNotContain("your answer", causes.Keys);
+    }
+
     private static Dictionary<string, List<JsonObject>> ByIssue(IEnumerable<JsonObject> events) =>
         events.GroupBy(e => $"{e["repo"]}#{e["issue"]}").ToDictionary(g => g.Key, g => g.ToList());
 

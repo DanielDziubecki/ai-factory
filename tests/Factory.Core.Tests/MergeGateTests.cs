@@ -1278,6 +1278,28 @@ public sealed class MergeGateRunTests : IDisposable
     }
 
     [Fact]
+    public async Task After_daniels_rebuild_a_held_conflict_gets_a_fresh_rebuild_count()
+    {
+        // ADR-157: two rebuilds used, so the gate holds the PR; Daniel's /rebuild starts the count again
+        Approve();
+        var view = GreenView.Replace("\"mergeable\":\"MERGEABLE\",\"mergeStateStatus\":\"CLEAN\"", "\"mergeable\":\"CONFLICTING\",\"mergeStateStatus\":\"DIRTY\"", StringComparison.Ordinal);
+        var jev = new MergeGateTests.FakeJev(_ => MergeGateTests.Answers());
+        StageEvent Conflict() => new() { Ts = DateTimeOffset.UtcNow, Repo = Repo, Issue = 7, Pr = 12, Stage = MergeGate.EventStage, Actor = "system", Outcome = MergeGate.OnConflict, FromStatus = "ready-to-merge", ToStatus = "in-dev", HeadSha = Head };
+        Events.Append(Conflict());
+        Events.Append(Conflict());
+
+        var held = await Gate(new Gh(view), jev).RunAsync(Repo, Issue("ready-to-merge"), apply: true, CancellationToken.None);
+        Assert.DoesNotContain(held, s => s.Kind == GateKind.Rebuild);
+
+        Events.Append(new StageEvent { Ts = DateTimeOffset.UtcNow, Repo = Repo, Issue = 7, Stage = "command", Actor = "daniel", Outcome = "rebuild", FromStatus = "ready-to-merge", ToStatus = "in-dev" });
+        var steps = await Gate(new Gh(view), jev).RunAsync(Repo, Issue("ready-to-merge"), apply: true, CancellationToken.None);
+
+        var step = Assert.Single(steps);
+        Assert.Equal((GateKind.Rebuild, "ready-to-merge", "in-dev"), (step.Kind, step.From, step.To));
+        Assert.Contains("rebuild 1 of 2", step.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Checks_still_running_wait_and_write_nothing()
     {
         Approve();

@@ -298,7 +298,7 @@ changes, what the spec didn't ask for, dangers, what doesn't work yet, undo, and
 shows it on the PR that waits, next to facts from code.
 
 Human answers by commenting on the issue (from the GitHub mobile app):
-* `/approve`, `/reject <reason>`, `/answer <text>`, `/pick <n>`.
+* `/approve`, `/reject <reason>`, `/answer <text>`, `/pick <n>`, `/rebuild [guidance]`.
 Only comments from users listed in the repo variable `FACTORY_HUMANS` are accepted.
 Or in `factory ui` (ADR-054): "Talk it through" opens a chat with the `issue_chat` agent (read-only tools in
 its own worktree, the issue, its PR and its events assembled by the executor and gated by Jev), which ends
@@ -321,6 +321,11 @@ within seconds; the tick's lock keeps it to one tick (ADR-041).
   `/answer`. `/reject` needs a reason, `/pick` an option number (1–4).
 * Comments from anyone not in `FACTORY_HUMANS` are ignored without a reply or a log line.
 * The issue's labels are read from GitHub at that moment: exactly one, `status:needs-human`.
+  The one exception is `/rebuild [guidance]` (ADR-157), which acts only on `status:ready-to-merge`: a PR
+  the merge gate holds (for example after its two conflict rebuilds) goes to `in-dev` by the
+  `ready-to-merge → in-dev` human row of `transitions.yml`, `attention:needs-human` is removed in the same
+  edit, and its `command`/`rebuild` event starts the conflict-rebuild count (and every other
+  `OutcomesSinceHuman` count) again. Its guidance is read by the developer like an `/answer`.
 * A plan the factory posted (its record exists) takes `/approve`, which builds it (§3.1), or
   `/reject`; `/answer` and `/pick` are refused there.
 * Otherwise the target comes from `transitions.yml` and the escalation's origin. The origin is the
