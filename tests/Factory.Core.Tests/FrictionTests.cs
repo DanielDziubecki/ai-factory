@@ -128,6 +128,64 @@ public sealed class FrictionDetectorTests
         Assert.False(Assert.Single(found, f => f.Fingerprint == "escalation:refiner:escalate").Over);
     }
 
+    private static JsonObject Move(double hoursAgo, string stage, string outcome, string? from, string actor, int issue = 7)
+    {
+        var e = E(hoursAgo, stage, outcome, to: "needs-human", actor: actor, issue: issue);
+        if (from is not null)
+        {
+            e["from_status"] = from;
+        }
+
+        return e;
+    }
+
+    [Fact]
+    public void A_plan_waiting_for_its_approve_is_no_escalation()
+    {
+        var found = Find([.. Enumerable.Range(1, 5).Select(i => Move(i, "plan_critic", "approve", "plan-review", "plan_critic", issue: i))]);
+
+        Assert.DoesNotContain(found, f => f.Fingerprint == "escalation:plan_critic:approve");
+    }
+
+    [Fact]
+    public void A_design_waiting_for_its_approve_is_no_escalation()
+    {
+        var found = Find([.. Enumerable.Range(1, 5).Select(i => Move(i, "ux_designer", "done", "design", "ux_designer", issue: i))]);
+
+        Assert.DoesNotContain(found, f => f.Fingerprint == "escalation:ux_designer:done");
+    }
+
+    [Fact]
+    public void Escalations_of_the_plan_critic_and_the_ux_designer_still_count()
+    {
+        var found = Find(
+        [
+            .. Enumerable.Range(1, 4).Select(i => Move(i, "plan_critic", "escalate", "plan-review", "plan_critic", issue: i)),
+            .. Enumerable.Range(1, 4).Select(i => Move(i, "ux_designer", "escalate", "design", "ux_designer", issue: i)),
+        ]);
+
+        var plan = Assert.Single(found, f => f.Fingerprint == "escalation:plan_critic:escalate");
+        var design = Assert.Single(found, f => f.Fingerprint == "escalation:ux_designer:escalate");
+        Assert.Equal((4, true), (plan.Count, plan.Over));
+        Assert.Equal((4, true), (design.Count, design.Over));
+    }
+
+    [Fact]
+    public void An_approve_move_that_misses_adr_128_s_rule_in_one_field_still_counts()
+    {
+        JsonObject[] nearMisses =
+        [
+            Move(1, "plan_critic", "approve", null, "plan_critic", issue: 1),
+            Move(2, "plan_critic", "approve", "idea", "plan_critic", issue: 2),
+            Move(3, "plan_critic", "approve", "plan-review", "system", issue: 3),
+        ];
+
+        var found = Find(nearMisses);
+
+        Assert.All(nearMisses, e => Assert.False(Factory.Core.Ui.Metrics.IsRequiredApproval(e)));
+        Assert.Equal(3, Assert.Single(found, f => f.Fingerprint == "escalation:plan_critic:approve").Count);
+    }
+
     [Fact]
     public void Loops_that_ran_out_count_per_stage()
     {
