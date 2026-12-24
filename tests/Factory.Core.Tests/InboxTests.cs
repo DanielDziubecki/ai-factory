@@ -182,12 +182,29 @@ public sealed class InboxTests : IDisposable
         Assert.DoesNotContain('\n', sentences[1].Text);   // one line on the page and in the push
     }
 
+    [Fact]
+    public void A_field_the_model_adds_to_a_sentence_is_ignored()
+    {
+        var block = """
+            {"sentences": [
+              {"product": "blog", "product_note": null, "issue": 3, "text": "blog #3: approve the plan."},
+              {"product": "shop", "product_note": "a note", "issue": 7, "text": "shop #7: answer which source."}
+            ]}
+            """;
+
+        var (sentences, error) = InboxBriefWriter.Check(block, Two, Schemas);
+
+        Assert.Null(error);
+        Assert.Equal(["blog #3: approve the plan.", "shop #7: answer which source."], sentences.Select(s => s.Text));
+    }
+
     [Theory]
     [InlineData(null, "no ```brief block")]
     [InlineData("not json", "no JSON object")]
     [InlineData("""{"sentences": []}""", "doesn't match its schema")]
     [InlineData("""{"sentences": [{"product": "shop", "issue": 7, "text": "a"},{"product": "shop", "issue": 7, "text": "b"},{"product": "shop", "issue": 7, "text": "c"},{"product": "shop", "issue": 7, "text": "d"},{"product": "shop", "issue": 7, "text": "e"},{"product": "shop", "issue": 7, "text": "f"}]}""", "doesn't match its schema")]
     [InlineData("""{"sentences": [{"product": "shop", "issue": 99, "text": "invented"}]}""", "no sentence")]
+    [InlineData("""{"sentences": [{"product": "shop", "issue": 7, "summary": "no text field"}]}""", "doesn't match its schema")]
     public void A_brief_without_a_usable_sentence_is_none(string? block, string why)
     {
         var (sentences, error) = InboxBriefWriter.Check(block, Two, Schemas);
