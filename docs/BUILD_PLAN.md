@@ -180,8 +180,8 @@ observable.
 - [x] Skills per role (ADR-028): `skills:` and `when: {label: …}` in `models.yml`, checked at load;
       `factory/skills/` adapted and pinned (source, commit, MIT). Refiner `to-spec`; developer `tdd`,
       `prove-it-works`, `test-behavior-not-implementation`, and `diagnosing-bugs` on `type:bug`.
-- [ ] Reviewer `code-review` skill (ADR-030 built the stage without it); planner `to-tickets` after
-      an A/B run against job-radar#3's plan.
+- [x] Reviewer `code-review` skill: measured and not added (ADR-162).
+- [ ] Planner `to-tickets` after an A/B run against job-radar#3's plan.
 - [ ] Proposals: agent outputs → `status:proposed` → triage → planned / needs-human; daily cap.
 - [x] GitHub Projects board with a column per status (ADR-033): the tick mirrors the labels on it.
 - Acceptance: one Job Radar milestone (5–10 tickets) delivered with merges, plan approval and
