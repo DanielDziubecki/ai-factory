@@ -489,7 +489,7 @@ public static class UiCommand
             try
             {
                 var issues = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "open", "--limit", "1000", "--json", "number,title,labels,author,body"], null, cancellationToken);
-                var closed = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "closed", "--limit", "100", "--json", "number,title,labels"], null, cancellationToken);
+                var closed = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "closed", "--limit", "100", "--json", "number,title,labels,author"], null, cancellationToken);
                 var prs = await gh.RunAsync(repo, ["pr", "list", "--repo", repo, "--state", "open", "--limit", "200", "--json", "number,headRefName"], null, cancellationToken);
                 if (issues.ExitCode != 0 || prs.ExitCode != 0 || closed.ExitCode != 0)
                 {
