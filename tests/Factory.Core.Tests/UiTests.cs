@@ -463,10 +463,11 @@ public sealed class DashboardTests
     [Fact]
     public void An_escalation_waits_for_you_with_its_reason_and_what_to_type()
     {
-        var view = Build([I(3, "needs-human", "Salary filter")],
+        var view = Build([I(3, "needs-human", "Salary filter") with { Author = "ddagents-ai" }],
             [E(3, "developer", "needs_human", 5, "in-dev", "needs-human", model: "m/x", error: "make check failed")]);
         var wait = Assert.Single(view.WaitsForYou);
         Assert.Equal(("escalation", "Salary filter", "make check failed"), (wait.Kind, wait.Title, wait.Why));
+        Assert.Equal("ddagents-ai", wait.Author);   // who opened it, so the inbox brief can trust a writer's title (ADR-161)
         Assert.Contains("/answer", wait.Hint, StringComparison.Ordinal);
         Assert.Equal("https://github.com/o/shop/issues/3", wait.IssueUrl);
     }
@@ -482,16 +483,19 @@ public sealed class DashboardTests
     [Fact]
     public void Without_a_recorded_origin_only_reject_is_hinted()
     {
-        Assert.StartsWith("/reject", Assert.Single(Build([I(3, "needs-human")], []).WaitsForYou).Hint, StringComparison.Ordinal);
+        var wait = Assert.Single(Build([I(3, "needs-human")], []).WaitsForYou);
+        Assert.StartsWith("/reject", wait.Hint, StringComparison.Ordinal);
+        Assert.Null(wait.Author);   // the list gave no author
     }
 
     [Fact]
     public void A_closed_issue_left_in_flight_waits_for_you()
     {
-        var view = Build([], [], closed: [I(9, "in-dev", "OpenTelemetry baseline"), I(7, "merged"), I(3, "proposed"), I(4, "rejected"), new StatusIssue(5, "no status", [])]);
+        var view = Build([], [], closed: [I(9, "in-dev", "OpenTelemetry baseline") with { Author = "ddagents-ai" }, I(7, "merged"), I(3, "proposed"), I(4, "rejected"), new StatusIssue(5, "no status", [])]);
 
         var wait = Assert.Single(view.WaitsForYou);
         Assert.Equal((9, "closed", "OpenTelemetry baseline"), (wait.Issue, wait.Kind, wait.Title));
+        Assert.Equal("ddagents-ai", wait.Author);
         Assert.Contains("status:in-dev", wait.Why, StringComparison.Ordinal);
         Assert.Contains("status:merged", wait.Hint, StringComparison.Ordinal);
         Assert.Equal("https://github.com/o/shop/issues/9", wait.IssueUrl);
