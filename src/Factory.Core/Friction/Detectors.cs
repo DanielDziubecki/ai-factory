@@ -186,11 +186,39 @@ public static class Detectors
             findings.Add(new Finding($"cost-outlier:{stage.Key}", CostOutlier,
                 $"some {stage.Key} runs cost far more than usual",
                 $"These runs cost more than {config.Factor.ToString("0.#", CultureInfo.InvariantCulture)} × the {stage.Key}'s median of ${median.ToString("0.000", CultureInfo.InvariantCulture)} over {costs.Count} runs: a prompt that reads too much, a loop of tool calls, or an input that grew.",
-                config.MinCount, Ordered(outliers)));
+                config.MinCount, [.. outliers.OrderBy(e => Spend.Ts(e)).Select(e => ToEvidence(e) with { Detail = CostDetail(e, median) })]));
         }
 
         return findings;
     }
+
+    // the run's own numbers first, so the cut falls on the event's text: "$1.840, 3.4× median, 412,345 in / 8,123 out, weighted use 520k, 14.9 min: …"
+    private static string CostDetail(JsonObject e, double median)
+    {
+        var cost = Spend.Cost(e);
+        List<string> parts = [$"${cost.ToString("0.000", CultureInfo.InvariantCulture)}", $"{(cost / median).ToString("0.0", CultureInfo.InvariantCulture)}× median"];
+        if (Long(e, "tokens_in") is { } tokensIn && Long(e, "tokens_out") is { } tokensOut)
+        {
+            parts.Add($"{tokensIn.ToString("N0", CultureInfo.InvariantCulture)} in / {tokensOut.ToString("N0", CultureInfo.InvariantCulture)} out");
+        }
+
+        if (ProviderBalance.LoadOf(e) is { } load)
+        {
+            parts.Add($"weighted use {Thousands(load)}k");
+        }
+
+        if (Long(e, "duration_ms") is { } ms)
+        {
+            parts.Add($"{(ms / 60_000.0).ToString("0.0", CultureInfo.InvariantCulture)} min");
+        }
+
+        var numbers = string.Join(", ", parts);
+        var text = (e["error"] ?? e["summary"] ?? e["reason"])?.ToString();
+        return OneLine(text is { Length: > 0 } ? $"{numbers}: {SecretMasker.Mask(text)}" : numbers, DetailMax);
+    }
+
+    private static long? Long(JsonObject e, string field) =>
+        e[field] is JsonValue v && v.TryGetValue<long>(out var n) && n >= 0 ? n : null;
 
     /// <summary>
     /// A stage where more than <c>share_above</c> of its runs (on at least <c>min_runs</c>) had an answer
