@@ -60,7 +60,7 @@ public static class Inbox
 /// One wait for Daniel as the inbox reads it: the page's wait item (ADR-052), its product and repo, and the
 /// commands the issue takes now (<see cref="ChatCommands"/>): none for a merge or a closed issue, which no
 /// command moves. <see cref="Author"/> is the login that opened the issue, when the page's list gave it: the brief
-/// trusts its title when that login writes to the repo (ADR-159).
+/// trusts its title when that login writes to the repo (ADR-161).
 /// </summary>
 public sealed record InboxWait(string Product, string Repo, int Issue, string Title, string Kind, string Summary, IReadOnlyList<CommandKind> Allowed, string? Author = null)
 {
@@ -143,7 +143,7 @@ public static class InboxWaits
 
     /// <summary>
     /// What the brief reads of each wait: its title, from GitHub, trusted only when its author has write access to the
-    /// wait's repo (<paramref name="writers"/>, per repo; ADR-027, ADR-159), otherwise untrusted data the injection gate
+    /// wait's repo (<paramref name="writers"/>, per repo; ADR-027, ADR-161), otherwise untrusted data the injection gate
     /// reads; and the page's sentence on why it waits, the factory's own record (ADR-052), trusted as in the issue chat (ADR-054).
     /// A wait with no known author, or a repo missing from <paramref name="writers"/>, is untrusted.
     /// </summary>

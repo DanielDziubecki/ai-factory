@@ -81,7 +81,7 @@ public sealed class InboxBriefStore(string path)
 /// (no tools) from the waits' titles and the page's sentences; cached per set of waits (<see cref="InboxWaits.Key"/>),
 /// so a page refresh runs no model and only a changed wait does. Brakes as a chat turn: the budgets and the chats'
 /// daily limit (<see cref="ChatBudget"/>), the injection gate on the titles by non-writers. A title is trusted when its
-/// author has write access to its repo (<paramref name="writers"/>, asked only when a new brief is written; ADR-159);
+/// author has write access to its repo (<paramref name="writers"/>, asked only when a new brief is written; ADR-161);
 /// without that seam nobody is. A failed brief isn't tried again for the same waits for <see cref="RetryAfter"/>.
 /// </summary>
 public sealed class InboxBriefWriter(ChatRole role, Func<IReadOnlyList<StageInput>, CancellationToken, Task<GateVerdict>> gate, IAgentRunner runner,

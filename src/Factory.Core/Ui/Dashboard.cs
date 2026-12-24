@@ -125,7 +125,7 @@ public sealed record WaitItem(int Issue, string Title, string Kind, string Why, 
     /// <summary>For a PR that waits for a merge: what to decide from (ADR-141); null when its approval recorded no card.</summary>
     public DecisionCard? Card { get; init; }
 
-    /// <summary>The GitHub login that opened the issue, where the page's list gave it (ADR-159).</summary>
+    /// <summary>The GitHub login that opened the issue, where the page's list gave it (ADR-161).</summary>
     public string? Author { get; init; }
 }
 

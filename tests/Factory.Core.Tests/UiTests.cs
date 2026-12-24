@@ -424,7 +424,7 @@ public sealed class DashboardTests
             [E(3, "developer", "needs_human", 5, "in-dev", "needs-human", model: "m/x", error: "make check failed")]);
         var wait = Assert.Single(view.WaitsForYou);
         Assert.Equal(("escalation", "Salary filter", "make check failed"), (wait.Kind, wait.Title, wait.Why));
-        Assert.Equal("ddagents-ai", wait.Author);   // who opened it, so the inbox brief can trust a writer's title (ADR-159)
+        Assert.Equal("ddagents-ai", wait.Author);   // who opened it, so the inbox brief can trust a writer's title (ADR-161)
         Assert.Contains("/answer", wait.Hint, StringComparison.Ordinal);
         Assert.Equal("https://github.com/o/shop/issues/3", wait.IssueUrl);
     }
