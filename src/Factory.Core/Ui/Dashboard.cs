@@ -124,6 +124,9 @@ public sealed record WaitItem(int Issue, string Title, string Kind, string Why, 
 {
     /// <summary>For a PR that waits for a merge: what to decide from (ADR-141); null when its approval recorded no card.</summary>
     public DecisionCard? Card { get; init; }
+
+    /// <summary>The GitHub login that opened the issue, where the page's list gave it (ADR-159).</summary>
+    public string? Author { get; init; }
 }
 
 /// <summary>
@@ -251,7 +254,7 @@ public static class Dashboard
             var you = ForYou(issue, events, pr, repo, input.MergeGate);
             if (you is not null)
             {
-                waits.Add(you with { Title = title });
+                waits.Add(you with { Title = title, Author = issue.Author });
             }
 
             if (issue.Statuses.Count == 0)
@@ -293,7 +296,8 @@ public static class Dashboard
                 waits.Add(new WaitItem(issue.Number, Clean(issue.Title, TitleMax), "deploy",
                     Clean("its deploy failed in production and the rollback failed: " + (moved["reason"]?.ToString() ?? "see the issue"), TextMax),
                     "fix production in Railway, then /approve · /reject <reason>", IssueUrl(repo, issue.Number), PrOf(issue.Number), PrOf(issue.Number) is { } p ? PrUrl(repo, p) : null,
-                    Clean(moved["summary"]?.ToString() ?? HumanBrief.RollbackFailed(moved["head_sha"]?.ToString() ?? "?", "see the issue"), SummaryMax)));
+                    Clean(moved["summary"]?.ToString() ?? HumanBrief.RollbackFailed(moved["head_sha"]?.ToString() ?? "?", "see the issue"), SummaryMax))
+                { Author = issue.Author });
                 continue;
             }
 
@@ -302,7 +306,8 @@ public static class Dashboard
                 "its work is on main: set status:merged · otherwise reopen it, or set status:rejected",
                 IssueUrl(repo, issue.Number), null, null,
                 Clean($"It was closed while still in status:{status}, and the tick moves only open issues, so the tickets that depend on it wait. "
-                    + "If its work is on main, set status:merged; otherwise reopen it or set status:rejected.", SummaryMax)));
+                    + "If its work is on main, set status:merged; otherwise reopen it or set status:rejected.", SummaryMax))
+            { Author = issue.Author });
         }
 
         var agents = input.Runs
