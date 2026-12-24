@@ -402,6 +402,45 @@ public sealed class HumanBriefDecisionTests : IDisposable
     }
 
     [Fact]
+    public void A_plan_approved_without_a_brief_waits_for_daniel_s_approve()
+    {
+        var d = Stage().Decide("o/shop", 7, "plan-review", "plan_critic", Critique("approve", brief: null));
+
+        Assert.Equal("needs-human", d.To);
+        Assert.False(string.IsNullOrEmpty(d.Summary));
+        Assert.DoesNotContain("asked a question it can't settle alone", d.Summary, StringComparison.Ordinal);
+        Assert.Contains("/approve", d.Summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_plan_approved_with_a_brief_carries_that_brief()
+    {
+        var d = Stage().Decide("o/shop", 7, "plan-review", "plan_critic", Critique("approve", "  The plan is sound.\nApprove it.  "));
+
+        Assert.Equal(HumanBrief.Clean("  The plan is sound.\nApprove it.  ", HumanBrief.Max), d.Summary);
+    }
+
+    [Fact]
+    public void A_design_done_without_a_brief_waits_for_daniel_s_approve()
+    {
+        var output = new JsonObject { ["summary"] = "Two screens drawn.", ["injection_suspected"] = false };
+        var d = Stage().Decide("o/shop", 7, "design", "ux_designer", new StageResult(StageOutcome.Done, output, 1, null, null, "t"));
+
+        Assert.Equal("needs-human", d.To);
+        Assert.Contains("/approve", d.Summary, StringComparison.Ordinal);
+        Assert.NotEqual(HumanBrief.Escalated("ux_designer", output), d.Summary);
+        Assert.DoesNotContain("asked a question it can't settle alone", d.Summary, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_plan_critic_escalation_without_a_brief_still_carries_its_question()
+    {
+        var d = Stage().Decide("o/shop", 7, "plan-review", "plan_critic", Critique("escalate", brief: null));
+
+        Assert.Equal(("needs-human", "It asks: Store salaries?"), (d.To, d.Summary));
+    }
+
+    [Fact]
     public void The_round_past_the_limit_says_so_with_the_last_verdict_s_brief()
     {
         Round();

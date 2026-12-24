@@ -50,6 +50,10 @@ public static class HumanBrief
     public static string Escalated(string role, JsonObject? output) =>
         Of(output) ?? $"The {Name(role)} asked a question it can't settle alone. It is in the {Name(role)}'s last comment on the issue: answer it there.";
 
+    /// <summary>The plan or design waits for Daniel's routine sign-off (ADR-128, ADR-160): no question was asked.</summary>
+    public static string SignOff(string role) =>
+        $"The {(role == "ux_designer" ? "design" : "plan")} is ready and waits for your sign-off: /approve it, /answer with what to change, or /reject it.";
+
     /// <summary>A loop ran out of rounds (budgets.yml loops): the factory's sentence, then the stage's brief of its last verdict.</summary>
     public static string RoundsOut(string role, string on, int round, int limit, string bound, JsonObject? output) =>
         Clean(
