@@ -17,7 +17,7 @@ public sealed class FrictionDetectorTests
 
     internal static FrictionConfig Config() => FrictionConfig.Load(Path.Combine(Paths.Config, "friction.yml"));
 
-    private static BudgetsConfig Budgets() => BudgetsConfig.Load(Path.Combine(Paths.Config, "budgets.yml"));
+    internal static BudgetsConfig Budgets() => BudgetsConfig.Load(Path.Combine(Paths.Config, "budgets.yml"));
 
     private static int _ids;
 
@@ -189,6 +189,82 @@ public sealed class FrictionDetectorTests
 
         var outlier = Assert.Single(Find([.. events]), f => f.Fingerprint == "cost-outlier:reviewer");
         Assert.Equal(1, outlier.Count);
+        Assert.Contains("median of $0.100 over 8 runs", outlier.Explanation, StringComparison.Ordinal);
+    }
+
+    // a reviewer run with every number ADR-139 events carry
+    private static JsonObject Costed(double hoursAgo, double cost, string? error = null, string outcome = "done")
+    {
+        var e = E(hoursAgo, "reviewer", outcome, "m", cost: cost, error: error);
+        e["load"] = 520_000.0;
+        e["tokens_in"] = 412_345L;
+        e["tokens_out"] = 8_123L;
+        e["duration_ms"] = 894_000L;
+        return e;
+    }
+
+    private static Finding Outliers(params JsonObject[] outliers) =>
+        Assert.Single(Find([.. Enumerable.Range(0, 6).Select(i => Costed(i + 1, 0.10)), .. outliers]), f => f.Fingerprint == "cost-outlier:reviewer");
+
+    [Fact]
+    public void A_cost_outlier_s_evidence_shows_the_run_s_cost_ratio_tokens_use_and_duration()
+    {
+        var detail = Assert.Single(Outliers(Costed(10, 0.50)).Evidence).Detail;
+
+        Assert.Equal("$0.500, 5.0× median, 412,345 in / 8,123 out, weighted use 520k, 14.9 min", detail);
+    }
+
+    [Fact]
+    public void A_cost_outlier_s_ratio_is_to_the_median_its_explanation_shows()
+    {
+        var finding = Outliers(Costed(10, 0.50));
+
+        Assert.Contains("median of $0.100", finding.Explanation, StringComparison.Ordinal);
+        Assert.StartsWith("$0.500, 5.0× median", finding.Evidence[0].Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_cost_outlier_from_before_every_call_was_counted_shows_cost_and_ratio_only()
+    {
+        // no event in this window has a load, so the old runs are compared among themselves (ADR-139)
+        var events = Enumerable.Range(0, 6).Select(i => E(i + 1, "reviewer", "done", "m", cost: 0.10)).ToList();
+        events.Add(E(10, "reviewer", "done", "m", cost: 0.50));
+
+        var outlier = Assert.Single(Find([.. events]), f => f.Fingerprint == "cost-outlier:reviewer");
+
+        Assert.Equal("$0.500, 5.0× median", Assert.Single(outlier.Evidence).Detail);
+    }
+
+    [Fact]
+    public void A_timed_out_cost_outlier_shows_its_numbers_then_its_error()
+    {
+        var detail = Assert.Single(Outliers(Costed(10, 0.50, error: "timed out after 15 min (budgets.yml timeouts_minutes.review)", outcome: "needs_human")).Evidence).Detail!;
+
+        Assert.StartsWith("$0.500, 5.0× median, 412,345 in / 8,123 out, weighted use 520k, 14.9 min", detail, StringComparison.Ordinal);
+        Assert.EndsWith(": timed out after 15 min (budgets.yml timeouts_minutes.review)", detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n", detail, StringComparison.Ordinal);
+        Assert.True(detail.Length <= Detectors.DetailMax);
+    }
+
+    [Fact]
+    public void A_cost_outlier_s_long_error_is_masked_and_cut_after_its_numbers()
+    {
+        var token = string.Concat("ghp_", "abcdefghijklmnopqrstuvwxyz", "0123456789");
+        var detail = Assert.Single(Outliers(Costed(10, 0.50, error: $"boom\nGH_TOKEN={token} " + new string('x', 400))).Evidence).Detail!;
+
+        Assert.StartsWith("$0.500, 5.0× median", detail, StringComparison.Ordinal);
+        Assert.Contains("boom", detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n", detail, StringComparison.Ordinal);
+        Assert.DoesNotContain(token, detail, StringComparison.Ordinal);
+        Assert.True(detail.Length <= Detectors.DetailMax);
+    }
+
+    [Fact]
+    public void Other_detectors_evidence_keeps_the_event_s_own_text()
+    {
+        var failure = Assert.Single(Find(E(1, "refiner", "needs_human", "m", error: "timed out after 10 min", cost: 5)), f => f.Detector == Detectors.StageFailure);
+
+        Assert.Equal("timed out after 10 min", Assert.Single(failure.Evidence).Detail);
     }
 
     // ADR-132: a run whose first answer the schema rejected, as StageRunner records it
@@ -434,6 +510,20 @@ public sealed class FrictionIssueTests
 
         Assert.Equal(("stage-failure:refiner:invalid_output", 4), FrictionIssues.Marker(body));
         Assert.Contains("`factory ops --issue <this issue>`", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_cost_outlier_s_body_says_what_each_run_cost_a_successful_one_too()
+    {
+        var events = Enumerable.Range(0, 6).Select(i => FrictionDetectorTests.E(i + 1, "reviewer", "done", "m", cost: 0.10)).ToList();
+        var dear = FrictionDetectorTests.E(10, "reviewer", "done", "m", cost: 0.50);
+        events.Add(dear);
+        var finding = Assert.Single(Detectors.Find(events, FrictionDetectorTests.Config(), FrictionDetectorTests.Budgets(), JudgeWorld.Empty, Now),
+            f => f.Fingerprint == "cost-outlier:reviewer");
+
+        var body = FrictionIssues.Body(new FrictionStep(finding, FrictionAction.Open, null, 1, null), FrictionDetectorTests.Config(), Now);
+
+        Assert.Contains($"{dear["id"]}: $0.500, 5.0× median", body, StringComparison.Ordinal);
     }
 
     [Fact]
