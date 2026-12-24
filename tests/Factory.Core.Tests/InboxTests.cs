@@ -24,8 +24,9 @@ public sealed class InboxTests : IDisposable
 
     private static readonly IReadOnlyList<CommandKind> SpecEscalation = ChatCommands.Allowed(Rules, ["needs-human"], "critique", null);
 
-    private static InboxWait Wait(string product, int issue, string kind = "escalation", string summary = "The critic wants a source.", IReadOnlyList<CommandKind>? allowed = null) =>
-        new(product, $"o/{product}", issue, $"Ticket {issue}", kind, summary, allowed ?? (kind == "merge" ? [] : SpecEscalation));
+    private static InboxWait Wait(string product, int issue, string kind = "escalation", string summary = "The critic wants a source.", IReadOnlyList<CommandKind>? allowed = null,
+        string? author = null) =>
+        new(product, $"o/{product}", issue, $"Ticket {issue}", kind, summary, allowed ?? (kind == "merge" ? [] : SpecEscalation), author);
 
     private static readonly IReadOnlyList<InboxWait> Two = [Wait("shop", 7), Wait("blog", 3, "plan", "A plan waits.", [CommandKind.Approve, CommandKind.Reject])];
 
@@ -34,11 +35,11 @@ public sealed class InboxTests : IDisposable
     [Fact]
     public void The_waits_come_from_the_page_with_their_repo_and_commands()
     {
-        WaitItem Item(string product, int issue, string kind, string summary) =>
-            new(issue, $"Ticket {issue}", kind, "short why", "/answer", $"https://github.com/o/{product}/issues/{issue}", null, null, summary, product);
+        WaitItem Item(string product, int issue, string kind, string summary, string? author = null) =>
+            new(issue, $"Ticket {issue}", kind, "short why", "/answer", $"https://github.com/o/{product}/issues/{issue}", null, null, summary, product) { Author = author };
 
         var waits = InboxWaits.From(
-            [Item("shop", 7, "escalation", "The critic wants a source."), Item("blog", 3, "merge", ""), Item("gone", 1, "plan", "x")],
+            [Item("shop", 7, "escalation", "The critic wants a source.", "ddagents-ai"), Item("blog", 3, "merge", ""), Item("gone", 1, "plan", "x")],
             new Dictionary<string, string> { ["shop"] = "o/shop", ["blog"] = "o/blog" },
             (repo, issue, kind) => InboxWaits.Allowed(Rules, kind, repo == "o/shop" ? "critique" : null, null));
 
@@ -48,6 +49,8 @@ public sealed class InboxTests : IDisposable
         Assert.Equal("short why", waits[1].Summary);                       // no summary: the short reason
         Assert.Equal(SpecEscalation, waits[0].Allowed);
         Assert.Empty(waits[1].Allowed);                                    // a merge takes no command
+        Assert.Equal("ddagents-ai", waits[0].Author);                      // who opened it, for the brief's trust (ADR-159)
+        Assert.Null(waits[1].Author);
     }
 
     [Fact]
@@ -77,15 +80,92 @@ public sealed class InboxTests : IDisposable
         Assert.Contains("Nothing waits", InboxWaits.Facts([]), StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void The_brief_reads_titles_as_untrusted_and_the_pages_sentences_as_the_factorys()
-    {
-        var inputs = InboxWaits.BriefInputs(Two);
+    private static Dictionary<string, IReadOnlySet<string>> Writers(string repo, params string[] logins) =>
+        new Dictionary<string, IReadOnlySet<string>> { [repo] = new HashSet<string>(logins) };
 
-        Assert.Equal(4, inputs.Count);
-        Assert.False(inputs.Single(i => i.Source == "shop #7: the issue's title on GitHub").Trusted);
-        Assert.True(inputs.Single(i => i.Source == "factory ui: why shop #7 waits").Trusted);
-        Assert.Equal("The critic wants a source.", inputs.Single(i => i.Source == "factory ui: why shop #7 waits").Text);
+    [Fact]
+    public void The_brief_trusts_a_title_written_by_a_writer_of_its_repo_and_names_the_author()
+    {
+        var inputs = InboxWaits.BriefInputs([Wait("shop", 7, author: "ddagents-ai")], Writers("o/shop", "ddagents-ai", "DanielDziubecki"));
+
+        var title = inputs.Single(i => i.Source.StartsWith("shop #7: the issue's title on GitHub", StringComparison.Ordinal));
+        Assert.True(title.Trusted);
+        Assert.Contains("ddagents-ai", title.Source, StringComparison.Ordinal);
+        Assert.Equal("Ticket 7", title.Text);
+    }
+
+    [Theory]
+    [InlineData("stranger")]
+    [InlineData(null)]
+    public void The_brief_reads_a_title_by_a_non_writer_or_an_unknown_author_as_untrusted(string? author)
+    {
+        var inputs = InboxWaits.BriefInputs([Wait("shop", 7, author: author)], Writers("o/shop", "ddagents-ai"));
+
+        Assert.Equal(2, inputs.Count);
+        Assert.False(inputs.Single(i => i.Source.StartsWith("shop #7: the issue's title on GitHub", StringComparison.Ordinal)).Trusted);
+        var why = inputs.Single(i => i.Source == "factory ui: why shop #7 waits");
+        Assert.True(why.Trusted);                                          // the page's sentence is the factory's own
+        Assert.Equal("The critic wants a source.", why.Text);
+    }
+
+    [Fact]
+    public void The_brief_trusts_an_author_only_in_the_repo_they_write_to()
+    {
+        var writers = new Dictionary<string, IReadOnlySet<string>> { ["o/shop"] = new HashSet<string> { "alice" }, ["o/blog"] = new HashSet<string> { "bob" } };
+
+        var inputs = InboxWaits.BriefInputs([Wait("shop", 7, author: "alice"), Wait("blog", 3, author: "alice")], writers);
+
+        Assert.True(inputs.Single(i => i.Source.StartsWith("shop #7: the issue's title", StringComparison.Ordinal)).Trusted);
+        Assert.False(inputs.Single(i => i.Source.StartsWith("blog #3: the issue's title", StringComparison.Ordinal)).Trusted);
+    }
+
+    [Fact]
+    public async Task A_failed_writers_lookup_trusts_nobody_in_that_repo()
+    {
+        // gh answers 404 for every login, as for a missing token or a login that isn't a collaborator
+        var writers = await InboxWaits.WritersAsync(new PermissionGh([]), [Wait("shop", 7, author: "ddagents-ai")], CancellationToken.None);
+
+        Assert.False(InboxWaits.BriefInputs([Wait("shop", 7, author: "ddagents-ai")], writers)[0].Trusted);
+    }
+
+    [Fact]
+    public async Task A_gh_that_cannot_run_trusts_nobody_and_does_not_throw()
+    {
+        var writers = await InboxWaits.WritersAsync(new ThrowingGh(), [Wait("shop", 7, author: "ddagents-ai")], CancellationToken.None);
+
+        Assert.False(InboxWaits.BriefInputs([Wait("shop", 7, author: "ddagents-ai")], writers)[0].Trusted);
+    }
+
+    [Fact]
+    public async Task The_writers_are_asked_per_repo_for_the_distinct_authors_of_its_waits()
+    {
+        var gh = new PermissionGh(new() { ["ddagents-ai"] = "admin", ["stranger"] = "read" });
+
+        var writers = await InboxWaits.WritersAsync(gh,
+            [Wait("shop", 7, author: "ddagents-ai"), Wait("shop", 8, author: "ddagents-ai"), Wait("shop", 9, author: "stranger"), Wait("blog", 3)], CancellationToken.None);
+
+        Assert.Equal(["ddagents-ai"], writers["o/shop"]);
+        Assert.Equal(2, gh.Calls.Count);                                   // one lookup per distinct author; blog's wait has none
+    }
+
+    private sealed class PermissionGh(Dictionary<string, string> permissions) : IGh
+    {
+        public List<IReadOnlyList<string>> Calls { get; } = [];
+
+        public Task<AgentResult> RunAsync(string repo, IReadOnlyList<string> args, string? stdin, CancellationToken cancellationToken)
+        {
+            Calls.Add(args);
+            var login = args[1].Split('/')[^2];
+            return Task.FromResult(permissions.TryGetValue(login, out var p)
+                ? new AgentResult(0, p + "\n", "", false, TimeSpan.Zero)
+                : new AgentResult(1, "", "HTTP 404", false, TimeSpan.Zero));
+        }
+    }
+
+    private sealed class ThrowingGh : IGh
+    {
+        public Task<AgentResult> RunAsync(string repo, IReadOnlyList<string> args, string? stdin, CancellationToken cancellationToken) =>
+            throw new System.ComponentModel.Win32Exception("gh: no such file");
     }
 
     [Fact]
@@ -315,6 +395,93 @@ public sealed class InboxTests : IDisposable
         Assert.Contains("chat_turns_per_day", spent.Error, StringComparison.Ordinal);
         Assert.Contains(Logged(), e => e["outcome"]!.GetValue<string>() == "gate_suspected");
         Assert.Contains(Logged(), e => e["outcome"]!.GetValue<string>() == IssueChat.Refused);
+    }
+
+    private static readonly IReadOnlyList<InboxWait> ByWriters = [Wait("shop", 7, author: "ddagents-ai"), Wait("blog", 3, "plan", "A plan waits.", [CommandKind.Approve, CommandKind.Reject], "DanielDziubecki")];
+
+    private sealed class WritersStub(IReadOnlyDictionary<string, IReadOnlySet<string>> answer)
+    {
+        public int Calls { get; private set; }
+
+        public Task<IReadOnlyDictionary<string, IReadOnlySet<string>>> AskAsync(IReadOnlyList<InboxWait> waits, CancellationToken cancellationToken)
+        {
+            Calls++;
+            return Task.FromResult(answer);
+        }
+    }
+
+    private static readonly IReadOnlyDictionary<string, IReadOnlySet<string>> BothRepos = new Dictionary<string, IReadOnlySet<string>>
+    {
+        ["o/shop"] = new HashSet<string> { "ddagents-ai", "DanielDziubecki" },
+        ["o/blog"] = new HashSet<string> { "ddagents-ai", "DanielDziubecki" },
+    };
+
+    [Fact]
+    public async Task A_brief_whose_titles_are_all_by_writers_gives_the_gate_only_trusted_inputs()
+    {
+        var pi = new Pi(Brief);
+        var gated = new List<IReadOnlyList<StageInput>>();
+        var writers = new WritersStub(BothRepos);
+
+        var record = await new InboxBriefWriter(Role(Inbox.BriefRole), Gate(GateOutcome.Clean, gated), pi, Briefs(), Log(), Schemas, new FixedClock(Now), writers.AskAsync)
+            .WriteAsync(ByWriters, CancellationToken.None);
+
+        Assert.All(Assert.Single(gated), i => Assert.True(i.Trusted, i.Source));
+        Assert.Null(record.Error);
+        Assert.Equal(2, record.Sentences.Count);
+        Assert.Contains(Logged(), e => e["outcome"]!.GetValue<string>() == "gate_clean");
+    }
+
+    [Fact]
+    public async Task A_brief_with_a_strangers_title_gives_it_to_the_gate_untrusted_and_a_suspected_one_runs_no_model()
+    {
+        var pi = new Pi(Brief);
+        var gated = new List<IReadOnlyList<StageInput>>();
+        var writers = new WritersStub(BothRepos);
+        IReadOnlyList<InboxWait> mixed = [Wait("shop", 7, author: "ddagents-ai"), Wait("shop", 8, author: "stranger")];
+
+        var record = await new InboxBriefWriter(Role(Inbox.BriefRole), Gate(GateOutcome.Suspected, gated), pi, Briefs(), Log(), Schemas, new FixedClock(Now), writers.AskAsync)
+            .WriteAsync(mixed, CancellationToken.None);
+
+        var seen = Assert.Single(gated);
+        Assert.True(seen.Single(i => i.Source.StartsWith("shop #7: the issue's title", StringComparison.Ordinal)).Trusted);
+        Assert.False(seen.Single(i => i.Source.StartsWith("shop #8: the issue's title", StringComparison.Ordinal)).Trusted);
+        Assert.Empty(pi.Calls);
+        Assert.Contains("injection gate suspects a waiting issue's title", record.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_stored_brief_or_a_spent_budget_asks_no_writers()
+    {
+        var pi = new Pi(Brief);
+        var writers = new WritersStub(BothRepos);
+        var store = Briefs();
+        store.Save(new InboxBriefRecord { Key = InboxWaits.Key(ByWriters), Issues = InboxWaits.Issues(ByWriters), Ts = Now.AddMinutes(-5), Waits = 2, Sentences = [new("shop", 7, "stored.")] });
+
+        var fresh = await new InboxBriefWriter(Role(Inbox.BriefRole), Gate(GateOutcome.Clean), pi, store, Log(), Schemas, new FixedClock(Now), writers.AskAsync)
+            .WriteAsync(ByWriters, CancellationToken.None);
+        var spent = await new InboxBriefWriter(Role(Inbox.BriefRole, Budgets(chats: 0)), Gate(GateOutcome.Clean), pi, new InboxBriefStore(Path.Combine(_tmp, "b2.json")), Log(), Schemas,
+            new FixedClock(Now), writers.AskAsync).WriteAsync(ByWriters, CancellationToken.None);
+
+        Assert.Equal(0, writers.Calls);
+        Assert.Equal("stored.", Assert.Single(fresh.Sentences).Text);
+        Assert.Contains("chat_turns_per_day", spent.Error, StringComparison.Ordinal);
+        Assert.Empty(pi.Calls);
+    }
+
+    [Fact]
+    public async Task A_writers_lookup_that_answers_nobody_leaves_the_titles_untrusted_and_the_brief_goes_on()
+    {
+        var pi = new Pi(Brief);
+        var gated = new List<IReadOnlyList<StageInput>>();
+        var gh = new PermissionGh([]);   // every permission lookup fails like gh's 404
+
+        var record = await new InboxBriefWriter(Role(Inbox.BriefRole), Gate(GateOutcome.Clean, gated), pi, Briefs(), Log(), Schemas, new FixedClock(Now),
+            (waits, ct) => InboxWaits.WritersAsync(gh, waits, ct)).WriteAsync(ByWriters, CancellationToken.None);
+
+        Assert.All(Assert.Single(gated).Where(i => i.Source.Contains("the issue's title", StringComparison.Ordinal)), i => Assert.False(i.Trusted));
+        Assert.Null(record.Error);
+        Assert.Single(pi.Calls);
     }
 
     [Fact]

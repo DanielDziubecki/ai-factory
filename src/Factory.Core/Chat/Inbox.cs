@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Factory.Core.Commands;
+using Factory.Core.GitHub;
 using Factory.Core.Notify;
 using Factory.Core.Plans;
 using Factory.Core.Stages;
@@ -58,9 +59,10 @@ public static class Inbox
 /// <summary>
 /// One wait for Daniel as the inbox reads it: the page's wait item (ADR-052), its product and repo, and the
 /// commands the issue takes now (<see cref="ChatCommands"/>): none for a merge or a closed issue, which no
-/// command moves.
+/// command moves. <see cref="Author"/> is the login that opened the issue, when the page's list gave it: the brief
+/// trusts its title when that login writes to the repo (ADR-159).
 /// </summary>
-public sealed record InboxWait(string Product, string Repo, int Issue, string Title, string Kind, string Summary, IReadOnlyList<CommandKind> Allowed)
+public sealed record InboxWait(string Product, string Repo, int Issue, string Title, string Kind, string Summary, IReadOnlyList<CommandKind> Allowed, string? Author = null)
 {
     /// <summary>How the brief and the chat name it: <c>shop #57</c>.</summary>
     public string Name => $"{Product} #{Inbox.Num(Issue)}";
@@ -81,7 +83,7 @@ public static class InboxWaits
         return [.. waits.Where(w => repos.ContainsKey(w.Product)).Select(w =>
         {
             var repo = repos[w.Product];
-            return new InboxWait(w.Product, repo, w.Issue, w.Title, w.Kind, w.Summary.Length > 0 ? w.Summary : w.Why, allowed(repo, w.Issue, w.Kind));
+            return new InboxWait(w.Product, repo, w.Issue, w.Title, w.Kind, w.Summary.Length > 0 ? w.Summary : w.Why, allowed(repo, w.Issue, w.Kind), w.Author);
         })];
     }
 
@@ -140,16 +142,20 @@ public static class InboxWaits
     }
 
     /// <summary>
-    /// What the brief reads of each wait: its title, from GitHub, as untrusted data the injection gate reads; and
-    /// the page's sentence on why it waits, the factory's own record (ADR-052), trusted as in the issue chat (ADR-054).
+    /// What the brief reads of each wait: its title, from GitHub, trusted only when its author has write access to the
+    /// wait's repo (<paramref name="writers"/>, per repo; ADR-027, ADR-159), otherwise untrusted data the injection gate
+    /// reads; and the page's sentence on why it waits, the factory's own record (ADR-052), trusted as in the issue chat (ADR-054).
+    /// A wait with no known author, or a repo missing from <paramref name="writers"/>, is untrusted.
     /// </summary>
-    public static IReadOnlyList<StageInput> BriefInputs(IReadOnlyList<InboxWait> waits)
+    public static IReadOnlyList<StageInput> BriefInputs(IReadOnlyList<InboxWait> waits, IReadOnlyDictionary<string, IReadOnlySet<string>> writers)
     {
         ArgumentNullException.ThrowIfNull(waits);
+        ArgumentNullException.ThrowIfNull(writers);
         var inputs = new List<StageInput>();
         foreach (var w in waits)
         {
-            inputs.Add(new($"{w.Name}: the issue's title on GitHub", w.Title));
+            var trusted = w.Author is { } author && writers.TryGetValue(w.Repo, out var repoWriters) && repoWriters.Contains(author);
+            inputs.Add(new($"{w.Name}: the issue's title on GitHub, by {w.Author ?? "an unknown author"}", w.Title, trusted));
             if (!string.IsNullOrWhiteSpace(w.Summary))
             {
                 inputs.Add(new($"factory ui: why {w.Name} waits", w.Summary.Trim(), Trusted: true));
@@ -157,6 +163,36 @@ public static class InboxWaits
         }
 
         return inputs;
+    }
+
+    /// <summary>
+    /// The writers among the waits' authors, per repo (<see cref="RepoWriters.AmongAsync"/>): asked once per repo for its
+    /// distinct authors. Fails closed: a repo whose lookup can't run (gh missing, a broken process) has no writers.
+    /// </summary>
+    public static async Task<IReadOnlyDictionary<string, IReadOnlySet<string>>> WritersAsync(IGh gh, IReadOnlyList<InboxWait> waits, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(gh);
+        ArgumentNullException.ThrowIfNull(waits);
+        var writers = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal);
+        foreach (var repo in waits.GroupBy(w => w.Repo, StringComparer.Ordinal))
+        {
+            var authors = repo.Select(w => w.Author).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
+            if (authors.Count == 0)
+            {
+                continue;
+            }
+
+            try
+            {
+                writers[repo.Key] = await RepoWriters.AmongAsync(gh, repo.Key, authors, cancellationToken);
+            }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+            {
+                writers[repo.Key] = new HashSet<string>();
+            }
+        }
+
+        return writers;
     }
 
     /// <summary>

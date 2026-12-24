@@ -80,12 +80,16 @@ public sealed class InboxBriefStore(string path)
 /// unblocks the most work, each naming its issue and the one action it needs. Written by the <c>inbox_brief</c> role
 /// (no tools) from the waits' titles and the page's sentences; cached per set of waits (<see cref="InboxWaits.Key"/>),
 /// so a page refresh runs no model and only a changed wait does. Brakes as a chat turn: the budgets and the chats'
-/// daily limit (<see cref="ChatBudget"/>), the injection gate on the titles. A failed brief isn't tried again for the
-/// same waits for <see cref="RetryAfter"/>.
+/// daily limit (<see cref="ChatBudget"/>), the injection gate on the titles by non-writers. A title is trusted when its
+/// author has write access to its repo (<paramref name="writers"/>, asked only when a new brief is written; ADR-159);
+/// without that seam nobody is. A failed brief isn't tried again for the same waits for <see cref="RetryAfter"/>.
 /// </summary>
 public sealed class InboxBriefWriter(ChatRole role, Func<IReadOnlyList<StageInput>, CancellationToken, Task<GateVerdict>> gate, IAgentRunner runner,
-    InboxBriefStore store, EventLog events, SchemaValidator schemas, TimeProvider? clock = null)
+    InboxBriefStore store, EventLog events, SchemaValidator schemas, TimeProvider? clock = null,
+    Func<IReadOnlyList<InboxWait>, CancellationToken, Task<IReadOnlyDictionary<string, IReadOnlySet<string>>>>? writers = null)
 {
+    private static readonly IReadOnlyDictionary<string, IReadOnlySet<string>> Nobody = new Dictionary<string, IReadOnlySet<string>>();
+
     public static readonly TimeSpan RetryAfter = TimeSpan.FromMinutes(30);
 
     /// <summary>
@@ -136,7 +140,7 @@ public sealed class InboxBriefWriter(ChatRole role, Func<IReadOnlyList<StageInpu
             return Failed($"no model ran: {refused}");
         }
 
-        var inputs = InboxWaits.BriefInputs(waits);
+        var inputs = InboxWaits.BriefInputs(waits, writers is null ? Nobody : await writers(waits, cancellationToken));
         var verdict = await gate(inputs, cancellationToken);
         Record(IssueChat.GatePrefix + verdict.Outcome.ToString().ToLowerInvariant(), TransitionRules.SystemActor,
             error: verdict.Model is null ? verdict.Reason : $"{verdict.Reason} [{verdict.Model}]");
