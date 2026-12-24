@@ -1,4 +1,4 @@
-# ADR-159 Required approvals are no escalations
+# ADR-160 Required approvals are no escalations
 
 Status: accepted (2026-12-24)
 

@@ -468,7 +468,7 @@ public static class Metrics
     }
 
     /// <summary>
-    /// ADR-128's rule on a move to needs-human before its event exists (ADR-159): from, stage, outcome and
+    /// ADR-128's rule on a move to needs-human before its event exists (ADR-160): from, stage, outcome and
     /// actor all match one of the two sign-off moves.
     /// </summary>
     public static bool IsRequiredApproval(string? from, string? stage, string? outcome, string? actor) =>

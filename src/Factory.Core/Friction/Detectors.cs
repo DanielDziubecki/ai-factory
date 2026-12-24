@@ -103,7 +103,7 @@ public static class Detectors
     /// <summary>
     /// Moves to needs-human of one kind (stage and outcome). A no-output move counts under <see cref="StageFailures"/>.
     /// A required approval (ADR-128: the plan or design waiting for Daniel's /approve) is the route transitions.yml
-    /// takes on purpose, not a stage asking too readily, so it is no escalation (ADR-159).
+    /// takes on purpose, not a stage asking too readily, so it is no escalation (ADR-160).
     /// </summary>
     public static IReadOnlyList<Finding> Escalations(IEnumerable<JsonObject> window, int minCount) =>
         [.. window
