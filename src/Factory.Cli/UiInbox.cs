@@ -128,7 +128,8 @@ internal sealed class UiInbox
             Func<IReadOnlyList<StageInput>, CancellationToken, Task<GateVerdict>> gate = key is null
                 ? (_, _) => Task.FromResult(new GateVerdict(GateOutcome.Unavailable, $"no OpenRouter key in {FactoryState.OpenRouterEnvPath()} (ADR-024)", null, null, null))
                 : (inputs, ct) => new InjectionGate(new OpenRouterJev(_http, attention, key), attention).CheckAsync(inputs, ct);
-            var record = await new InboxBriefWriter(await RoleAsync(Inbox.BriefRole), gate, new IncusAgentRunner(), _briefs, events, _schemas)
+            var record = await new InboxBriefWriter(await RoleAsync(Inbox.BriefRole), gate, new IncusAgentRunner(), _briefs, events, _schemas,
+                    writers: (w, ct) => InboxWaits.WritersAsync(_gh, w, ct))
                 .WriteAsync(waits, _stopping);
             lock (_briefLock)
             {
