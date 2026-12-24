@@ -383,6 +383,49 @@ public sealed class DashboardTests
     }
 
     [Fact]
+    public void Each_product_gets_its_own_eta_and_the_page_the_whole_factorys()
+    {
+        // ADR-159: shop's three merges each took a 2 h spec and a 3 h build; blog has none, so it borrows shop's
+        JsonObject Move(double hoursAgo, int issue, string from, string to) => new()
+        {
+            ["ts"] = Now.AddHours(-hoursAgo).ToString("O"),
+            ["repo"] = "o/shop",
+            ["issue"] = issue,
+            ["stage"] = "system",
+            ["outcome"] = "done",
+            ["from_status"] = from,
+            ["to_status"] = to,
+        };
+        List<JsonObject> events = [.. Enumerable.Range(100, 3).SelectMany(n => new[]
+        {
+            Move(30, n, "planned", "refining"), Move(28, n, "critique", "ready"), Move(27, n, "ready", "in-dev"), Move(24, n, "in-review", "merged"),
+        })];
+        var oneSlot = new DashboardLimits(40, 1, 15, 150);
+        DashboardInput Input(string product, IReadOnlyList<StatusIssue> issues, Dictionary<int, IReadOnlyList<int>> deps) => new()
+        {
+            Repo = "o/" + product,
+            Product = product,
+            Now = Now,
+            Issues = issues,
+            Dependencies = deps,
+            Events = events,
+            StatusOrder = Order,
+            Limits = oneSlot,
+        };
+        var shop = Input("shop", [I(4, "planned")], []);
+        var blog = Input("blog", [I(5, "planned"), I(6, "planned")], new() { [6] = [5] });
+
+        var view = Dashboard.BuildAll([shop, blog]);
+        var single = Dashboard.Build(shop);
+
+        Assert.Equal(5.0, view.Products.Single(p => p.Name == "shop").Eta!.P50Hours);
+        Assert.Equal((10.0, true), (view.Products.Single(p => p.Name == "blog").Eta!.P50Hours!.Value, view.Products.Single(p => p.Name == "blog").Eta!.CrossProductFallback));
+        Assert.Equal((15.0, 3), (view.Eta!.P50Hours!.Value, view.Eta.TicketsCounted));
+        Assert.Equal(single.Eta, Assert.Single(single.Products).Eta);
+        Assert.Equal(5.0, single.Eta!.P50Hours);
+    }
+
+    [Fact]
     public void Rows_follow_the_pipeline_order_and_issues_without_a_status_are_left_out()
     {
         var view = Build([I(7, "needs-human"), new StatusIssue(8, "an idea", ["type:feature"]), I(9, "planned"), I(3, "in-dev")], []);
@@ -650,7 +693,9 @@ public sealed class DashboardTests
         var paths = FactoryPaths.Discover(AppContext.BaseDirectory);
         var limits = DashboardLimits.Parse(File.ReadAllText(Path.Combine(paths.Config, "budgets.yml")));
         Assert.Equal((1000, 4, 100.0, 5000.0), (limits.StageRunsPerDay, limits.TickParallel, limits.PerTicketUsd, limits.MonthlyUsd));
-        Assert.Equal(new DashboardLimits(0, 1, 0, 0), DashboardLimits.Parse("rate_limits:\n  wip_in_dev: 2\n"));
+        Assert.Equal((3, 5), (limits.WipRefining, limits.WipInDev));
+        Assert.Equal(new DashboardLimits(0, 1, 0, 0) { WipInDev = 2 }, DashboardLimits.Parse("rate_limits:\n  wip_in_dev: 2\n"));
+        Assert.Equal((0, 0), (DashboardLimits.Parse("rate_limits:\n  tick_parallel: 2\n").WipRefining, DashboardLimits.Parse("").WipInDev));
         Assert.True(limits.FailureRate1h > 0);
         Assert.True(limits.MinRuns1h > 0);
         Assert.Equal(0.8, limits.MonthlyAlertAt, 6);

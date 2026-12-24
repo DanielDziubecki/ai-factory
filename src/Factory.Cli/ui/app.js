@@ -139,6 +139,7 @@ function renderStatus(v) {
   const full = h.runs_per_day && h.runs_today >= h.runs_per_day;
   const near = h.runs_per_day && h.runs_today >= 0.8 * h.runs_per_day;
   $("stats").replaceChildren(
+    etaItem(shown ? shown.eta : v.eta),
     el("span", {}, "runs today ", el("b", { class: full ? "bad" : near ? "warn" : "" }, `${h.runs_today}${h.runs_per_day ? "/" + h.runs_per_day : ""}`)),
     el("span", {}, "running ", el("b", {}, `${h.running}/${h.parallel}`)),
     el("span", {}, "spent today ", el("b", {}, usd(h.cost_today))),
@@ -164,6 +165,46 @@ function renderStatus(v) {
       ? act(`${pp(shown.name)}/resume`)
       : act(`${pp(shown.name)}/pause`, `Pause ${shown.name}? The tick starts nothing new on it; the other products go on, and its running stages finish.`);
   }
+}
+
+// ---- the delivery ETA of the open tickets (ADR-159): p50 to p75, with what it leaves out
+const hours = (x) => (Math.round(x * 10) / 10).toFixed(1);
+
+function etaItem(eta) {
+  if (!eta) return null;
+  const n = `n=${eta.sample_size}${eta.cross_product_fallback ? ", cross-product" : ""}`;
+  const across = eta.cross_product_fallback ? "merged tickets across all products" : "merged tickets";
+  const left = [
+    eta.waiting_for_you ? `${eta.waiting_for_you} waiting for you` : "",
+    eta.blocked_on_human ? `${eta.blocked_on_human} blocked on you` : "",
+    eta.unclaimed ? `${eta.unclaimed} unclaimed` : "",
+  ].filter(Boolean);
+  const excludes = left.length ? `excludes ${left.join(", ")}` : "";
+  const note = eta.limit_reset_note;
+  const label = el("span", { class: "label" }, "ETA open tickets · likely–cautious");
+  const why = (...parts) => el("span", { class: "why" }, ...parts.filter(Boolean).map((t, i) => el("span", { class: i === 1 && t.startsWith("excludes") && eta.waiting_for_you ? "you" : "" }, t)));
+  const reset = note ? el("span", { class: "reset", role: "note" },
+    svg("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" }, svg("circle", { cx: 8, cy: 8, r: 6.2 }), svg("path", { d: "M8 4.5V8l2.4 1.6" })), note) : null;
+  const cls = (extra) => ["eta", extra, note ? "warn" : ""].filter(Boolean).join(" ");
+  if (!eta.sufficient) {
+    return el("span", { class: cls("none"), tabindex: 0, title: `Too few merged tickets in the last 30 days to estimate: ${eta.sample_size} of 3.${note ? " " + note + "." : ""}` },
+      label, el("b", { "aria-label": "No estimate: insufficient data" }, el("span", { class: "p50" }, "–")),
+      why(`insufficient data (n=${eta.sample_size}/3)`), reset);
+  }
+  if (eta.tickets_counted === 0) {
+    return el("span", { class: cls("none"), tabindex: 0, title: `No ticket is in the automated queue${excludes ? `; ${excludes}` : ""}. ${n} ${across}, last 30 days.${note ? " " + note + "." : ""}` },
+      label, el("b", { "aria-label": "No ticket in the automated queue" }, el("span", { class: "p50" }, "0"), el("span", { class: "unit" }, "h")),
+      why("no ticket in the automated queue", excludes), reset);
+  }
+  const p50 = eta.p50_hours, p75 = eta.p75_hours;
+  const step = p75 > 0 ? Math.min(10, Math.max(1, Math.round((p50 / p75) * 10))) * 10 : 100;
+  const tickets = `${eta.tickets_counted} ticket${eta.tickets_counted === 1 ? "" : "s"}`;
+  return el("span", { class: cls(""), tabindex: 0,
+    title: `${tickets} in the automated queue${excludes ? `; ${excludes}` : ""}; ${n} ${across}, last 30 days.${note ? " " + note + "." : ""}` },
+    label,
+    el("b", { "aria-label": `Estimated ${hours(p50)} to ${hours(p75)} hours` }, el("span", { class: "p50" }, hours(p50)), el("span", { class: "p75" }, `–${hours(p75)}`), el("span", { class: "unit" }, "h")),
+    el("span", { class: `strip w-${step}`, "aria-hidden": "true" }, el("i", { class: "to75" }), el("i", { class: "to50" })),
+    why(tickets, excludes, n), reset);
 }
 
 // ---- which product the page shows (ADR-060)
