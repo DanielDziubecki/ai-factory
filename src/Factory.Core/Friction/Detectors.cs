@@ -100,10 +100,15 @@ public static class Detectors
                 minCount, Ordered(g)))
             .OrderBy(f => f.Fingerprint, StringComparer.Ordinal)];
 
-    /// <summary>Moves to needs-human of one kind (stage and outcome). A no-output move counts under <see cref="StageFailures"/>.</summary>
+    /// <summary>
+    /// Moves to needs-human of one kind (stage and outcome). A no-output move counts under <see cref="StageFailures"/>.
+    /// A required approval (ADR-128: the plan or design waiting for Daniel's /approve) is the route transitions.yml
+    /// takes on purpose, not a stage asking too readily, so it is no escalation (ADR-160).
+    /// </summary>
     public static IReadOnlyList<Finding> Escalations(IEnumerable<JsonObject> window, int minCount) =>
         [.. window
-            .Where(e => e["to_status"]?.ToString() == Transitions.TransitionRules.NeedsHuman && Outcome(e) != IssueStage.NoOutputOutcome)
+            .Where(e => e["to_status"]?.ToString() == Transitions.TransitionRules.NeedsHuman && Outcome(e) != IssueStage.NoOutputOutcome
+                && !Ui.Metrics.IsRequiredApproval(e))
             .GroupBy(e => (Stage: Stage(e), Outcome: Outcome(e)))
             .Select(g => new Finding(
                 $"escalation:{g.Key.Stage}:{g.Key.Outcome}", Escalation,

@@ -464,18 +464,19 @@ public static class Metrics
     public static bool IsRequiredApproval(JsonObject e)
     {
         ArgumentNullException.ThrowIfNull(e);
-        if (!IsNeedsHuman(e))
-        {
-            return false;
-        }
+        return IsNeedsHuman(e) && IsRequiredApproval(e["from_status"]?.ToString(), e["stage"]?.ToString(), e["outcome"]?.ToString(), e["actor"]?.ToString());
+    }
 
-        var stage = e["stage"]?.ToString();
-        return (e["from_status"]?.ToString(), stage, e["outcome"]?.ToString()) switch
+    /// <summary>
+    /// ADR-128's rule on a move to needs-human before its event exists (ADR-160): from, stage, outcome and
+    /// actor all match one of the two sign-off moves.
+    /// </summary>
+    public static bool IsRequiredApproval(string? from, string? stage, string? outcome, string? actor) =>
+        (from, stage, outcome) switch
         {
-            ("plan-review", "plan_critic", "approve") or ("design", "ux_designer", "done") => e["actor"]?.ToString() == stage,
+            ("plan-review", "plan_critic", "approve") or ("design", "ux_designer", "done") => actor == stage,
             _ => false,
         };
-    }
 
     /// <summary>A stage's verdict on the issue: the event it writes, without a model, naming its outcome.</summary>
     private static bool Decision(JsonObject e, string stage) =>
