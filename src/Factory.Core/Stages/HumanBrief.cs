@@ -50,7 +50,7 @@ public static class HumanBrief
     public static string Escalated(string role, JsonObject? output) =>
         Of(output) ?? $"The {Name(role)} asked a question it can't settle alone. It is in the {Name(role)}'s last comment on the issue: answer it there.";
 
-    /// <summary>The plan or design waits for Daniel's routine sign-off (ADR-128, ADR-159): no question was asked.</summary>
+    /// <summary>The plan or design waits for Daniel's routine sign-off (ADR-128, ADR-160): no question was asked.</summary>
     public static string SignOff(string role) =>
         $"The {(role == "ux_designer" ? "design" : "plan")} is ready and waits for your sign-off: /approve it, /answer with what to change, or /reject it.";
 

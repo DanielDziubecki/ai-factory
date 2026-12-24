@@ -363,7 +363,7 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
             return new(on, move.To, move.Reason, flags, null)
             {
                 Summary = move.To != TransitionRules.NeedsHuman ? null
-                    : Ui.Metrics.IsRequiredApproval(from, role, on, role) ? HumanBrief.Of(result.Output) ?? HumanBrief.SignOff(role)   // ADR-159
+                    : Ui.Metrics.IsRequiredApproval(from, role, on, role) ? HumanBrief.Of(result.Output) ?? HumanBrief.SignOff(role)   // ADR-160
                     : HumanBrief.Escalated(role, result.Output),
             };
         }
