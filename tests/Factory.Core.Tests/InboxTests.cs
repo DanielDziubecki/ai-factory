@@ -49,7 +49,7 @@ public sealed class InboxTests : IDisposable
         Assert.Equal("short why", waits[1].Summary);                       // no summary: the short reason
         Assert.Equal(SpecEscalation, waits[0].Allowed);
         Assert.Empty(waits[1].Allowed);                                    // a merge takes no command
-        Assert.Equal("ddagents-ai", waits[0].Author);                      // who opened it, for the brief's trust (ADR-159)
+        Assert.Equal("ddagents-ai", waits[0].Author);                      // who opened it, for the brief's trust (ADR-161)
         Assert.Null(waits[1].Author);
     }
 

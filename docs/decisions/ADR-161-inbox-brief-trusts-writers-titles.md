@@ -1,4 +1,4 @@
-# ADR-159 The inbox brief trusts a waiting issue's title by a writer — amends ADR-080
+# ADR-161 The inbox brief trusts a waiting issue's title by a writer — amends ADR-080
 
 Status: accepted (2026-12-24)
 
