@@ -199,6 +199,7 @@ public sealed class InboxBriefWriter(ChatRole role, Func<IReadOnlyList<StageInpu
             return ([], "the brief block holds no JSON object");
         }
 
+        DropExtraFields(json);
         var errors = schemas.ValidateAnswer(Inbox.BriefSchema, json);
         if (errors.Count > 0)
         {
@@ -211,6 +212,19 @@ public sealed class InboxBriefWriter(ChatRole role, Func<IReadOnlyList<StageInpu
             .Take(Inbox.SentencesMax)
             .ToList();
         return sentences.Count == 0 ? ([], "no sentence of the brief named a wait it was given") : (sentences, null);
+    }
+
+    // A sentence is read by its three fields and shown as text: a field the model adds of its own (`product_note`,
+    // 2026-12-24) is left out like a sentence about another issue, not a reason to show no brief for half an hour.
+    private static void DropExtraFields(JsonObject json)
+    {
+        foreach (var sentence in (json["sentences"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            foreach (var extra in sentence.Select(f => f.Key).Where(k => k is not ("product" or "issue" or "text")).ToList())
+            {
+                sentence.Remove(extra);
+            }
+        }
     }
 
     private void Record(string outcome, string actor, string? error = null, PiOutput? pi = null, TimeSpan? duration = null) =>
