@@ -39,6 +39,13 @@ public sealed class DevelopmentTests : IDisposable
         public List<(IReadOnlyList<string> Command, string Cwd)> Calls { get; } = [];
         public Dictionary<string, AgentResult> Rules { get; } = new(StringComparer.Ordinal);
         public List<string> Pulled { get; } = [];
+        public List<IReadOnlyList<string>> RootCalls { get; } = [];
+
+        public Task<AgentResult> ExecAsRootAsync(string sandbox, IReadOnlyList<string> command, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            RootCalls.Add(command);
+            return Task.FromResult(Ok());
+        }
 
         public Task<AgentResult> ExecAsync(string sandbox, IReadOnlyList<string> command, string workingDirectory, TimeSpan timeout, CancellationToken cancellationToken)
         {
@@ -129,8 +136,24 @@ public sealed class DevelopmentTests : IDisposable
         Assert.Equal("git -C /home/agent/src/shop config user.email ddagents-ai@users.noreply.github.com", lines[1]);
         Assert.Equal("git -C /home/agent/src/shop fetch -q --no-tags origin +refs/heads/main:refs/remotes/origin/main", lines[2]);
         Assert.Equal("git -C /home/agent/src/shop rev-parse refs/remotes/origin/main", lines[3]);
-        Assert.Contains("rm -rf -- /home/agent/work/shop-7 /home/agent/work/shop-7.bundle", lines);
+        Assert.Contains("rm -rf -- /home/agent/work/shop-7", lines);
+        Assert.Contains("rm -rf -- /home/agent/work/shop-7.bundle", lines);
         Assert.Contains($"git -C /home/agent/src/shop worktree add -q -B factory/7-m1-t1-walking-skeleton /home/agent/work/shop-7 {Base}", lines);
+        Assert.Empty(box.RootCalls);
+    }
+
+    [Fact]
+    public async Task Preparing_removes_a_worktree_and_bundle_the_agent_can_t_remove_as_root()
+    {
+        var box = new Sandbox();
+        box.Rules["git -C /home/agent/src/shop rev-parse refs/remotes/origin/main"] = Ok(Base + "\n");
+        box.Rules["git -C /home/agent/work/shop-7 rev-parse HEAD"] = Ok(Base + "\n");
+        box.Rules["rm -rf"] = Exit(1, "rm: cannot remove '/home/agent/work/shop-7/e2e/test-results/.last-run.json': Permission denied");
+
+        var sha = await Dev(box, new Git()).PrepareAsync(Product, Work, "ddagents-ai", CancellationToken.None);
+
+        Assert.Equal(Base, sha);
+        Assert.Equal(["/home/agent/work shop-7", "/home/agent/work shop-7.bundle"], box.RootCalls.Select(c => string.Join(' ', c.Skip(4))));
     }
 
     [Fact]
@@ -797,6 +820,17 @@ public sealed class AgentExecTests
         var runuser = args.ToList().IndexOf("runuser");
         Assert.Equal(["runuser", "-u", "agent", "--", "bash", "-c"], args.Skip(runuser).Take(6));
         Assert.Equal(["bash", "make", "check"], args.TakeLast(3));   // the command is arguments, never parsed by a shell
+    }
+
+    [Fact]
+    public void Root_commands_run_without_runuser_as_arguments_under_a_time_limit()
+    {
+        var args = IncusSandbox.RootArguments("shop", ["sh", "-c", "script", "sh", "/home/agent/work", "shop-7"], TimeSpan.FromMinutes(5));
+
+        Assert.Equal(["exec", "shop"], args.Take(2));
+        Assert.DoesNotContain("runuser", args);
+        var dashes = args.ToList().IndexOf("--");
+        Assert.Equal(["--", "timeout", "--kill-after=30", "300", "sh", "-c", "script", "sh", "/home/agent/work", "shop-7"], args.Skip(dashes));
     }
 
     [Fact]

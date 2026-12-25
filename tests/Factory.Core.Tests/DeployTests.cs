@@ -812,15 +812,22 @@ public sealed class DeployRunTests : IDisposable
 
 public sealed class SandboxSmokeTests
 {
-    private sealed class Sandbox(int exitCode = 0) : ISandbox
+    private sealed class Sandbox(int exitCode = 0, bool agentCantRemove = false) : ISandbox
     {
         public List<(IReadOnlyList<string> Command, string Dir)> Runs { get; } = [];
+        public List<string> RootCalls { get; } = [];
 
         public Task<AgentResult> ExecAsync(string sandbox, IReadOnlyList<string> command, string workingDirectory, TimeSpan timeout, CancellationToken cancellationToken)
         {
             Runs.Add((command, workingDirectory));
-            var code = command[0] == "env" ? exitCode : 0;
-            return Task.FromResult(new AgentResult(code, "1 passed", "", false, TimeSpan.Zero));
+            var code = command[0] == "env" ? exitCode : agentCantRemove && command[0] == "rm" ? 1 : 0;
+            return Task.FromResult(new AgentResult(code, "1 passed", code == 0 ? "" : "Permission denied", false, TimeSpan.Zero));
+        }
+
+        public Task<AgentResult> ExecAsRootAsync(string sandbox, IReadOnlyList<string> command, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            RootCalls.Add(string.Join(' ', command.Skip(4)));   // after sh -c <script> sh: "<parent> <name>"
+            return Task.FromResult(new AgentResult(0, "", "", false, TimeSpan.Zero));
         }
 
         public Task PullAsync(string sandbox, string path, string localPath, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -843,6 +850,17 @@ public sealed class SandboxSmokeTests
         var smoke = sandbox.Runs.Last();
         Assert.Equal(["env", "E2E_BASE_URL=https://shop-staging.up.railway.app", "make", "e2e"], smoke.Command);
         Assert.Equal("/home/agent/work/shop-deploy", smoke.Dir);
+    }
+
+    [Fact]
+    public async Task A_deploy_worktree_the_agent_can_t_remove_is_removed_as_root_and_the_suite_runs()
+    {
+        var sandbox = new Sandbox(agentCantRemove: true);
+
+        var result = await new SandboxSmokeRunner(sandbox, Shop, Config).RunAsync(new string('c', 40), Config.Staging.Url, CancellationToken.None);
+
+        Assert.True(result.Passed);
+        Assert.Equal(["/home/agent/work shop-deploy"], sandbox.RootCalls);
     }
 
     [Fact]
