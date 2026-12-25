@@ -57,6 +57,13 @@ public interface ISandbox
     Task<AgentResult> ExecAsync(string sandbox, IReadOnlyList<string> command, string workingDirectory, TimeSpan timeout, CancellationToken cancellationToken);
 
     Task PullAsync(string sandbox, string path, string localPath, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// A fixed command as root in the sandbox, from <c>/</c> (ADR-162): only <see cref="WorktreeCleaner"/> uses it,
+    /// as a fallback when the agent can't clear one of the factory's own work folders.
+    /// </summary>
+    Task<AgentResult> ExecAsRootAsync(string sandbox, IReadOnlyList<string> command, TimeSpan timeout, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("this sandbox runs nothing as root");
 }
 
 /// <summary>git on the VPS, outside every sandbox, with an optional environment for this one process.</summary>
@@ -99,7 +106,8 @@ public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceCo
         var main = Sha((await RequireAsync(box, ["git", "-C", w.RepoDir, "rev-parse", OriginMain], "git rev-parse of main", cancellationToken)).Stdout)
             ?? throw new InvalidOperationException("git rev-parse gave no commit for main in the sandbox");
         await sandbox.ExecAsync(box, ["git", "-C", w.RepoDir, "worktree", "remove", "--force", w.Worktree], IncusAgentRunner.AgentHome, GitTimeout, cancellationToken);
-        await RequireAsync(box, ["rm", "-rf", "--", w.Worktree, w.Bundle], "clearing the old worktree", cancellationToken);
+        await WorktreeCleaner.ClearAsync(sandbox, box, w.Worktree, "clearing the old worktree", GitTimeout, cancellationToken);
+        await WorktreeCleaner.ClearAsync(sandbox, box, w.Bundle, "clearing the old worktree", GitTimeout, cancellationToken);
         await RequireAsync(box, ["git", "-C", w.RepoDir, "worktree", "prune"], "git worktree prune", cancellationToken);
         await RequireAsync(box, ["mkdir", "-p", "--", Path.GetDirectoryName(w.Worktree)!.Replace('\\', '/')], "making the work folder", cancellationToken);
         await RequireAsync(box, ["git", "-C", w.RepoDir, "worktree", "add", "-q", "-B", w.Branch, w.Worktree, main], "git worktree add", cancellationToken);

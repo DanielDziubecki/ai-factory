@@ -229,6 +229,20 @@ public sealed class IncusSandbox : ISandbox
         return IncusAgentRunner.ExecAsAgentAsync(sandbox, limited, timeout + TimeSpan.FromMinutes(1), cancellationToken, workingDirectory: workingDirectory);
     }
 
+    public Task<AgentResult> ExecAsRootAsync(string sandbox, IReadOnlyList<string> command, TimeSpan timeout, CancellationToken cancellationToken) =>
+        IncusAgentRunner.Run("incus", RootArguments(sandbox, command, timeout), timeout + TimeSpan.FromMinutes(1), cancellationToken);
+
+    /// <summary>
+    /// `incus exec` as root (ADR-162): no runuser, from `/`, the command as arguments after `--` under the same
+    /// `timeout` limit as the agent's commands, so no shell parses anything the factory passes.
+    /// </summary>
+    public static IReadOnlyList<string> RootArguments(string sandbox, IReadOnlyList<string> command, TimeSpan timeout)
+    {
+        ArgumentNullException.ThrowIfNull(command);
+        var seconds = ((int)timeout.TotalSeconds).ToString(CultureInfo.InvariantCulture);
+        return ["exec", sandbox, "--cwd", "/", "--", "timeout", "--kill-after=30", seconds, .. command];
+    }
+
     public async Task PullAsync(string sandbox, string path, string localPath, CancellationToken cancellationToken)
     {
         var result = await IncusAgentRunner.Run("incus", ["file", "pull", $"{sandbox}{path}", localPath], TimeSpan.FromMinutes(5), cancellationToken);

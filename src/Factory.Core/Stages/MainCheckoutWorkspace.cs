@@ -29,7 +29,7 @@ public sealed class MainCheckoutWorkspace(ISandbox sandbox)
         }
 
         await sandbox.ExecAsync(box, ["git", "-C", w.RepoDir, "worktree", "remove", "--force", w.Worktree], IncusAgentRunner.AgentHome, GitTimeout, cancellationToken);
-        await RequireAsync(box, ["rm", "-rf", "--", w.Worktree], "clearing the old worktree", cancellationToken);
+        await WorktreeCleaner.ClearAsync(sandbox, box, w.Worktree, "clearing the old worktree", GitTimeout, cancellationToken);
         await RequireAsync(box, ["git", "-C", w.RepoDir, "worktree", "prune"], "git worktree prune", cancellationToken);
         await RequireAsync(box, ["mkdir", "-p", "--", Path.GetDirectoryName(w.Worktree)!.Replace('\\', '/')], "making the work folder", cancellationToken);
         await RequireAsync(box, ["git", "-C", w.RepoDir, "worktree", "add", "-q", "--detach", w.Worktree, main], "git worktree add", cancellationToken);
