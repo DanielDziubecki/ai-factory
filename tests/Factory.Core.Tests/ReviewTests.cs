@@ -318,20 +318,38 @@ public sealed class ReviewWorkspaceTests
     private static readonly string Head = new('c', 40);
     private static readonly Workspace Work = Workspace.For(Product, 7, "whatever the title is now");
 
-    private sealed class Sandbox(string fetched) : ISandbox
+    /// <summary>Records agent and root commands in one ordered log, root ones as "root: …"; can fail the agent's rm and the root step.</summary>
+    private sealed class Sandbox(string fetched, AgentResult? agentRm = null, AgentResult? root = null) : ISandbox
     {
-        public List<string> Calls { get; } = [];
+        public List<string> Log { get; } = [];
+
+        public List<string> Calls => [.. Log.Where(l => !l.StartsWith("root: ", StringComparison.Ordinal))];
+
+        public List<string> RootCalls => [.. Log.Where(l => l.StartsWith("root: ", StringComparison.Ordinal))];
 
         public Task<AgentResult> ExecAsync(string sandbox, IReadOnlyList<string> command, string workingDirectory, TimeSpan timeout, CancellationToken cancellationToken)
         {
             var line = string.Join(' ', command);
-            Calls.Add(line);
+            Log.Add(line);
+            if (agentRm is not null && line.StartsWith("rm -rf", StringComparison.Ordinal))
+            {
+                return Task.FromResult(agentRm);
+            }
+
             var stdout = line.Contains("rev-parse", StringComparison.Ordinal) ? fetched + "\n" : "";
             return Task.FromResult(new AgentResult(0, stdout, "", false, TimeSpan.Zero));
         }
 
+        public Task<AgentResult> ExecAsRootAsync(string sandbox, IReadOnlyList<string> command, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            Log.Add("root: " + string.Join(' ', command.Skip(3)));   // after sh -c <script>: "sh <parent> <name>"
+            return Task.FromResult(root ?? new AgentResult(0, "", "", false, TimeSpan.Zero));
+        }
+
         public Task PullAsync(string sandbox, string path, string localPath, CancellationToken cancellationToken) => throw new InvalidOperationException("a review pulls nothing");
     }
+
+    private static AgentResult Failed(string stderr) => new(1, "", stderr, false, TimeSpan.Zero);
 
     private static PullRequestSnapshot Pr(string branch = "factory/7-add-health") => PullRequestSnapshot.Parse(PullRequestTests.Pr(branch: branch, head: Head));
 
@@ -353,6 +371,34 @@ public sealed class ReviewWorkspaceTests
             $"git -C /home/agent/src/shop worktree add -q --detach /home/agent/work/shop-7 {Head}",
             "git -C /home/agent/work/shop-7 rev-parse HEAD",
         ], box.Calls);
+        Assert.Empty(box.RootCalls);
+    }
+
+    [Fact]
+    public async Task A_worktree_the_agent_can_t_remove_is_removed_as_root_before_the_prune()
+    {
+        var box = new Sandbox(Head, agentRm: Failed("rm: cannot remove '/home/agent/work/shop-7/e2e/test-results/.last-run.json': Permission denied"));
+
+        await new ReviewWorkspace(box).PrepareAsync(Product, Work, Pr(), CancellationToken.None);
+
+        Assert.Equal(["root: sh /home/agent/work shop-7"], box.RootCalls);
+        var rm = box.Log.IndexOf("rm -rf -- /home/agent/work/shop-7");
+        var root = box.Log.IndexOf("root: sh /home/agent/work shop-7");
+        var prune = box.Log.IndexOf("git -C /home/agent/src/shop worktree prune");
+        Assert.True(rm < root && root < prune, string.Join('\n', box.Log));
+        Assert.Contains($"git -C /home/agent/src/shop worktree add -q --detach /home/agent/work/shop-7 {Head}", box.Log);
+    }
+
+    [Fact]
+    public async Task A_worktree_neither_the_agent_nor_root_can_remove_stops_before_the_worktree_is_added()
+    {
+        var box = new Sandbox(Head, agentRm: Failed("Permission denied"), root: Failed("rm: cannot remove 'x': Device or resource busy"));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => new ReviewWorkspace(box).PrepareAsync(Product, Work, Pr(), CancellationToken.None));
+
+        Assert.StartsWith("clearing the old worktree failed:", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("rm: cannot remove 'x': Device or resource busy", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(box.Log, c => c.Contains("worktree add", StringComparison.Ordinal));
     }
 
     [Fact]

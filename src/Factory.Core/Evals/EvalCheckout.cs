@@ -57,7 +57,7 @@ public sealed class EvalCheckout(ISandbox sandbox)
         }
 
         await sandbox.ExecAsync(box, ["git", "-C", repo, "worktree", "remove", "--force", work], IncusAgentRunner.AgentHome, GitTimeout, cancellationToken);
-        await RequireAsync(box, ["rm", "-rf", "--", work], "clearing the old eval worktree", cancellationToken);
+        await WorktreeCleaner.ClearAsync(sandbox, box, work, "clearing the old eval worktree", GitTimeout, cancellationToken);
         await RequireAsync(box, ["git", "-C", repo, "worktree", "prune"], "git worktree prune", cancellationToken);
         await RequireAsync(box, ["git", "-C", repo, "worktree", "add", "-q", "--detach", work, full], "git worktree add", cancellationToken);
         var head = (await RequireAsync(box, ["git", "-C", work, "rev-parse", "HEAD"], "git rev-parse", cancellationToken)).Stdout.Trim();
