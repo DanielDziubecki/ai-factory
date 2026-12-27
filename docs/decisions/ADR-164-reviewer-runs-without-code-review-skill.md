@@ -1,4 +1,4 @@
-# ADR-162 The reviewer runs without the `code-review` skill — amends ADR-028
+# ADR-164 The reviewer runs without the `code-review` skill — amends ADR-028
 
 Status: accepted (2026-12-24)
 
