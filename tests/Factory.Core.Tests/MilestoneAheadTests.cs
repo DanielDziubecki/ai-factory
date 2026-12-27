@@ -134,12 +134,14 @@ public sealed class MilestoneAheadTests : IDisposable
     }
 
     [Fact]
-    public void Job_radar_plans_ahead_and_a_bad_value_is_refused()
+    public void A_product_plans_ahead_only_when_it_says_so_and_a_bad_value_is_refused()
     {
         var paths = FactoryPaths.Discover(AppContext.BaseDirectory);
-        Assert.True(ProductRegistration.Load(paths, "job-radar").PlanAhead);
+        Assert.False(ProductRegistration.Load(paths, "household").PlanAhead);   // left out on purpose: the next milestone waits for Daniel
         var dir = Path.Combine(_tmp, "products", "shop");
         Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "sandbox.env"), "REPOS=\"o/shop\"\nPLAN_AHEAD=\"yes\"\n");
+        Assert.True(ProductRegistration.Load(new FactoryPaths(_tmp), "shop").PlanAhead);
         File.WriteAllText(Path.Combine(dir, "sandbox.env"), "REPOS=\"o/shop\"\nPLAN_AHEAD=\"maybe\"\n");
         Assert.Throws<FormatException>(() => ProductRegistration.Load(new FactoryPaths(_tmp), "shop"));
         File.WriteAllText(Path.Combine(dir, "sandbox.env"), "REPOS=\"o/shop\"\n");

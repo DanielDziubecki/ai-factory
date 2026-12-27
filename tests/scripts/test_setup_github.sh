@@ -31,9 +31,9 @@ t_header() {
 }
 check "headers are read case-insensitively, without CR" t_header
 
-t_repos() { sg product_repos | grep -qx 'DanielDziubecki/job-radar'; }
+t_repos() { sg product_repos | grep -qx 'DanielDziubecki/household'; }
 check "the product repos come from products/*/sandbox.env" t_repos
-t_names() { sg product_names | grep -qx 'job-radar'; }
+t_names() { sg product_names | grep -qx 'household'; }
 check "the sandboxes are the registered products" t_names
 
 t_private() {

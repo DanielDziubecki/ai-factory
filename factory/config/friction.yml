@@ -31,12 +31,12 @@ detectors:
 # a draft PR to `repo`, always risk:high, never merged by the factory (ADR-013, ADR-035, ADR-057).
 # Its title says [risk:high] (and [touches-brake]) too, so nothing depends on the labels below.
 ops:
-  sandbox: job-radar               # whose sandbox it borrows: ai-factory is public and cloned there read-only
+  sandbox: factory-self            # whose sandbox it borrows: ai-factory is public and cloned there read-only (ADR-163)
   head_repo: ""                    # where its branch is pushed: "" for `repo` itself (write access; Daniel's approval rule stops a self-merge), or the account's fork, e.g. ddagents-ai/ai-factory, when write is revoked
   branch_prefix: factory-ops/
   labels: [risk:high, factory-ops]
   brake_label: touches-brake       # a proposal that wanted to change a brake: never applied, asked as a question
   diagnoses: 3                     # runs of the finding diagnosed for the role (factory diagnose, ADR-020)
-  eval_product: job-radar          # the product a changed judging role's answer key runs against (ADR-051)
+  eval_product: factory-self       # the product a changed judging role's answer key runs against (ADR-051); no key has cases from it yet, so such a proposal stays a draft (ADR-163)
   eval_cases_dir: ~/evalcases      # <role>-cases.jsonl, on the VPS only: private, never in a sandbox or this repo
   eval_k: 3
