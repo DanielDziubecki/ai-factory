@@ -44,7 +44,7 @@ public sealed class MergeGateTests
 
         // ADR-055: on for the products whose key passed, each listed on purpose; never the factory
         Assert.True(a.Enabled);
-        Assert.Equal(["job-radar"], a.Products);
+        Assert.Equal(["job-radar", "household"], a.Products);
         Assert.False(a.EnabledFor("ai-factory"));
         Assert.True(a.IsFactoryRepo("DanielDziubecki/AI-Factory"));   // GitHub names ignore case
         Assert.Equal("squash", a.Method);
@@ -66,7 +66,7 @@ public sealed class MergeGateTests
 
         static AttentionConfig Switch(bool enabled, string products) => AttentionConfig.Parse(Yaml
             .Replace("  enabled: true", $"  enabled: {(enabled ? "true" : "false")}", StringComparison.Ordinal)
-            .Replace("  products: [job-radar]", $"  products: {products}", StringComparison.Ordinal));
+            .Replace("  products: [job-radar, household]", $"  products: {products}", StringComparison.Ordinal));
     }
 
     [Theory]
