@@ -99,6 +99,9 @@ public sealed class CarriedWorkTests : IDisposable
         await Git(Origin, "checkout", "-q", "main");
         var main = await Commit(("map.md", "from main\n"), ("Feed.cs", "two\n"));
         await Git(_tmp, "clone", "-q", "-c", "core.autocrlf=false", Origin, Local.RepoDir);
+        // git merge refuses to start without an identity, which PrepareAsync gives the clone
+        await Git(Local.RepoDir, "config", "user.name", "factory");
+        await Git(Local.RepoDir, "config", "user.email", "factory@example.com");
         await Git(Local.RepoDir, "worktree", "add", "-q", "-B", Local.Branch, Local.Worktree, main);
         return (approved, main);
     }
