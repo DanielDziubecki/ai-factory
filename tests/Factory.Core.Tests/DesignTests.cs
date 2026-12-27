@@ -728,6 +728,15 @@ public sealed class DesignTests : IDisposable
     }
 
     [Fact]
+    public void Provision_puts_in_the_very_images_the_stages_run()
+    {
+        var script = File.ReadAllLines(Path.Combine(Paths.Root, "scripts", "sandbox.sh"));
+
+        Assert.Contains($"SCREENSHOT_IMAGE_ID=\"{DesignTools.Image}\"", script);
+        Assert.Contains($"SCAN_IMAGE=\"{SecretScan.Image}\"", script);
+    }
+
+    [Fact]
     public async Task A_design_s_check_skips_the_product_check_and_keeps_to_its_folder()
     {
         var (box, git) = Committed("design/issue-7/mockup/digest.html", "design/issue-7/tokens.css");
