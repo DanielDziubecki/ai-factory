@@ -15,7 +15,7 @@ refuses "a token with a space is refused" sr valid_reg_token 'AABCDEFGHIJ KLMNOP
 refuses "a token with a quote is refused" sr valid_reg_token 'AABCDEFGHIJKLMNOPQRSTUVW"XYZ'
 refuses "an empty token is refused" sr valid_reg_token ''
 
-t_repo() { [ "$(sr product_repo job-radar)" = "DanielDziubecki/job-radar" ]; }
+t_repo() { [ "$(sr product_repo household)" = "DanielDziubecki/household" ]; }
 check "the runner's repo is the product's first REPOS entry" t_repo
 refuses "an unregistered product has no repo" sr product_repo no-such-product
 
