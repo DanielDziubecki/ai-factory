@@ -32,6 +32,27 @@ public sealed record Finding(string Fingerprint, string Detector, string Title, 
 /// <summary>What the judge reads besides the event log: the open issues of each product repo, and the statuses a stage works on.</summary>
 public sealed record JudgeWorld(IReadOnlyDictionary<string, IReadOnlyList<OpenIssue>> OpenIssues, IReadOnlySet<string> StageStatuses)
 {
+    /// <summary>
+    /// The repos of the products registered today (ADR-165): an event of any other repo is a retired product's, and no
+    /// friction to fix. Null judges every event: also when a registration didn't load, so a typo hides nothing.
+    /// </summary>
+    public IReadOnlySet<string>? Repos { get; init; }
+
+    /// <summary>Every registered product's repos and the factory's own, for <see cref="Repos"/>; null when a registration doesn't load.</summary>
+    public static IReadOnlySet<string>? RegisteredRepos(FactoryPaths paths, string factoryRepo)
+    {
+        var broken = false;
+        var products = ProductRegistration.All(paths, _ => broken = true);
+        return broken ? null : new HashSet<string>(products.SelectMany(p => p.Repos).Append(factoryRepo), StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Whether the judge reads this event. One without a repo is the factory's own (the inbox's brief), so it counts.</summary>
+    public bool Judges(JsonObject e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        return Repos is null || e["repo"]?.ToString() is not { Length: > 0 } repo || Repos.Contains(repo);
+    }
+
     public static readonly JudgeWorld Empty = new(new Dictionary<string, IReadOnlyList<OpenIssue>>(StringComparer.Ordinal), new HashSet<string>(StringComparer.Ordinal));
 }
 
@@ -66,7 +87,8 @@ public static class Detectors
         ArgumentNullException.ThrowIfNull(budgets);
         ArgumentNullException.ThrowIfNull(world);
         var from = now - TimeSpan.FromDays(config.WindowDays);
-        var all = events.Where(e => !Notify.EventReader.IsWait(e) && e["stage"]?.ToString() != JudgeStage).ToList();
+        var log = events.Where(e => !Notify.EventReader.IsWait(e) && e["stage"]?.ToString() != JudgeStage).ToList();
+        var all = log.Where(world.Judges).ToList();
         var window = all.Where(e => Spend.Ts(e) is { } ts && ts > from && ts <= now).ToList();
         var d = config.Detectors;
         return
@@ -74,7 +96,7 @@ public static class Detectors
             .. StageFailures(window, d.StageFailure.MinCount),
             .. Escalations(window, d.Escalation.MinCount),
             .. RoundsOuts(window, d.RoundsOut.MinCount),
-            .. BreakerTrips(all, budgets.CircuitBreakers, from, now, d.Breaker.MinCount),
+            .. BreakerTrips(log, budgets.CircuitBreakers, from, now, d.Breaker.MinCount, all),
             .. CostOutliers(window, d.CostOutlier),
             .. RejectedOutputs(window, d.RejectedOutput),
             .. UseGrowths(all, d.UseGrowth, now),
@@ -132,9 +154,11 @@ public static class Detectors
     /// <summary>
     /// Episodes of the failure-rate breaker (ADR-040), replayed from the log: at each stage run in
     /// the window, the rule the tick applies to the hour before it. An episode starts at the first
-    /// run that trips it and ends at the first that doesn't; each episode is one count.
+    /// run that trips it and ends at the first that doesn't; each episode is one count. The breaker counts every
+    /// product together, so the replay does too; with <paramref name="judged"/> (ADR-165) an episode counts only when
+    /// those events alone trip the rule as well, so a retired product's failures make none.
     /// </summary>
-    public static IReadOnlyList<Finding> BreakerTrips(IReadOnlyList<JsonObject> all, CircuitBreakersConfig breaker, DateTimeOffset from, DateTimeOffset now, int minCount)
+    public static IReadOnlyList<Finding> BreakerTrips(IReadOnlyList<JsonObject> all, CircuitBreakersConfig breaker, DateTimeOffset from, DateTimeOffset now, int minCount, IReadOnlyList<JsonObject>? judged = null)
     {
         ArgumentNullException.ThrowIfNull(all);
         ArgumentNullException.ThrowIfNull(breaker);
@@ -143,13 +167,19 @@ public static class Detectors
             return [];
         }
 
-        var runs = all.Where(e => Spend.Ts(e) is { } ts && ts > from && ts <= now && (IsRun(e) || Outcome(e) == Tick.Crashed)).OrderBy(e => Spend.Ts(e)).ToList();
+        bool Trips(IReadOnlyList<JsonObject> events, DateTimeOffset at)
+        {
+            var rate = Spend.LastHour(events, at);
+            return rate.Runs >= Math.Max(1, breaker.MinRuns1h) && rate.Rate > breaker.StageFailureRate1h;
+        }
+
+        var runs = (judged ?? all).Where(e => Spend.Ts(e) is { } ts && ts > from && ts <= now && (IsRun(e) || Outcome(e) == Tick.Crashed)).OrderBy(e => Spend.Ts(e)).ToList();
         var episodes = new List<JsonObject>();
         var tripped = false;
         foreach (var run in runs)
         {
-            var rate = Spend.LastHour(all, Spend.Ts(run)!.Value);
-            var trips = rate.Runs >= Math.Max(1, breaker.MinRuns1h) && rate.Rate > breaker.StageFailureRate1h;
+            var at = Spend.Ts(run)!.Value;
+            var trips = Trips(all, at) && (judged is null || Trips(judged, at));
             if (trips && !tripped)
             {
                 episodes.Add(run);

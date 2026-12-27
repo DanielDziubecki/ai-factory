@@ -12,7 +12,7 @@ public sealed partial class FrictionConfig
 
     /// <summary>
     /// The pipeline status a new friction issue enters with (ADR-071): "proposed" sends it to triage like any
-    /// idea; "" keeps it out of the pipeline (ADR-066's rule), for `factory ops` or Daniel to take.
+    /// idea; "" keeps it out of the pipeline (ADR-165, as ADR-066 had it), for the orchestrator, `factory ops` or Daniel to take.
     /// </summary>
     public string Status { get; init; } = "";
     public int WindowDays { get; init; }
