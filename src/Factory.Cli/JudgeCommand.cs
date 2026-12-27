@@ -11,7 +11,7 @@ namespace Factory.Cli;
 /// factory judge [--apply] [--root DIR]
 ///
 /// The factory's daily judge of its own behaviour (ADR-057): code, not a model. Reads events.jsonl
-/// over friction.yml's window (every product's events, ADR-060), and the open issues of each
+/// over friction.yml's window (every registered product's events, ADR-060, ADR-165), and the open issues of each
 /// registered product that isn't paused, and finds recurring
 /// friction (factory/config/friction.yml). Prints what it found and what it would do; with --apply
 /// it opens one issue per new finding in the factory's repo (at most budgets.yml
@@ -68,7 +68,8 @@ public static class JudgeCommand
             }
         }
 
-        var findings = Detectors.Find(new EventReader(events.Path).All(), config, budgets, new JudgeWorld(open, Tick.StageStatuses(rules, models)), now);
+        var world = new JudgeWorld(open, Tick.StageStatuses(rules, models)) { Repos = JudgeWorld.RegisteredRepos(paths, config.Repo) };
+        var findings = Detectors.Find(new EventReader(events.Path).All(), config, budgets, world, now);
         var filer = gh is null ? null : new FrictionFiler(gh, tokens!.Login, config, events, Console.Error);
         var known = filer is null ? [] : await filer.KnownAsync(cancellationToken);
         var steps = FrictionIssues.Plan(findings, known, budgets.RateLimits.FrictionIssuesPerDay, now);

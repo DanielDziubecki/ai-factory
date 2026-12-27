@@ -76,6 +76,7 @@ public static class OpsCommand
                 Tick.StageStatuses(TransitionRules.Load(paths), models));
         }
 
+        world = world with { Repos = JudgeWorld.RegisteredRepos(paths, config.Repo) };
         var finding = Detectors.Find(all, config, budgets, world, now).FirstOrDefault(f => f.Fingerprint == target.Fingerprint);
         if (finding is null || finding.Count == 0)
         {
