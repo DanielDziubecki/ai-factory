@@ -114,6 +114,20 @@ public sealed class EventReader(string path)
         return approved;
     }
 
+    /// <summary>
+    /// The commit the review had approved when the merge gate sent the issue back over a conflict with main (ADR-166),
+    /// while that is still the issue's last move; null after any other move, whose reason may be to change the work.
+    /// </summary>
+    public string? ConflictHeadOf(string repo, int issue)
+    {
+        var last = All().LastOrDefault(e =>
+            e["repo"]?.ToString() == repo
+            && e["issue"] is JsonValue n && n.TryGetValue<int>(out var number) && number == issue
+            && e["to_status"] is JsonValue);
+        return last?["stage"]?.ToString() == Attention.MergeGate.EventStage && last["outcome"]?.ToString() == Attention.MergeGate.OnConflict
+            && last["head_sha"]?.ToString() is { } sha && Stages.PullRequests.IsSha(sha) ? sha : null;
+    }
+
     /// <summary>The status a ticket's design is drafted in (labels.yml, ADR-063).</summary>
     public const string DesignStatus = "design";
 

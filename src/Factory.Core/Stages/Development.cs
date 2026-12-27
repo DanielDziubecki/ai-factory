@@ -80,6 +80,9 @@ public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceCo
     private static readonly TimeSpan GitTimeout = TimeSpan.FromMinutes(5);
     private const string OriginMain = "refs/remotes/origin/main";
 
+    /// <summary>A line git leaves around a conflict. Not the "=======" between: that also underlines a heading in Markdown.</summary>
+    private const string ConflictMarker = "^(<<<<<<<|>>>>>>>) ";
+
     public string BareRepo(string repo) => Path.Combine(bareRoot, repo.Replace('/', Path.DirectorySeparatorChar) + ".git");
 
     /// <summary>
@@ -135,12 +138,68 @@ public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceCo
     }
 
     /// <summary>
+    /// The PR the review approved, brought onto today's main after a merge conflict (ADR-166): its commit, recorded
+    /// by the merge gate when it sent the issue back, merged into the prepared worktree without a commit. What git
+    /// can merge is staged; the rest holds conflict markers for the developer. Returns null when it is there, or why
+    /// not: then the worktree is back as it was at <paramref name="startSha"/>, and the round builds from main.
+    /// </summary>
+    public Task<string?> CarryAsync(ProductRegistration product, Workspace w, string startSha, string approvedSha, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(w);
+        if (!PullRequests.IsSha(startSha) || !PullRequests.IsSha(approvedSha))
+        {
+            throw new ArgumentException("carrying the approved work needs two full commits");
+        }
+
+        return SandboxGit.SerialAsync(async () =>
+        {
+            var box = product.Sandbox;
+            var remote = $"refs/remotes/origin/{w.Branch}";
+            try
+            {
+                await RequireAsync(box, ["git", "-C", w.RepoDir, "fetch", "-q", "--no-tags", "origin", $"+refs/heads/{w.Branch}:{remote}"], "git fetch of the PR's branch", cancellationToken);
+                var fetched = await RequireAsync(box, ["git", "-C", w.RepoDir, "rev-parse", remote], "git rev-parse of the PR's branch", cancellationToken);
+                if (Sha(fetched.Stdout) != approvedSha)
+                {
+                    return $"the PR's branch isn't at the approved commit {approvedSha[..12]} any more";
+                }
+
+                // exit 1 is a conflict: the expected case, left in the files with main's, the old and the PR's lines
+                var merge = await sandbox.ExecAsync(box, ["git", "-C", w.Worktree, "-c", "merge.conflictStyle=diff3", "merge", "--squash", approvedSha], IncusAgentRunner.AgentHome, GitTimeout, cancellationToken);
+                var changed = (await RequireAsync(box, ["git", "-C", w.Worktree, "diff", "--name-only", "--no-renames", "-z", startSha], "git diff of the merge", cancellationToken))
+                    .Stdout.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+                // Daniel may have added a protected change to the PR himself: carried, it would fail every check of this round
+                var isProtected = changed.Any(f => config.ProtectedPaths.Any(g => Glob.IsMatch(f, g)));
+                if (!merge.TimedOut && merge.ExitCode is 0 or 1 && changed.Length > 0 && !isProtected)
+                {
+                    return null;
+                }
+
+                await ResetAsync(box, w, startSha, cancellationToken);
+                return isProtected
+                    ? "the PR changes protected paths, which only a human may push"
+                    : $"git merge gave nothing to work on (exit {merge.ExitCode.ToString(CultureInfo.InvariantCulture)}): {Tail(SecretMasker.Mask(merge.Stderr))}";
+            }
+            catch (InvalidOperationException ex)
+            {
+                await ResetAsync(box, w, startSha, cancellationToken);
+                return ex.Message;
+            }
+        }, cancellationToken);
+    }
+
+    /// <summary>The worktree as it was; if even that fails the stage fails, as no model may run on half a merge.</summary>
+    private Task<AgentResult> ResetAsync(string box, Workspace w, string startSha, CancellationToken cancellationToken) =>
+        RequireAsync(box, ["git", "-C", w.Worktree, "reset", "-q", "--hard", startSha], "git reset after a failed merge", cancellationToken);
+
+    /// <summary>
     /// Every check before anything leaves the sandbox, then the bundle into the executor's bare
     /// repository and the checks there. Passed means the branch is ready to push. With <paramref name="mergeGate"/>
     /// (the merge gate covers the product) the product's shorter command may stand in for the whole check (ADR-153).
+    /// With <paramref name="carried"/> (ADR-166) no commit may add a conflict marker: a document with one builds.
     /// </summary>
     public async Task<WorkCheck> CheckAsync(ProductRegistration product, Workspace w, string baseSha, TimeSpan checkTimeout, string publicUrl, CancellationToken cancellationToken,
-        string? onlyUnder = null, string? startSha = null, bool mergeGate = false)
+        string? onlyUnder = null, string? startSha = null, bool mergeGate = false, bool carried = false)
     {
         var box = product.Sandbox;
         var command = config.CheckFor(product, mergeGate);
@@ -239,6 +298,15 @@ public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceCo
             return Fail("the commits change no file");
         }
 
+        if (carried)
+        {
+            var markers = await RequireLocalAsync(["-C", bare, "diff", "--name-only", "--no-renames", "-z", "-G", ConflictMarker, baseSha, head], "git diff for conflict markers", cancellationToken);
+            if (markers.Stdout.Split('\0', StringSplitOptions.RemoveEmptyEntries) is { Length: > 0 } unresolved)
+            {
+                return Fail($"a merge conflict is still in {string.Join(", ", unresolved.Take(5))}: the commit holds its markers");
+            }
+        }
+
         var touched = files.Where(f => config.ProtectedPaths.Any(g => Glob.IsMatch(f, g))).ToList();
         if (touched.Count > 0)
         {
@@ -309,6 +377,19 @@ public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceCo
     private static string Count(int n, string what) => $"{n.ToString(CultureInfo.InvariantCulture)} {what}{(n == 1 ? "" : "s")}";
 
     private static string Tail(string text) => text.Length <= 500 ? text.Trim() : text[^500..].Trim();
+}
+
+/// <summary>What a developer is told when its worktree already holds the approved PR (ADR-166).</summary>
+public static class CarriedWork
+{
+    /// <summary>How the input's source ends; developer.md names it.</summary>
+    public const string Source = "the approved change, merged onto today's main (from the factory)";
+
+    /// <summary>The factory's own text with two commits it checked; no file name or other text of the PR.</summary>
+    public static StageInput Input(string repo, int issue, string approvedSha, string startSha) =>
+        new($"{repo}#{issue.ToString(CultureInfo.InvariantCulture)}: {Source}",
+            $"The review approved `{approvedSha}`, then main moved and the two conflict. That commit is already merged into your worktree, uncommitted, on top of `{startSha}`. `git status` lists the files with conflicts.",
+            true);
 }
 
 /// <summary>The PR and comments a developer run writes; everything the model wrote is shown as its own text.</summary>
@@ -443,7 +524,7 @@ public sealed record DevelopmentOutcome(WorkCheck Check, IssueDecision Decision,
 /// branch) and moves the issue on <c>pr_opened</c>. Without <c>post</c> it checks and moves nothing.
 /// </summary>
 public sealed class DevelopmentRun(TransitionRules rules, IssueStage stage, IGh gh, IGitHubTokenSource tokens,
-    DevelopmentWorkspace workspace, Workspace work, string baseSha, TimeSpan checkTimeout, string? startSha = null, bool mergeGate = false)
+    DevelopmentWorkspace workspace, Workspace work, string baseSha, TimeSpan checkTimeout, string? startSha = null, bool mergeGate = false, bool carried = false)
 {
     public const string ChecksFailed = "checks_failed";
     public const string PrOpened = "pr_opened";
@@ -454,7 +535,7 @@ public sealed class DevelopmentRun(TransitionRules rules, IssueStage stage, IGh 
     {
         var output = result.Output ?? throw new InvalidOperationException("a developer run without output has nothing to check");
         var repo = request.Product.MainRepo;
-        var check = await workspace.CheckAsync(request.Product, work, baseSha, checkTimeout, PublicUrl(repo), cancellationToken, startSha: startSha, mergeGate: mergeGate);
+        var check = await workspace.CheckAsync(request.Product, work, baseSha, checkTimeout, PublicUrl(repo), cancellationToken, startSha: startSha, mergeGate: mergeGate, carried: carried);
         if (!check.Passed)
         {
             var stop = rules.Resolve(from, TransitionRules.SystemActor, ChecksFailed);

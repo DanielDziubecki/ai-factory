@@ -256,9 +256,11 @@ public static class StageCommand
 
         // ADR-149: what an earlier run left when it hit its time limit, read by the gate below like any untrusted input
         var unfinished = new UnfinishedWork(new IncusSandbox());
+        var resumes = false;
         if (develops && await unfinished.InputAsync(product.Sandbox, Workspace.For(product, issue, issueTitle), cancellationToken) is { } left)
         {
             request = request with { Inputs = [.. request.Inputs, left] };
+            resumes = true;
             Console.Error.WriteLine($"input: {left.Source}");
         }
 
@@ -314,6 +316,24 @@ public static class StageCommand
         {
             startSha = await workspace!.ApplyDesignAsync(product, work!, issue, design, cancellationToken);
             Console.Error.WriteLine($"design: the approved design {design[..12]} is the branch's first commit");
+        }
+
+        // ADR-166: after a conflict with main the approved PR is merged in, and the developer only resolves it. Not over
+        // unfinished work, whose patch already holds what the stopped run made of it
+        var carried = false;
+        if (develops && !resumes && new EventReader(events.Path).ConflictHeadOf(product.MainRepo, issue) is { } approved)
+        {
+            var start = startSha ?? baseSha!;
+            var failure = await workspace!.CarryAsync(product, work!, start, approved, cancellationToken);
+            carried = failure is null;
+            if (carried)
+            {
+                request = request with { Inputs = [.. request.Inputs, CarriedWork.Input(product.MainRepo, issue, approved, start)] };
+            }
+
+            Console.Error.WriteLine(carried
+                ? $"carried: the approved {approved[..12]} is merged onto main, the developer resolves the conflicts (ADR-166)"
+                : $"carried: nothing, the developer builds from main: {failure}");
         }
 
         // ADR-063: the designer's worktree on factory/N-design from main, its pinned tools and its MCP config
@@ -405,7 +425,7 @@ public static class StageCommand
         if (develops && workspace is not null && result.Outcome == StageOutcome.Done)
         {
             var mergeGate = AttentionConfig.Load(Path.Combine(paths.Config, "attention.yml")).AutoMerge.EnabledFor(product.Name);
-            var development = new DevelopmentRun(TransitionRules.Load(paths), issueStage!, gh!, tokens!, workspace, work!, baseSha!, budgets.Timeout("check"), startSha, mergeGate);
+            var development = new DevelopmentRun(TransitionRules.Load(paths), issueStage!, gh!, tokens!, workspace, work!, baseSha!, budgets.Timeout("check"), startSha, mergeGate, carried);
             return await FinishDevelopmentAsync(development, request, result, status!, o.ContainsKey("post"), notifier, model, cancellationToken);
         }
 
