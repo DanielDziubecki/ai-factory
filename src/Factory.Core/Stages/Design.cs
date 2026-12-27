@@ -168,7 +168,7 @@ public sealed class DesignTools(ISandbox sandbox, string designFolder)
 
         await WriteAsync(box, McpConfig, McpJson(models, role), cancellationToken);
         await RequireAsync(box, ["docker", "image", "inspect", "--format", "{{.Id}}", Image], IncusAgentRunner.AgentHome, Short,
-            "the Playwright image isn't in the sandbox's Docker (docs/SETUP.md: load it with `docker save | incus exec … docker load`); checking it", cancellationToken);
+            "the Playwright image isn't in the sandbox's Docker (on the VPS: `sudo bash scripts/sandbox.sh images <product>`); checking it", cancellationToken);
     }
 
     /// <summary>

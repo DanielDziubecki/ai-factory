@@ -5,7 +5,7 @@
 # Run as root on the VPS, from ~/src/ai-factory:
 #   sudo bash scripts/sandbox.sh <command> [product] [args]
 # For the whole VPS:  install, lockdown, denied, unlock
-# For one product:    create, provision, files, repos, shell, snapshot, restore, status
+# For one product:    create, provision, files, images, repos, shell, snapshot, restore, status
 # A new product: products/<product>/sandbox.env (see products/README.md), then install (once),
 # create, provision, the agent's logins, repos, lockdown (once lockdown has run, provision works
 # through the proxy, ADR-068). Every command checks before it changes anything, so running it
@@ -36,6 +36,11 @@ PROXY_PORT=8888
 PROXY_CONF=/etc/tinyproxy/tinyproxy.conf
 PROXY_FILTER=/etc/tinyproxy/sandbox-allowlist
 PROXY_LOG=/var/log/tinyproxy/tinyproxy.log
+# the images the stages run in the sandbox's Docker; a test holds both to the C# code that uses them.
+# The designer's screenshots (DesignTools.Image), and the secret scan of a developer's commits (SecretScan.Image)
+SCREENSHOT_IMAGE="mcr.microsoft.com/playwright:v1.66.0-noble"
+SCREENSHOT_IMAGE_ID="sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe"
+SCAN_IMAGE="zricethezav/gitleaks@sha256:e1b35e12a8c6fa8901f060459cfb6b2fc4c484d3afbe3b029733a3bbfab07055"
 # the self-test's hosts: one on the base allowlist, one that must never be on it
 TEST_ALLOWED="api.nuget.org"
 TEST_DENIED="example.com"
@@ -422,6 +427,8 @@ cmd_provision() {
         say "self-test in $NAME"
         selftest "$proxy"
     fi
+    say "the stages' Docker images in $NAME"
+    push_images
     local snapshots
     snapshots="$(incus snapshot list "$NAME" --format csv)" || fail "couldn't list $NAME's snapshots"
     if ! grep -q '^clean,' <<<"$snapshots"; then
@@ -485,6 +492,34 @@ cmd_files() {
 # True if every line of `stat -c '%u:%g %n'` output ($1) is owned by root (0:0), and there is one.
 all_root_owned() { [ -n "$1" ] && ! grep -qv '^0:0 ' <<<"$1"; }
 
+# The images the factory's stages need in the sandbox's Docker (household's first designer run crashed
+# without one). The screenshots' image comes from the VPS, as its registry isn't on the allowlist; the
+# scan's from Docker Hub, which is. An image that is there already is left alone.
+push_images() {
+    if inside "docker image inspect $SCREENSHOT_IMAGE_ID >/dev/null 2>&1"; then
+        echo "  ok    $SCREENSHOT_IMAGE is there"
+    else
+        docker image inspect "$SCREENSHOT_IMAGE" >/dev/null 2>&1 || docker pull -q "$SCREENSHOT_IMAGE" \
+            || fail "couldn't pull $SCREENSHOT_IMAGE on the VPS"
+        # a tag can move: only the image the factory pins goes in
+        [ "$(docker image inspect --format '{{.Id}}' "$SCREENSHOT_IMAGE")" = "$SCREENSHOT_IMAGE_ID" ] \
+            || fail "$SCREENSHOT_IMAGE on the VPS isn't the pinned $SCREENSHOT_IMAGE_ID"
+        docker save "$SCREENSHOT_IMAGE" | incus exec "$NAME" -- docker load || fail "couldn't load $SCREENSHOT_IMAGE into $NAME"
+        inside "docker image inspect $SCREENSHOT_IMAGE_ID >/dev/null 2>&1" || fail "$SCREENSHOT_IMAGE was loaded into $NAME, but not as $SCREENSHOT_IMAGE_ID"
+        echo "  ok    $SCREENSHOT_IMAGE loaded from the VPS"
+    fi
+    inside "docker image inspect $SCAN_IMAGE >/dev/null 2>&1 || docker pull -q $SCAN_IMAGE" \
+        || fail "couldn't pull $SCAN_IMAGE in $NAME"
+    echo "  ok    $SCAN_IMAGE is there"
+}
+
+# The same for an existing sandbox: one provisioned before the images were part of it, or after a restore.
+cmd_images() {
+    ours || fail "no sandbox $NAME; run create and provision"
+    say "the stages' Docker images in $NAME"
+    push_images
+}
+
 # The product's repos, cloned by the agent with its own GitHub login. REPOS was checked by
 # load_product, so each value is a plain owner/name.
 cmd_repos() {
@@ -539,6 +574,8 @@ cmd_status() {
     # Testcontainers needs this: the agent in the docker group, and Docker able to start a container
     incus exec "$NAME" -- su -l "$AGENT" -c "docker run --rm hello-world >/dev/null 2>&1" \
         && echo "docker: runs containers as $AGENT" || echo "docker: can't run a container as $AGENT (see install)"
+    inside "docker image inspect $SCREENSHOT_IMAGE_ID $SCAN_IMAGE >/dev/null 2>&1" \
+        && echo "stage images: ok" || echo "stage images: missing (run images)"
     if [ "$(incus network get "$BRIDGE" security.acls)" = "$ACL" ]; then
         echo "network: locked down, $(count_lines "$PROXY_FILTER") hosts allowed"
     else
@@ -766,8 +803,8 @@ need_root
 command="$1"; shift
 case "$command" in
     install|lockdown|denied|unlock) "cmd_$command" "$@" ;;
-    create|provision|files|repos|shell|snapshot|restore|status)
+    create|provision|files|images|repos|shell|snapshot|restore|status)
         load_product "${1:-}"; shift
         "cmd_$command" "$@" ;;
-    *) fail "unknown command: $command (install lockdown denied unlock; create provision files repos shell snapshot restore status <product>)" ;;
+    *) fail "unknown command: $command (install lockdown denied unlock; create provision files images repos shell snapshot restore status <product>)" ;;
 esac
