@@ -60,6 +60,8 @@ after `sandbox.sh denied` showed it refused for real work.
 ```
 # Stripe's API: the payment integration tests call its test mode
 api.stripe.com
+# The product's staging on Railway: the deploy step runs the smoke suite against it from the sandbox
+shop-staging.up.railway.app
 ```
 
 After a change: `sudo bash scripts/sandbox.sh lockdown`.
@@ -71,4 +73,34 @@ the `staging` and `production` environments with their public URLs, the health p
 command (an argument list, run in the sandbox with `E2E_BASE_URL` set to staging's URL) and
 timeouts. No secrets: the Railway tokens live in `~/.config/factory/railway.env` on the VPS. Without
 the file, or with `enabled: false`, the product is never deployed. Staging's host goes in
-`allowlist.txt`. See [`job-radar/deploy.yml`](job-radar/deploy.yml) and docs/SETUP.md §17.
+`allowlist.txt`; production's never does, as it is checked from the VPS only. See docs/SETUP.md §17.
+
+It is read as data, never run; an unknown key or a bad value stops every deploy of the product:
+
+```yaml
+# the switch: false stops every deploy
+enabled: true
+railway:
+  # Railway service names, deployed in this order. worker first: its pre-deploy command applies the
+  # migrations before the api runs on them
+  services: [worker, api]
+environments:
+  staging:
+    railway_environment: staging
+    url: https://shop-staging.up.railway.app
+  # production is optional (ADR-092); without this block merged work goes live on staging only
+  # production:
+  #   railway_environment: production
+  #   url: https://shop.up.railway.app
+# checked from the VPS after a production deploy, and again after a rollback: healthy on a 2xx
+health:
+  path: /health
+  attempts: 10
+  interval_seconds: 15
+# runs in the sandbox at the deployed commit, as an argument list (no shell)
+smoke:
+  command: [make, e2e]
+timeouts_minutes:
+  deploy: 20   # one service's build and deploy on Railway, and a rollback
+  smoke: 10
+```

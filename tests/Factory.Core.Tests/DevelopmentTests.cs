@@ -322,9 +322,13 @@ public sealed class DevelopmentTests : IDisposable
     }
 
     [Fact]
-    public void Job_radar_leaves_its_tests_to_ci_and_a_product_that_names_nothing_runs_the_whole_check()
+    public void A_product_may_leave_its_tests_to_ci_and_one_that_names_nothing_runs_the_whole_check()
     {
-        Assert.Equal(["make", "restore", "format", "build"], ProductRegistration.Load(Paths, "job-radar").CheckBeforeCi);
+        var dir = Path.Combine(_tmp, "products", "shop");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "sandbox.env"), "REPOS=\"o/shop\"\nCHECK_BEFORE_CI=\"make restore format build\"\n");
+
+        Assert.Equal(["make", "restore", "format", "build"], ProductRegistration.Load(new FactoryPaths(_tmp), "shop").CheckBeforeCi);
         Assert.Empty(ProductRegistration.Load(Paths, "factory-self").CheckBeforeCi);
     }
 

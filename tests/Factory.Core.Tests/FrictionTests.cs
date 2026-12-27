@@ -782,7 +782,12 @@ public sealed class FrictionConfigTests
         var attention = AttentionConfig.Load(Path.Combine(Paths.Config, "attention.yml"));
 
         Assert.True(attention.AutoMerge.IsFactoryRepo(friction.Repo));
-        Assert.NotEqual(friction.Repo, ProductRegistration.Load(Paths, friction.Ops.Sandbox).MainRepo);
+        Assert.True(Directory.Exists(Path.Combine(Paths.Products, friction.Ops.Sandbox)), $"friction.yml borrows the sandbox of {friction.Ops.Sandbox}, which isn't registered");
+        Assert.True(Directory.Exists(Path.Combine(Paths.Products, friction.Ops.EvalProduct)), $"friction.yml runs answer keys against {friction.Ops.EvalProduct}, which isn't registered");
+        // ADR-163: the factory's repo is a product too (ADR-066); no product registered for it may merge by itself
+        var own = Directory.GetDirectories(Paths.Products).Select(d => ProductRegistration.Load(Paths, Path.GetFileName(d))).Where(p => p.IsMainRepo(friction.Repo)).ToList();
+        Assert.NotEmpty(own);
+        Assert.All(own, p => Assert.False(attention.AutoMerge.EnabledFor(p.Name)));
         var pr = MergeGateTests.Facts();
         var hold = MergeGate.Brakes(friction.Repo, pr, new ReviewApproval(pr.Number, MergeGateTests.Head), MergeGate.Risk(pr, MergeGateTests.Rules), attention, mergedToday: 0, dailyCap: 5);
         Assert.Equal(GateKind.Hold, hold.Kind);

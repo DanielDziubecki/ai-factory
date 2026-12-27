@@ -807,7 +807,11 @@ the merge and add the PR as a case.
 
 ## 17. You: deploys on Railway (Phase 4, ADR-062)
 
-Until `enabled: true` in `products/job-radar/deploy.yml`, nothing deploys and merged issues stay in
+The steps below are job-radar's, the first product deployed this way. It was retired on 2026-12-27
+(ADR-163), so read them as the example: put your product's name in place of `job-radar`.
+
+Until `enabled: true` in `products/<product>/deploy.yml` (an example is in
+[products/README.md](../products/README.md)), nothing deploys and merged issues stay in
 `status:merged`. The factory deploys only through Railway's API with one project token per
 environment; the account, the project and the tokens are yours. Railway's docs:
 [tokens and the API](https://docs.railway.com/integrations/api),
@@ -859,16 +863,16 @@ says what the file owns.
    `factory deploy --product job-radar --check`: each token reaches its own environment, `worker` and
    `api` exist there, and Railway's API has every operation the deploy uses. `--check` changes nothing.
 5. **The allowlist.** The smoke tests run in the sandbox against staging, whose host is in
-   `products/job-radar/allowlist.txt`. Apply it (root):
+   `products/<product>/allowlist.txt`. Apply it (root):
 
    ```bash
    sudo bash scripts/sandbox.sh lockdown
    ```
 
 6. **Names.** If the bootstrap reported other domains than the two above, change both URLs in
-   `products/job-radar/deploy.yml` and the host in `products/job-radar/allowlist.txt` in one PR
+   `products/<product>/deploy.yml` and the host in `products/<product>/allowlist.txt` in one PR
    (then step 5 again).
-7. **Switch it on** in a PR (risk:high) that sets `enabled: true` in `products/job-radar/deploy.yml`.
+7. **Switch it on** in a PR (risk:high) that sets `enabled: true` in `products/<product>/deploy.yml`.
    Before merging it, see what it would do:
 
    ```bash
@@ -896,7 +900,7 @@ brief, and the factory comments the screenshots on the issue for your `/approve`
 bash scripts/create-labels.sh DanielDziubecki/job-radar
 ```
 
-2. The allowlist with Awwwards (`products/job-radar/allowlist.txt`), on the VPS from `~/src/ai-factory`
+2. The allowlist with Awwwards (`products/household/allowlist.txt`), on the VPS from `~/src/ai-factory`
    on `main`:
 
 ```bash
