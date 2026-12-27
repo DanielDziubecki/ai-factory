@@ -91,7 +91,7 @@ stateDiagram-v2
     state "needs-human" as needs_human
     state "rejected" as rejected
 
-    [*] --> proposed: agent proposal, production bug, friction
+    [*] --> proposed: agent proposal, production bug
     [*] --> idea: new idea, or Plan it
     [*] --> planned: Accept, or an approved plan
     proposed --> planned: triage accepts
@@ -144,8 +144,8 @@ Each ticket has exactly one status at a time, and the factory only makes moves t
 allowed transitions contains; any other move is refused. This diagram shows the moves the factory
 actually makes.
 
-Three entry points start a ticket. **Proposed** is work suggested by an agent, a production bug, or
-a friction issue (section 8). **Idea** is a new idea that needs planning first. **Planned** is a
+Three entry points start a ticket. **Proposed** is work suggested by an agent or a production bug.
+**Idea** is a new idea that needs planning first. **Planned** is a
 ticket that is ready to be specified, either created by an approved plan or accepted straight from
 the idea chat.
 
@@ -437,8 +437,8 @@ becomes one **friction issue** in the factory's own repository. It never opens a
 issue is already open, it only updates the count. It opens at most 3 new issues a day.
 
 The **factory-ops** role proposes a fix for a friction issue as a draft, risk:high pull request.
-(A friction issue also enters the factory's own pipeline as a proposal, like any other, and every PR
-there is risk:high too.) Factory-ops may never loosen a brake: a change to a
+(A friction issue doesn't enter the factory's own pipeline: the agents there can't read the run log, so
+they can't say what caused it. Someone who can read the log looks first.) Factory-ops may never loosen a brake: a change to a
 budget, a transition rule, a risk rule, a test or a check is refused in code, not just in its
 instructions. The only way a fix reaches the running factory is Daniel reviewing and merging it.
 

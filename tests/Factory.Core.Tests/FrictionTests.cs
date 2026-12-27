@@ -65,6 +65,84 @@ public sealed class FrictionDetectorTests
 
     private static IReadOnlyList<Finding> Find(params JsonObject[] events) => Detectors.Find(events, Config(), Budgets(), JudgeWorld.Empty, Now);
 
+    private static IReadOnlyList<Finding> FindFor(string[] repos, params JsonObject[] events) => Detectors.Find(events, Config(), Budgets(),
+        JudgeWorld.Empty with { Repos = new HashSet<string>(repos, StringComparer.OrdinalIgnoreCase) }, Now);
+
+    [Fact]
+    public void A_retired_product_s_events_are_no_friction_and_the_others_still_count()
+    {
+        JsonObject[] events =
+        [
+            .. Enumerable.Range(1, 5).Select(i => E(i, "developer", "escalate", to: "needs-human", repo: "o/retired")),
+            .. Enumerable.Range(1, 4).Select(i => E(i, "developer", "escalate", to: "needs-human", repo: "O/Shop")),   // GitHub names ignore case
+            E(6, "developer", "escalate", to: "needs-human", repo: ""),   // no repo: the factory's own
+        ];
+
+        Assert.Equal(10, Assert.Single(Find(events), f => f.Detector == Detectors.Escalation).Count);   // no list of repos: every event
+
+        var found = Assert.Single(FindFor(["o/shop"], events), f => f.Detector == Detectors.Escalation);
+        Assert.Equal(5, found.Count);
+        Assert.DoesNotContain(found.Evidence, e => e.Repo == "o/retired");
+        Assert.DoesNotContain(FindFor(["o/other"], events), f => f.Over);
+    }
+
+    [Fact]
+    public void A_retired_product_s_failures_make_no_breaker_episode()
+    {
+        JsonObject[] events =
+        [
+            .. Enumerable.Range(0, 6).Select(i => E(1.5 + (i * 0.01), "refiner", "needs_human", "m", issue: i + 1, error: "timed out after 10 min", repo: "o/retired")),
+            .. Enumerable.Range(0, 12).Select(i => E(1.2 + (i * 0.01), "refiner", "done", "m", issue: i + 1)),
+        ];
+
+        Assert.Equal(1, Assert.Single(Find(events), f => f.Detector == Detectors.Breaker).Count);
+        Assert.Equal(0, Assert.Single(FindFor(["o/shop"], events), f => f.Detector == Detectors.Breaker).Count);
+    }
+
+    [Fact]
+    public void Leaving_out_a_retired_product_s_good_runs_invents_no_breaker_episode()
+    {
+        // 3 of 12 runs failed in the product that stays, 3 of 42 in all: the breaker never tripped
+        JsonObject[] shop =
+        [
+            .. Enumerable.Range(0, 3).Select(i => E(1.2 + (i * 0.01), "refiner", "needs_human", "m", issue: i + 1, error: "timed out after 10 min")),
+            .. Enumerable.Range(0, 9).Select(i => E(1.3 + (i * 0.01), "refiner", "done", "m", issue: i + 10)),
+        ];
+        JsonObject[] retired = [.. Enumerable.Range(0, 30).Select(i => E(1.4 + (i * 0.01), "refiner", "done", "m", issue: i + 1, repo: "o/retired"))];
+
+        Assert.Equal(1, Assert.Single(FindFor(["o/shop"], shop), f => f.Detector == Detectors.Breaker).Count);
+        Assert.Equal(0, Assert.Single(FindFor(["o/shop"], [.. retired, .. shop]), f => f.Detector == Detectors.Breaker).Count);
+    }
+
+    [Fact]
+    public void The_registered_repos_are_every_product_s_and_the_factory_s_and_none_when_a_registration_is_broken()
+    {
+        var root = Directory.CreateTempSubdirectory("factory-judge-").FullName;
+        try
+        {
+            void Write(string path, string text)
+            {
+                var file = Path.Combine(root, path);
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                File.WriteAllText(file, text);
+            }
+
+            var paths = new FactoryPaths(root);
+            Write("products/shop/sandbox.env", "REPOS=\"o/shop o/shop-web\"\n");
+
+            var repos = JudgeWorld.RegisteredRepos(paths, "o/factory");
+            Assert.NotNull(repos);
+            Assert.Equal(["o/factory", "o/shop", "o/shop-web"], repos.Order(StringComparer.Ordinal));
+
+            Write("products/typo/sandbox.env", "REPO=\"o/typo\"\n");
+            Assert.Null(JudgeWorld.RegisteredRepos(paths, "o/factory"));   // judge everything rather than hide a product
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
     [Theory]
     [InlineData("timed out after 10 min (budgets.yml timeouts_minutes.refine)", "timeout")]
     [InlineData("no valid output after 2 attempts: /a: bad", "invalid_output")]
@@ -675,7 +753,7 @@ public sealed class FrictionFilerTests : IDisposable
         var (args, stdin) = Assert.Single(gh.Calls);
         Assert.Equal(["issue", "create", "--repo", "DanielDziubecki/ai-factory"], args.Take(4));
         Assert.Contains("friction", args);
-        Assert.Contains("status:proposed", args);   // ADR-071
+        Assert.DoesNotContain(args, a => a.StartsWith("status:", StringComparison.Ordinal));   // ADR-165: out of the pipeline
         Assert.DoesNotContain(args, a => a.Contains("factory-friction", StringComparison.Ordinal));   // the body never goes as an argument
         Assert.Contains("fingerprint=\"rounds-out:reviewer\"", stdin, StringComparison.Ordinal);
         var e = Assert.Single(new Notify.EventReader(events.Path).All());
@@ -687,7 +765,9 @@ public sealed class FrictionFilerTests : IDisposable
     {
         Assert.Equal(["--label", "friction"], FrictionFiler.Labels(new FrictionConfig { Label = "friction" }));   // ADR-066: no status, the tick doesn't take it
 
-        var entering = FrictionDetectorTests.Config();   // the shipped friction.yml
+        Assert.Equal(["--label", "friction"], FrictionFiler.Labels(FrictionDetectorTests.Config()));   // the shipped friction.yml (ADR-165)
+
+        var entering = new FrictionConfig { Label = "friction", Status = "proposed" };
         Assert.Equal(["--label", "friction", "--label", "status:proposed", "--label", "source:agent"], FrictionFiler.Labels(entering));
     }
 
@@ -737,7 +817,7 @@ public sealed class FrictionConfigTests
         Assert.Equal("DanielDziubecki/ai-factory", c.Repo);
         Assert.Contains("risk:high", c.Ops.Labels);
         Assert.Equal("", c.Ops.HeadRepo);   // write access for now; the fork path below is the fallback
-        Assert.Equal("proposed", c.Status);   // ADR-071: new friction goes to triage
+        Assert.Equal("", c.Status);   // ADR-165: new friction stays out of the pipeline
         Assert.All(c.Detectors.All().Values, d => Assert.True(d!.MinCount >= 1));
         Assert.Equal(10, c.Detectors.Metrics.MinSample);   // ADR-084: the judge reads the numbers too
         Assert.All(c.Detectors.Metrics.Limits(), l => Assert.InRange(l.Limit, 0.01, 0.99));
@@ -751,7 +831,7 @@ public sealed class FrictionConfigTests
     [InlineData("  eval_k: 3", "  eval_k: 0")]
     [InlineData("  head_repo: \"\"", "  head_repo: \"not a repo\"")]
     [InlineData("evidence_max: 12", "evidence_max: 12\nsurprise: true")]
-    [InlineData("status: proposed", "status: in-dev")]
+    [InlineData("status: \"\"", "status: in-dev")]
     [InlineData("min_sample: 10,", "min_sample: 0,")]
     [InlineData("needs_you_above: 0.4,", "needs_you_above: 40,")]
     public void A_config_that_asks_for_less_fails_loading(string from, string to)
