@@ -50,7 +50,7 @@ public sealed class SandboxSmokeRunner(ISandbox sandbox, ProductRegistration pro
         await RequireAsync(box, ["git", "-C", RepoDir, "fetch", "-q", "--no-tags", "origin", $"+refs/heads/main:{Main}"], "git fetch in the sandbox", cancellationToken);
         await RequireAsync(box, ["git", "-C", RepoDir, "merge-base", "--is-ancestor", sha, Main], "the deployed commit isn't on main in the sandbox", cancellationToken);
         await sandbox.ExecAsync(box, ["git", "-C", RepoDir, "worktree", "remove", "--force", Worktree], IncusAgentRunner.AgentHome, GitTimeout, cancellationToken);
-        await RequireAsync(box, ["rm", "-rf", "--", Worktree], "clearing the old worktree", cancellationToken);
+        await WorktreeCleaner.ClearAsync(sandbox, box, Worktree, "clearing the old worktree", GitTimeout, cancellationToken);
         await RequireAsync(box, ["git", "-C", RepoDir, "worktree", "prune"], "git worktree prune", cancellationToken);
         await RequireAsync(box, ["mkdir", "-p", "--", $"{IncusAgentRunner.AgentHome}/work"], "making the work folder", cancellationToken);
         await RequireAsync(box, ["git", "-C", RepoDir, "worktree", "add", "-q", "--detach", Worktree, sha], "git worktree add", cancellationToken);

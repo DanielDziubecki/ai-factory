@@ -151,7 +151,26 @@ public sealed class MainCheckoutWorkspaceTests
             return Task.FromResult(new AgentResult(0, stdout, "", false, TimeSpan.Zero));
         }
 
+        public List<string> RootCalls { get; } = [];
+
+        public Task<AgentResult> ExecAsRootAsync(string sandbox, IReadOnlyList<string> command, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            RootCalls.Add(string.Join(' ', command.Skip(4)));   // after sh -c <script> sh: "<parent> <name>"
+            return Task.FromResult(new AgentResult(0, "", "", false, TimeSpan.Zero));
+        }
+
         public Task PullAsync(string sandbox, string path, string localPath, CancellationToken cancellationToken) => throw new InvalidOperationException("a spec stage pulls nothing");
+    }
+
+    [Fact]
+    public async Task A_worktree_the_agent_can_t_remove_is_removed_as_root_and_rebuilt()
+    {
+        var box = new Sandbox(Main, failOn: "rm -rf");
+
+        var sha = await new MainCheckoutWorkspace(box).PrepareAsync(Product, Work, CancellationToken.None);
+
+        Assert.Equal(Main, sha);
+        Assert.Equal(["/home/agent/work shop-7"], box.RootCalls);
     }
 
     [Fact]
