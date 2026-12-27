@@ -213,7 +213,8 @@ sudo bash scripts/sandbox.sh provision <product>
 
 `create` makes the container on that pool with the product's memory and disk limits. `provision` builds the inside
 (user `agent`, Docker, the same tools as the VPS), copies the factory's setup scripts to
-`/opt/factory` (owned by root: the agent can run them, not change them), and saves the snapshot
+`/opt/factory` (owned by root: the agent can run them, not change them), puts in the Docker images the
+stages need (the designer's Playwright, from the VPS's own Docker, and gitleaks), and saves the snapshot
 `clean`. Then the agent's own logins, inside:
 
 ```bash
@@ -907,15 +908,11 @@ bash scripts/create-labels.sh DanielDziubecki/job-radar
 sudo bash scripts/sandbox.sh lockdown
 ```
 
-3. The Playwright image for the screenshots, pulled on the VPS (it never goes through the proxy) and
-   loaded into the product's sandbox. The id must match `DesignTools.Image`:
+3. The Playwright image for the screenshots. `provision` puts it in; a sandbox made before that, or one
+   restored to an older snapshot, gets it with:
 
 ```bash
-docker pull mcr.microsoft.com/playwright:v1.66.0-noble
-```
-
-```bash
-docker save mcr.microsoft.com/playwright:v1.66.0-noble | incus exec job-radar -- docker load
+sudo bash scripts/sandbox.sh images <product>
 ```
 
 4. Try it on a ticket in any status without `--post` (up to 25 minutes): it designs in
