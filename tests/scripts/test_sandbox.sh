@@ -273,3 +273,40 @@ t_docker_restart() {
     [ "$up" = "reset-failed docker.service docker.socket|restart docker|is-active --quiet docker|rc=0|" ] && [ "$down" = "rc=1" ]
 }
 check "Docker's start limit is cleared before a restart, and one that stays down fails" t_docker_restart
+
+# household's first designer run crashed: its sandbox had no Playwright image, a step by hand in SETUP.md.
+# A fake VPS Docker ($VPS_ID: what the tag is there, empty for none) and a sandbox whose Docker holds $FIX/held
+fake_images='
+    NAME=shop; exists() { return 0; }
+    incus() { case "$1" in config) echo shop ;; exec) cat >/dev/null; echo "load $*" >> "$FIX/calls"; echo "$LOADS" >> "$FIX/held" ;; esac; }
+    docker() { echo "vps docker $*" >> "$FIX/calls"; case "$1 $2" in
+        "image inspect") [ -n "$VPS_ID" ] || return 1; echo "$VPS_ID" ;; "pull -q") VPS_ID="$PULLS"; [ -n "$PULLS" ] ;; esac; }
+    inside() { echo "inside $*" >> "$FIX/calls"; case "$*" in
+        *"docker pull"*) [ "${HUB:-up}" = up ] ;; *"$SCREENSHOT_IMAGE_ID"*) grep -q "$SCREENSHOT_IMAGE_ID" "$FIX/held" ;; esac; }
+    VPS_ID="$SCREENSHOT_IMAGE_ID"; PULLS=""; LOADS="$SCREENSHOT_IMAGE_ID"'
+images() { : > "$FIX/calls"; : > "$FIX/held"; sb eval "$fake_images; $1; cmd_images"; }
+t_images_loaded() {
+    images : && grep -q '^vps docker save mcr.microsoft.com/playwright:v1.66.0-noble$' "$FIX/calls" \
+        && grep -q '^load exec shop -- docker load$' "$FIX/calls" && ! grep -q '^vps docker pull' "$FIX/calls" \
+        && grep -q '^inside .*docker pull -q zricethezav/gitleaks@sha256:' "$FIX/calls"
+}
+check "images: the screenshots' image comes from the VPS, the scan's from Docker Hub" t_images_loaded
+t_images_pulled() { images 'VPS_ID=""; PULLS="$SCREENSHOT_IMAGE_ID"' && grep -q '^vps docker pull -q mcr' "$FIX/calls" && grep -q '^load ' "$FIX/calls"; }
+check "images: a VPS without the screenshots' image pulls it first" t_images_pulled
+t_images_kept() { images 'echo "$SCREENSHOT_IMAGE_ID" > "$FIX/held"' && ! grep -qE '^(vps docker|load)' "$FIX/calls"; }
+check "images: one that is there already isn't loaded again" t_images_kept
+t_images_moved() { images 'VPS_ID=sha256:other'; }
+refuses "images: a tag that isn't the pinned image is refused" t_images_moved
+t_images_moved_stays_out() { ( t_images_moved ) || ! grep -q '^load ' "$FIX/calls"; }
+check "images: and it never reaches the sandbox" t_images_moved_stays_out
+refuses "images: a pull that fails on the VPS fails" images 'VPS_ID=""'
+refuses "images: a load that left another image fails" images 'LOADS=sha256:other'
+refuses "images: a scan image that can't be pulled fails" images 'HUB=down'
+t_provision_images() {
+    : > "$FIX/calls"
+    sb eval "$fake_locked; push_images() { echo push_images >> \"\$FIX/calls\"; }; cmd_provision" >/dev/null || return 1
+    local at; at="$(grep -n '^push_images' "$FIX/calls" | cut -d: -f1)"
+    [ "$at" -gt "$(grep -n '^selftest' "$FIX/calls" | cut -d: -f1)" ] \
+        && [ "$at" -lt "$(grep -n '^incus snapshot create shop clean' "$FIX/calls" | cut -d: -f1)" ]
+}
+check "provision puts the images in after its self-test and before the clean snapshot" t_provision_images
