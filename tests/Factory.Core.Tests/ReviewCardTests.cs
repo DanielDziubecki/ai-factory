@@ -187,7 +187,7 @@ public sealed class ReviewCardTests
     {
         var card = File.ReadAllText(Path.Combine(Paths.Root, "factory", "prompts", "reviewer.md"));
         var schema = File.ReadAllText(Path.Combine(Paths.Root, "factory", "schemas", "review.schema.json"));
-        foreach (var product in Directory.GetDirectories(Path.Combine(Paths.Root, "products")).Select(d => Path.GetFileName(d)!))
+        foreach (var product in Directory.GetDirectories(Path.Combine(Paths.Root, "products")).Select(d => Path.GetFileName(d)!).Append("job-radar"))   // retired (ADR-163)
         {
             Assert.DoesNotContain(product, card, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain(product, schema, StringComparison.OrdinalIgnoreCase);

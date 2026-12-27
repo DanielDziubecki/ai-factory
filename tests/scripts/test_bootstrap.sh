@@ -72,10 +72,10 @@ case "$*" in
 esac
 GH
     chmod +x "$bin/gh"
-    PATH="$bin:$PATH" GH_LOG="$log" bash "$ROOT/scripts/bootstrap-product.sh" job-radar --plan "$PLAN" --agent ddagents-ai > "$TMP/plan.out" 2>&1 || { cat "$TMP/plan.out"; return 1; }
+    PATH="$bin:$PATH" GH_LOG="$log" bash "$ROOT/scripts/bootstrap-product.sh" household --plan "$PLAN" --agent ddagents-ai > "$TMP/plan.out" 2>&1 || { cat "$TMP/plan.out"; return 1; }
     ! grep -q WRITE "$log" || { echo "plan mode wrote:"; cat "$log"; return 1; }
-    grep -q "would create public repo DanielDziubecki/job-radar" "$TMP/plan.out" \
-        && grep -q "would create private repo DanielDziubecki/job-radar-evals" "$TMP/plan.out" \
+    grep -q "would create public repo DanielDziubecki/household" "$TMP/plan.out" \
+        && grep -q "would create private repo DanielDziubecki/household-evals" "$TMP/plan.out" \
         && grep -q "would invite ddagents-ai" "$TMP/plan.out"
 }
 check "plan mode (no --apply) makes no write call to GitHub" t_plan_writes_nothing

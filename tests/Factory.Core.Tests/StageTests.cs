@@ -269,6 +269,7 @@ public sealed class StageTests : IDisposable
         // ADR-017: the factory is generic; a product's name in src/ means product logic in the factory
         var products = Directory.GetDirectories(Paths.Products).Select(Path.GetFileName).ToList();
         Assert.NotEmpty(products);
+        products.Add("job-radar");   // retired (ADR-163), and still no name for src/
         foreach (var file in Directory.GetFiles(Path.Combine(Paths.Root, "src"), "*.cs", SearchOption.AllDirectories))
         {
             var text = File.ReadAllText(file);
@@ -793,9 +794,9 @@ public sealed class StageTests : IDisposable
     }
 
     [Fact]
-    public void Job_radar_is_an_mvp()
+    public void Household_is_an_mvp_and_the_factory_is_production()
     {
-        Assert.Equal(ProductStage.Mvp, ProductRegistration.Load(Paths, "job-radar").Stage);
+        Assert.Equal(ProductStage.Mvp, ProductRegistration.Load(Paths, "household").Stage);
         Assert.Equal(ProductStage.Production, ProductRegistration.Load(Paths, "factory-self").Stage);
     }
 

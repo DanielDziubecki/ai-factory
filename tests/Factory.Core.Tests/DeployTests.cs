@@ -40,27 +40,79 @@ public sealed class DeployConfigTests
           smoke: 10
         """;
 
-    [Fact]
-    public void The_shipped_job_radar_config_loads_and_deploys_to_staging_only_since_railway_exists()
+    /// <summary>The deploy.yml in products/README.md: what a new product copies, so it has to load.</summary>
+    private static string DocumentedExample()
     {
-        var config = DeployConfig.Load(Paths, "job-radar")!;
+        var readme = File.ReadAllText(Path.Combine(Paths.Products, "README.md")).ReplaceLineEndings("\n");
+        const string open = "```yaml\n";
+        var start = readme.IndexOf(open, StringComparison.Ordinal) + open.Length;
+        return readme[start..readme.IndexOf("\n```", start, StringComparison.Ordinal)];
+    }
 
-        Assert.True(config.Enabled);   // the Railway project and its tokens exist (docs/SETUP.md 17)
+    [Fact]
+    public void The_documented_example_loads_and_deploys_to_staging_only()
+    {
+        var config = DeployConfig.Parse("shop", DocumentedExample());
+
+        Assert.True(config.Enabled);
         Assert.Equal(["worker", "api"], config.Services);
         Assert.Equal("staging", config.Staging.RailwayEnvironment);
-        Assert.Null(config.Production);   // ADR-092: the MVP lives on staging; production comes back with its block in deploy.yml
+        Assert.Null(config.Production);   // ADR-092: a product may live on staging; production comes with its block
         Assert.Equal(["make", "e2e"], config.SmokeCommand);
         Assert.Equal("/health", config.HealthPath);
+    }
+
+    /// <summary>What is wrong with the hosts of each registered product that deploys: the sandbox smoke-tests staging, and never reaches production.</summary>
+    private static List<string> HostProblems(FactoryPaths paths)
+    {
+        var problems = new List<string>();
+        foreach (var product in Directory.GetDirectories(paths.Products).Select(d => Path.GetFileName(d)))
+        {
+            if (DeployConfig.Load(paths, product) is not { } config)
+            {
+                continue;
+            }
+
+            var file = Path.Combine(paths.Products, product, "allowlist.txt");
+            var hosts = File.Exists(file) ? File.ReadAllLines(file).Select(l => l.Trim()).Where(l => l.Length > 0 && l[0] != '#').ToList() : [];
+            if (!hosts.Contains(config.Staging.Url.Host))
+            {
+                problems.Add($"{product}: staging isn't on its allowlist");
+            }
+
+            if (config.Production is { } production && hosts.Contains(production.Url.Host))
+            {
+                problems.Add($"{product}: production is on its allowlist");
+            }
+        }
+
+        return problems;
     }
 
     [Fact]
     public void The_staging_host_is_on_the_products_allowlist_so_the_sandbox_can_smoke_test_it()
     {
-        var config = DeployConfig.Load(Paths, "job-radar")!;
-        var hosts = File.ReadAllLines(Path.Combine(Paths.Products, "job-radar", "allowlist.txt")).Where(l => !l.StartsWith('#') && l.Trim().Length > 0).ToList();
+        Assert.Empty(HostProblems(Paths));
 
-        Assert.Contains(config.Staging.Url.Host, hosts);
-        Assert.DoesNotContain("api-production-bb034a09.up.railway.app", hosts);   // production, when it comes back, is checked from the VPS only
+        // no registered product deploys today (ADR-163), so the rule is proved on one that does
+        var root = Directory.CreateTempSubdirectory("factory-deploy-").FullName;
+        try
+        {
+            var dir = Path.Combine(root, "products", "shop");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, DeployConfig.FileName), Yaml);
+            var list = Path.Combine(dir, "allowlist.txt");
+
+            Assert.Equal(["shop: staging isn't on its allowlist"], HostProblems(new FactoryPaths(root)));
+            File.WriteAllText(list, "# staging\nshop-staging.up.railway.app\n");
+            Assert.Empty(HostProblems(new FactoryPaths(root)));
+            File.AppendAllText(list, "shop.up.railway.app\n");
+            Assert.Equal(["shop: production is on its allowlist"], HostProblems(new FactoryPaths(root)));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
     }
 
     [Fact]
