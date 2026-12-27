@@ -203,6 +203,8 @@ Cap: `budgets.yml: proposals_per_day`.
   run before the gate.
 * A run stopped at `timeouts_minutes.develop` leaves its changes and notes in `~/work/<repo>-<N>.unfinished/`
   in the sandbox. The next run starts clean from `main` and gets them as an untrusted input the gate reads (ADR-149).
+* A run after a conflict with `main` starts with the approved PR merged into its worktree, uncommitted, and only resolves
+  the conflicts; if the merge can't be made it builds from `main` (ADR-166).
 * Order: tests from acceptance criteria first, then implementation, `make check`, commits. The
   model never pushes; its output (`development.schema.json`) is the PR's title, summary, the test
   per acceptance criterion, proposals, and changes it may not make (`protected_changes`).
