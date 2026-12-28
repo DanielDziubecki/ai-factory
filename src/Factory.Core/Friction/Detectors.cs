@@ -198,8 +198,9 @@ public static class Detectors
     }
 
     /// <summary>
-    /// Runs that cost more than <c>factor</c> times the median of their stage's runs in the window,
-    /// judged only for a stage with at least <c>min_runs</c> costed runs. Once the window has events that count
+    /// Runs that cost more than <c>factor</c> times the median of their stage's runs on the same product in the window
+    /// (ADR-168: a big repo's run is no outlier next to a small one's), judged only where the product has at least
+    /// <c>min_runs</c> costed runs of the stage. One finding per stage, over every product. Once the window has events that count
     /// every model call (ADR-139), only those are compared: next to the older, lower costs each would be an outlier.
     /// </summary>
     public static IReadOnlyList<Finding> CostOutliers(IEnumerable<JsonObject> window, CostOutlierConfig config)
@@ -210,18 +211,30 @@ public static class Detectors
         runs = runs.Exists(e => ProviderBalance.LoadOf(e) is not null) ? [.. runs.Where(e => ProviderBalance.LoadOf(e) is not null)] : runs;
         foreach (var stage in runs.GroupBy(Stage).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
-            var costs = stage.Select(Spend.Cost).Order().ToList();
-            if (costs.Count < config.MinRuns)
+            var usual = new List<string>();
+            var outliers = new List<(JsonObject Run, double Median)>();
+            foreach (var product in stage.GroupBy(e => e["repo"]?.ToString() ?? "").OrderBy(g => g.Key, StringComparer.Ordinal))
+            {
+                var costs = product.Select(Spend.Cost).Order().ToList();
+                if (costs.Count < config.MinRuns)
+                {
+                    continue;
+                }
+
+                var median = costs.Count % 2 == 1 ? costs[costs.Count / 2] : (costs[(costs.Count / 2) - 1] + costs[costs.Count / 2]) / 2;
+                usual.Add($"${median.ToString("0.000", CultureInfo.InvariantCulture)} over {costs.Count} runs{(product.Key.Length > 0 ? $" on {product.Key}" : "")}");
+                outliers.AddRange(product.Where(e => Spend.Cost(e) > config.Factor * median).Select(e => (e, median)));
+            }
+
+            if (usual.Count == 0)
             {
                 continue;
             }
 
-            var median = costs.Count % 2 == 1 ? costs[costs.Count / 2] : (costs[(costs.Count / 2) - 1] + costs[costs.Count / 2]) / 2;
-            var outliers = stage.Where(e => Spend.Cost(e) > config.Factor * median).ToList();
             findings.Add(new Finding($"cost-outlier:{stage.Key}", CostOutlier,
                 $"some {stage.Key} runs cost far more than usual",
-                $"These runs cost more than {config.Factor.ToString("0.#", CultureInfo.InvariantCulture)} × the {stage.Key}'s median of ${median.ToString("0.000", CultureInfo.InvariantCulture)} over {costs.Count} runs: a prompt that reads too much, a loop of tool calls, or an input that grew.",
-                config.MinCount, [.. outliers.OrderBy(e => Spend.Ts(e)).Select(e => ToEvidence(e) with { Detail = CostDetail(e, median) })]));
+                $"These runs cost more than {config.Factor.ToString("0.#", CultureInfo.InvariantCulture)} × the {stage.Key}'s median of {string.Join("; ", usual)}: a prompt that reads too much, a loop of tool calls, or an input that grew.",
+                config.MinCount, [.. outliers.OrderBy(o => Spend.Ts(o.Run)).Select(o => ToEvidence(o.Run) with { Detail = CostDetail(o.Run, o.Median) })]));
         }
 
         return findings;
