@@ -328,6 +328,39 @@ public sealed class FrictionDetectorTests
         Assert.Contains("median of $0.100 over 8 runs", outlier.Explanation, StringComparison.Ordinal);
     }
 
+    private static JsonObject On(string repo, JsonObject e)
+    {
+        e["repo"] = repo;
+        return e;
+    }
+
+    [Fact]
+    public void A_big_products_runs_are_no_outliers_next_to_a_small_ones()
+    {
+        // ADR-168: the small product's at $0.05 and the factory's own at $0.83 and up
+        var events = Enumerable.Range(0, 8).Select(i => On("o/small", E(i + 1, "refiner", "done", "m", cost: 0.05)))
+            .Concat(Enumerable.Range(0, 6).Select(i => On("o/big", E(i + 20, "refiner", "done", "m", cost: 0.83)))).ToList();
+
+        var finding = Assert.Single(Find([.. events]), f => f.Fingerprint == "cost-outlier:refiner");
+
+        Assert.Equal(0, finding.Count);
+        Assert.Contains("median of $0.830 over 6 runs on o/big; $0.050 over 8 runs on o/small:", finding.Explanation, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Each_products_outliers_are_measured_against_its_own_median_in_one_finding()
+    {
+        var events = Enumerable.Range(0, 6).Select(i => On("o/small", E(i + 1, "refiner", "done", "m", cost: 0.05)))
+            .Concat(Enumerable.Range(0, 6).Select(i => On("o/big", E(i + 20, "refiner", "done", "m", cost: 0.80)))).ToList();
+        events.Add(On("o/small", E(40, "refiner", "done", "m", cost: 0.50)));   // under the big product's median, ten times its own
+        events.Add(On("o/big", E(41, "refiner", "done", "m", cost: 3.20)));
+        events.Add(On("o/new", E(42, "refiner", "done", "m", cost: 9)));        // one run: nothing to compare it with
+
+        var finding = Assert.Single(Find([.. events]), f => f.Fingerprint == "cost-outlier:refiner");
+
+        Assert.Equal(["$3.200, 4.0× median", "$0.500, 10.0× median"], finding.Evidence.Select(e => e.Detail));
+    }
+
     // a reviewer run with every number ADR-139 events carry
     private static JsonObject Costed(double hoursAgo, double cost, string? error = null, string outcome = "done")
     {
