@@ -25,8 +25,8 @@ public static partial class PanelDecision
     /// <summary>The heading of a decision the factory took itself in an MVP: the recommended option of a non-critical question (ADR-112).</summary>
     public const string MvpDefaultHeading = "## Decided by the factory (MVP default)";
 
-    private const string PanelFooter = "<sub>A human decided this in the factory's panel (`factory ui`) after talking the issue through with its chat agent, "
-        + "instead of typing the command here (ADR-054). The factory's account posts it; the decision is the human's.</sub>";
+    private const string PanelFooter = "<sub>A human decided this in the factory's panel (`factory ui`), with a button or after talking the issue through with an agent, "
+        + "instead of typing the command here (ADR-054, ADR-174). The factory's account posts it; the decision is the human's.</sub>";
 
     private const string MvpDefaultFooter = "<sub>The product is an MVP, and the stage marked its question non-critical: the factory took the recommended option "
         + "instead of waiting for Daniel (ADR-112). Change it with `/answer <what to do instead>` before the next stage acts on it.</sub>";

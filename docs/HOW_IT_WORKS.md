@@ -175,6 +175,7 @@ flowchart TD
         humans -->|"yes"| applied["Status moves, reply on the issue"]
     end
     subgraph panel["In the panel"]
+        button["A button on the wait: approve, or pick an option"] --> applied
         chat["Issue chat: talk one wait through"] --> apply["Apply runs the same command"]
         inbox["Inbox: every wait at once"] --> apply
         ideachat["Idea chat"] --> choice["Accept, Plan it or Discard"]
@@ -205,7 +206,9 @@ on its issue. One more command, `/rebuild`, works on a pull request held at the 
 a question: it sends the work back to be built again on the latest main, with any guidance on the lines
 after it.
 
-**The panel.** Instead of typing a command, Daniel can talk a wait through with the issue chat agent,
+**The panel.** A finished plan or design has an Approve button on its card, and a question with options
+has one button per option. The panel asks once before it sends the command; it never merges a pull
+request. For anything that takes words, instead of typing a command, Daniel can talk a wait through with the issue chat agent,
 which ends with one proposed command. The inbox gathers every wait across the products in one
 conversation and may propose several decisions. Each **Apply** runs the same command as a comment
 would, and the factory records it on the issue.

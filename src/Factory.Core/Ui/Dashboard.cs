@@ -136,6 +136,9 @@ public sealed record WaitItem(int Issue, string Title, string Kind, string Why, 
     /// <summary>For a PR that waits for a merge: what to decide from (ADR-141); null when its approval recorded no card.</summary>
     public DecisionCard? Card { get; init; }
 
+    /// <summary>The buttons that decide it here (ADR-174); null when it takes words, a merge or nothing. Set by `factory ui`.</summary>
+    public WaitDecision? Decision { get; init; }
+
     /// <summary>The GitHub login that opened the issue, where the page's list gave it (ADR-161).</summary>
     public string? Author { get; init; }
 }
@@ -718,6 +721,7 @@ public static class Dashboard
 
             var hint = plan ? "/approve · /reject <reason>"
                 : origin is null ? "/reject <reason> (no recorded origin)"
+                : moved is not null && Metrics.IsRequiredApproval(moved) ? "/approve · /answer <what to change> · /reject <reason>"   // a finished design
                 : origin == "critique" ? "/approve (accept the spec) · /answer <text> · /reject <reason>"
                 : "/answer <text> · /pick <n> · /reject <reason>";
             var why = (last?["error"] ?? last?["reason"])?.ToString() is { Length: > 0 } error
