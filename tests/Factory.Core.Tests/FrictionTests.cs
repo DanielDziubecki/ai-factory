@@ -344,7 +344,22 @@ public sealed class FrictionDetectorTests
         var finding = Assert.Single(Find([.. events]), f => f.Fingerprint == "cost-outlier:refiner");
 
         Assert.Equal(0, finding.Count);
-        Assert.Contains("median of $0.830 over 6 runs on o/big; $0.050 over 8 runs on o/small:", finding.Explanation, StringComparison.Ordinal);
+        Assert.Contains("median of $0.830 over 6 runs on o/big with m; $0.050 over 8 runs on o/small with m:", finding.Explanation, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_fallback_models_runs_are_no_outliers_next_to_the_usual_models()
+    {
+        // ADR-169: Codex hit its limit, so three refiner runs went to a model that costs ten times more
+        var events = Enumerable.Range(0, 11).Select(i => E(i + 10, "refiner", "done", "codex", cost: 0.06))
+            .Concat(Enumerable.Range(0, 3).Select(i => E(i + 1, "refiner", "done", "opus", cost: 0.63))).ToList();
+        events.Add(E(30, "refiner", "done", "codex", cost: 0.30));
+
+        var finding = Assert.Single(Find([.. events]), f => f.Fingerprint == "cost-outlier:refiner");
+
+        Assert.Equal("$0.300, 5.0× median", Assert.Single(finding.Evidence).Detail);
+        Assert.Contains("over 12 runs", finding.Explanation, StringComparison.Ordinal);
+        Assert.DoesNotContain("opus", finding.Explanation, StringComparison.Ordinal);   // too few runs for a median
     }
 
     [Fact]
