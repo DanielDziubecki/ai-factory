@@ -115,17 +115,55 @@ public sealed class EventReader(string path)
     }
 
     /// <summary>
-    /// The commit the review had approved when the merge gate sent the issue back over a conflict with main (ADR-166),
-    /// while that is still the issue's last move; null after any other move, whose reason may be to change the work.
+    /// The commit the review had approved when the PR lost a conflict with main (ADR-166), while the issue's last move is
+    /// the merge gate sending it back, or Daniel's answer to a PR the gate gave him over such a conflict (ADR-170). Null
+    /// after any other move, whose reason may be to change the work.
     /// </summary>
-    public string? ConflictHeadOf(string repo, int issue)
+    public ConflictedWork? ConflictOf(string repo, int issue)
     {
-        var last = All().LastOrDefault(e =>
+        var moves = All().Where(e =>
             e["repo"]?.ToString() == repo
             && e["issue"] is JsonValue n && n.TryGetValue<int>(out var number) && number == issue
-            && e["to_status"] is JsonValue);
-        return last?["stage"]?.ToString() == Attention.MergeGate.EventStage && last["outcome"]?.ToString() == Attention.MergeGate.OnConflict
-            && last["head_sha"]?.ToString() is { } sha && Stages.PullRequests.IsSha(sha) ? sha : null;
+            && e["to_status"] is JsonValue).TakeLast(2).ToList();
+        var last = moves.LastOrDefault();
+        var answered = moves.Count == 2 && last?["stage"]?.ToString() == "command" && last["outcome"]?.ToString() == "answer";
+        var conflict = answered ? moves[0] : last;
+        return conflict?["stage"]?.ToString() == Attention.MergeGate.EventStage
+            && (answered
+                ? conflict["outcome"]?.ToString() == Attention.MergeGate.OnNotMergeable && conflict["reason"]?.ToString() == Attention.MergeGate.ConflictReason
+                : conflict["outcome"]?.ToString() == Attention.MergeGate.OnConflict)
+            && conflict["head_sha"]?.ToString() is { } sha && Stages.PullRequests.IsSha(sha) ? new(sha, answered) : null;
+    }
+
+    /// <summary>
+    /// The issues whose PR lost a conflict with main before this one's did, the first to lose first (ADR-170); all of them
+    /// when this one never did. Only those that last went into development after <paramref name="since"/>, so a stuck one
+    /// doesn't hold the rest up. The order is strict: no two issues are each before the other.
+    /// </summary>
+    public IReadOnlyList<int> ConflictedBefore(string repo, int issue, DateTimeOffset since)
+    {
+        var order = new List<int>();
+        var developed = new Dictionary<int, DateTimeOffset>();
+        foreach (var e in All())
+        {
+            if (e["repo"]?.ToString() != repo || e["issue"] is not JsonValue n || !n.TryGetValue<int>(out var number)
+                || e["to_status"]?.ToString() != Attention.MergeGate.InDev)
+            {
+                continue;
+            }
+
+            if (DateTimeOffset.TryParse(e["ts"]?.ToString(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var ts))
+            {
+                developed[number] = ts;
+            }
+
+            if (e["stage"]?.ToString() == Attention.MergeGate.EventStage && e["outcome"]?.ToString() == Attention.MergeGate.OnConflict && !order.Contains(number))
+            {
+                order.Add(number);
+            }
+        }
+
+        return [.. order.TakeWhile(i => i != issue).Where(i => developed.TryGetValue(i, out var at) && at >= since)];
     }
 
     /// <summary>The status a ticket's design is drafted in (labels.yml, ADR-063).</summary>
@@ -178,3 +216,6 @@ public sealed class EventReader(string path)
 
 /// <summary>Daniel approved the ticket's design (ADR-063); <c>Commit</c> is the design he saw, or null when he went on without one.</summary>
 public sealed record DesignDecision(string? Commit);
+
+/// <summary>An approved commit that conflicts with main (ADR-166); <c>Answered</c> when Daniel sent it back with an answer to follow too (ADR-170).</summary>
+public sealed record ConflictedWork(string Sha, bool Answered);

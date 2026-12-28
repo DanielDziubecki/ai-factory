@@ -394,9 +394,10 @@ public static class CarriedWork
     public const string Source = "the approved change, merged onto today's main (from the factory)";
 
     /// <summary>The factory's own text with two commits it checked; no file name or other text of the PR.</summary>
-    public static StageInput Input(string repo, int issue, string approvedSha, string startSha) =>
+    public static StageInput Input(string repo, int issue, string approvedSha, string startSha, bool answered = false) =>
         new($"{repo}#{issue.ToString(CultureInfo.InvariantCulture)}: {Source}",
-            $"The review approved `{approvedSha}`, then main moved and the two conflict. That commit is already merged into your worktree, uncommitted, on top of `{startSha}`. `git status` lists the files with conflicts.",
+            $"The review approved `{approvedSha}`, then main moved and the two conflict. That commit is already merged into your worktree, uncommitted, on top of `{startSha}`. `git status` lists the files with conflicts."
+            + (answered ? " Daniel sent it back with an `/answer`, in the thread: do what it asks too. Where it asks for more than resolving the conflicts, it wins." : ""),
             true);
 }
 

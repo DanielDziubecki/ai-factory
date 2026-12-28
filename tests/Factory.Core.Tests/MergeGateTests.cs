@@ -1299,6 +1299,100 @@ public sealed class MergeGateRunTests : IDisposable
         Assert.Contains("rebuild 1 of 2", step.Reason, StringComparison.Ordinal);
     }
 
+    /// <summary>Two issues' PRs: 7 with PR 12 (<see cref="Gh"/>), and 5 with PR 18, which changes <paramref name="path"/>.</summary>
+    private sealed class TwoPrs(Gh inner, string? path) : IGh
+    {
+        public Task<AgentResult> RunAsync(string repo, IReadOnlyList<string> args, string? stdin, CancellationToken cancellationToken)
+        {
+            static string Other(string json) => json.Replace("\"number\":12", "\"number\":18", StringComparison.Ordinal).Replace("factory/7-", "factory/5-", StringComparison.Ordinal);
+            var own = PullRequestTests.Pr(head: Head);
+            var stdout = (args[0], args[1], args[2]) switch
+            {
+                ("pr", "list", _) => path is null ? "[" + own + "]" : "[" + own + "," + Other(own) + "]",
+                ("pr", "view", "18") when args.Contains(PrFacts.ViewFields) => GreenView.Replace("src/Shop.Api/Health/HealthEndpoint.cs", path, StringComparison.Ordinal),
+                ("pr", "view", "18") => Other(own),
+                _ => null,
+            };
+            return stdout is null ? inner.RunAsync(repo, args, stdin, cancellationToken) : Task.FromResult(new AgentResult(0, stdout, "", false, TimeSpan.Zero));
+        }
+    }
+
+    private const string SharedPath = "src/Shop.Api/Health/HealthEndpoint.cs";
+
+    private void Lost(int issue, TimeSpan ago) => Events.Append(new StageEvent
+    {
+        Ts = DateTimeOffset.UtcNow - ago,
+        Repo = Repo,
+        Issue = issue,
+        Stage = MergeGate.EventStage,
+        Actor = "system",
+        Outcome = MergeGate.OnConflict,
+        FromStatus = "in-review",
+        ToStatus = "in-dev",
+        HeadSha = Head,
+    });
+
+    [Theory]
+    [InlineData("in-dev", "in-review", SharedPath, 10, true)]
+    [InlineData("in-review", "ready-to-merge", SharedPath, 10, true)]
+    [InlineData("ready-to-merge", "in-review", SharedPath, 10, true)]
+    [InlineData("needs-human", "in-review", SharedPath, 10, false)]   // Daniel's answer may take a day
+    [InlineData("in-dev", "in-review", "src/Other.cs", 10, false)]
+    [InlineData("in-dev", "in-review", SharedPath, 121, false)]       // a stuck round holds nobody up
+    [InlineData("in-dev", "in-review", null, 10, false)]              // no open PR to wait for
+    public async Task A_pr_lets_one_that_already_lost_a_conflict_merge_first(string theirs, string own, string? path, int minutesAgo, bool waits)
+    {
+        // ADR-170: household PR 18 lost to three smaller PRs in a row, then waited for Daniel
+        Lost(5, TimeSpan.FromMinutes(minutesAgo));
+        Approve();
+        var gh = new Gh();
+
+        var steps = await Gate(new TwoPrs(gh, path), new MergeGateTests.FakeJev(_ => MergeGateTests.Answers()))
+            .RunAsync(Repo, [new(5, ["status:" + theirs, "attention:needs-human"]), .. Issue(own)], apply: true, CancellationToken.None);
+
+        var mine = steps.Where(s => s.Issue == 7).ToList();
+        if (waits)
+        {
+            Assert.Equal(GateKind.Wait, Assert.Single(mine).Kind);
+            Assert.Contains("PR #18 of #5", mine[0].Reason, StringComparison.Ordinal);
+            Assert.Empty(gh.Writes);
+        }
+        else
+        {
+            Assert.Equal(GateKind.Merge, mine[^1].Kind);
+        }
+    }
+
+    [Fact]
+    public async Task Run_on_one_issue_the_gate_still_sees_who_goes_first()
+    {
+        Lost(5, TimeSpan.FromMinutes(10));
+        Approve();
+        var gate = new MergeGateRun(new TwoPrs(new Gh(), SharedPath), new MergeGateTests.FakeJev(_ => MergeGateTests.Answers()), MergeGateTests.Config, MergeGateTests.Rules,
+            Transitions, Events, null, "ddagents-ai", 5, TextWriter.Null)
+        {
+            AllIssues = [new(5, ["status:in-dev"]), .. Issue("in-review")],
+        };
+
+        Assert.Equal(GateKind.Wait, Assert.Single(await gate.RunAsync(Repo, Issue("in-review"), apply: true, CancellationToken.None)).Kind);
+    }
+
+    [Fact]
+    public void The_first_to_lose_a_conflict_goes_first_and_no_two_wait_for_each_other()
+    {
+        Lost(5, TimeSpan.FromMinutes(50));
+        Lost(7, TimeSpan.FromMinutes(40));
+        Lost(5, TimeSpan.FromMinutes(20));   // a second loss keeps its place
+        var since = DateTimeOffset.UtcNow - MergeGate.ConflictFirst;
+        var reader = new EventReader(Events.Path);
+
+        Assert.Equal([5], reader.ConflictedBefore(Repo, 7, since));
+        Assert.Empty(reader.ConflictedBefore(Repo, 5, since));
+        Assert.Equal([5, 7], reader.ConflictedBefore(Repo, 9, since));
+        Assert.Empty(reader.ConflictedBefore("o/other", 9, since));
+        Assert.Equal([5], reader.ConflictedBefore(Repo, 9, DateTimeOffset.UtcNow - TimeSpan.FromMinutes(30)));
+    }
+
     [Fact]
     public async Task Checks_still_running_wait_and_write_nothing()
     {
