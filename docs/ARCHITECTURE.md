@@ -214,6 +214,8 @@ Cap: `budgets.yml: proposals_per_day`.
   then the commits as a git bundle into its own bare repo, where they must build on
   `main` and touch no `models.yml workspace.protected_paths` (`.github/**`, `factory/**`). Then it
   pushes the branch as `ddagents-ai` and opens the PR (`Closes #N`): `pr_opened` → `in-review`.
+* The PR's description starts with what changed (ADR-172): the database, dependencies and size, read by code, a diagram of
+  the tables, and the developer's diagram of how it works now. A later round replaces that block only.
   A failed check → `needs-human` by `system` on `checks_failed`, with what failed; nothing is
   pushed. Without `--post` it runs and checks, and pushes and moves nothing.
 

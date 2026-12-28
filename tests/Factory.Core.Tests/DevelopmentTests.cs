@@ -557,6 +557,45 @@ public sealed class DevelopmentTests : IDisposable
 
         Assert.Equal("https://github.com/o/shop/pull/11", outcome.PrUrl);
         Assert.DoesNotContain(gh.Calls, c => c.Args[1] == "create");
+        // its description shows this round's change (ADR-172)
+        var edit = gh.Calls.Single(c => c.Args[0] == "pr" && c.Args[1] == "edit");
+        Assert.Equal("11", edit.Args[2]);
+        Assert.StartsWith(ChangeOverview.Start, edit.Stdin, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_pr_starts_with_what_the_checked_commits_change()
+    {
+        var (box, git) = Good();
+        git.Rules["diff --numstat"] = Ok("10\t2\tsrc/Api/Program.cs\n5\t0\tdb/migrations/1.sql\n1\t0\tDirectory.Packages.props\n");
+        git.Rules["diff --no-renames --no-color"] = Ok("+    <PackageVersion Include=\"Npgsql\" Version=\"9.0.0\" />\n");
+        git.Rules["diff --name-only --no-renames --diff-filter=A"] = Ok("db/migrations/1.sql\0src/Api/New.cs\0");
+        git.Rules[$"show {Head}:db/migrations/1.sql"] = Ok("ALTER TABLE payments ADD COLUMN paid boolean;");
+        var gh = new Gh();
+        var output = Output();
+        output["diagram"] = JsonNode.Parse("""{"steps":[{"id":"a","label":"Opens Home","change":"same"},{"id":"b","label":"Sees payments","change":"new"}],"arrows":[{"from":"a","to":"b"}]}""");
+        Assert.Empty(new SchemaValidator(Paths.Schemas).Validate("development.schema.json", output));
+
+        await Run(box, git, gh).FinishAsync(Request, new StageResult(StageOutcome.Done, output, 1, null, null, null), "in-dev", post: true, CancellationToken.None);
+
+        var body = gh.Calls.Single(c => c.Args[1] == "create").Stdin!;
+        Assert.True(body.IndexOf("## What changed", StringComparison.Ordinal) < body.IndexOf("## Summary", StringComparison.Ordinal));
+        Assert.Contains("`payments`: new `paid`", body, StringComparison.Ordinal);
+        Assert.Contains("new: `Npgsql`", body, StringComparison.Ordinal);
+        Assert.Contains("Sees payments", body, StringComparison.Ordinal);
+        Assert.DoesNotContain(git.Calls, c => c.Args.Any(a => a.EndsWith("New.cs", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Facts_that_cannot_be_read_stop_no_pr()
+    {
+        var (box, git) = Good();
+        git.Rules["diff --numstat"] = Exit(128, "bad object");
+        var gh = new Gh();
+
+        await Run(box, git, gh).FinishAsync(Request, Done(), "in-dev", post: true, CancellationToken.None);
+
+        Assert.Contains("couldn't read the facts", gh.Calls.Single(c => c.Args[1] == "create").Stdin, StringComparison.Ordinal);
     }
 
     [Fact]

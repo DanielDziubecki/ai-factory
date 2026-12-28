@@ -46,6 +46,87 @@
         }
       }
     },
+    "diagram": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "steps",
+        "arrows"
+      ],
+      "description": "How the changed part works after this change, for a human who hasn't read the code: the factory draws it at the top of the PR (ADR-172). Leave it out when the change moves no step",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label",
+              "change"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 20,
+                "description": "A short name the arrows use"
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 80,
+                "description": "What the user or the system does here, in plain words"
+              },
+              "change": {
+                "enum": [
+                  "same",
+                  "new",
+                  "changed",
+                  "removed"
+                ]
+              }
+            }
+          }
+        },
+        "arrows": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from",
+              "to"
+            ],
+            "properties": {
+              "from": {
+                "type": "string",
+                "maxLength": 20
+              },
+              "to": {
+                "type": "string",
+                "maxLength": 20
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 40,
+                "description": "The condition or the data, when it isn't obvious"
+              },
+              "change": {
+                "enum": [
+                  "same",
+                  "new",
+                  "changed",
+                  "removed"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "notes": {
       "type": "string",
       "maxLength": 1500,
