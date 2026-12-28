@@ -198,9 +198,9 @@ public static class Detectors
     }
 
     /// <summary>
-    /// Runs that cost more than <c>factor</c> times the median of their stage's runs on the same product in the window
-    /// (ADR-168: a big repo's run is no outlier next to a small one's), judged only where the product has at least
-    /// <c>min_runs</c> costed runs of the stage. One finding per stage, over every product. Once the window has events that count
+    /// Runs that cost more than <c>factor</c> times the median of their stage's runs on the same product and model in the
+    /// window (ADR-168, ADR-169: a big repo's run is no outlier next to a small one's, nor a fallback model's next to a
+    /// cheaper one's), judged only where those have at least <c>min_runs</c> costed runs. One finding per stage. Once the window has events that count
     /// every model call (ADR-139), only those are compared: next to the older, lower costs each would be an outlier.
     /// </summary>
     public static IReadOnlyList<Finding> CostOutliers(IEnumerable<JsonObject> window, CostOutlierConfig config)
@@ -213,17 +213,18 @@ public static class Detectors
         {
             var usual = new List<string>();
             var outliers = new List<(JsonObject Run, double Median)>();
-            foreach (var product in stage.GroupBy(e => e["repo"]?.ToString() ?? "").OrderBy(g => g.Key, StringComparer.Ordinal))
+            foreach (var alike in stage.GroupBy(e => (Repo: e["repo"]?.ToString() ?? "", Model: e["model"]?.ToString() ?? ""))
+                         .OrderBy(g => g.Key.Repo, StringComparer.Ordinal).ThenBy(g => g.Key.Model, StringComparer.Ordinal))
             {
-                var costs = product.Select(Spend.Cost).Order().ToList();
+                var costs = alike.Select(Spend.Cost).Order().ToList();
                 if (costs.Count < config.MinRuns)
                 {
                     continue;
                 }
 
                 var median = costs.Count % 2 == 1 ? costs[costs.Count / 2] : (costs[(costs.Count / 2) - 1] + costs[costs.Count / 2]) / 2;
-                usual.Add($"${median.ToString("0.000", CultureInfo.InvariantCulture)} over {costs.Count} runs{(product.Key.Length > 0 ? $" on {product.Key}" : "")}");
-                outliers.AddRange(product.Where(e => Spend.Cost(e) > config.Factor * median).Select(e => (e, median)));
+                usual.Add($"${median.ToString("0.000", CultureInfo.InvariantCulture)} over {costs.Count} runs{(alike.Key.Repo.Length > 0 ? $" on {alike.Key.Repo}" : "")} with {alike.Key.Model}");
+                outliers.AddRange(alike.Where(e => Spend.Cost(e) > config.Factor * median).Select(e => (e, median)));
             }
 
             if (usual.Count == 0)
