@@ -24,7 +24,8 @@ detectors:
   stuck:         {min_count: 1}     # an open issue in a status a stage works on, past budgets.yml stalls.status_hours
   gate_refused:  {min_count: 2}     # inputs the injection gate stopped, per stage (issue stages and the panel's chat)
   # each product's numbers from `factory metrics` (ADR-083, ADR-084): a share past its limit, on at least
-  # min_sample items, is a finding; 0 turns a limit off
+  # min_sample items, is a finding; 0 turns a limit off. redone_cost_above counts issues as its items and leaves out
+  # the runs a human's command asked for (ADR-167)
   metrics: {min_sample: 10, spec_first_pass_below: 0.3, pr_first_pass_below: 0.3, redone_cost_above: 0.6, needs_you_above: 0.4, failed_runs_above: 0.15, loop_rounds_at_least: 3, loop_to_you_above: 0.4}
 
 # The factory-ops role (models.yml `factory_ops`): it takes a friction issue and proposes a fix as

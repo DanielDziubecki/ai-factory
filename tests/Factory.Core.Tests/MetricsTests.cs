@@ -160,6 +160,41 @@ public sealed class MetricsTests
         Assert.DoesNotContain("your answer", causes.Keys);
     }
 
+    [Theory]
+    [InlineData("merge_gate", "conflicts_with_main", "a conflict with main")]
+    [InlineData("merge_gate", "ci_failed", "failed checks")]
+    [InlineData("developer", "checks_failed_retry", "failed checks")]
+    [InlineData("developer", "checks_failed", "failed checks")]
+    public void A_run_the_factory_sent_back_itself_is_not_named_by_an_earlier_answer(string stage, string outcome, string cause)
+    {
+        var events = new List<JsonObject>
+        {
+            E(40, 3, "command", "answer", from: "needs-human", to: "in-dev"),
+            E(30, 3, "developer", "done", cost: 2, run: true),
+            E(20, 3, stage, outcome),
+            E(10, 3, "developer", "done", cost: 2, run: true),
+        };
+
+        Assert.Equal(cause, Assert.Single(Metrics.Reruns(ByIssue(events), _ => true)).Cause);
+        Assert.Single(Metrics.Against(events, "reruns", Now - TimeSpan.FromDays(7), Now));
+    }
+
+    [Fact]
+    public void An_answer_the_factory_took_itself_is_not_named_yours()
+    {
+        // ADR-112: an MVP's default is applied by the same command path, as the system
+        var events = new List<JsonObject>
+        {
+            E(30, 3, "refiner", "done", cost: 2, run: true),
+            E(20, 3, "command", "answer", from: "needs-human", to: "refining"),
+            E(10, 3, "refiner", "done", cost: 2, run: true),
+        };
+        events[1]["actor"] = "system";
+
+        Assert.Equal("an answer the factory took", Assert.Single(Metrics.Reruns(ByIssue(events), _ => true)).Cause);
+        Assert.Single(Metrics.Against(events, "reruns", Now - TimeSpan.FromDays(7), Now));
+    }
+
     private static Dictionary<string, List<JsonObject>> ByIssue(IEnumerable<JsonObject> events) =>
         events.GroupBy(e => $"{e["repo"]}#{e["issue"]}").ToDictionary(g => g.Key, g => g.ToList());
 
