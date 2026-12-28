@@ -321,14 +321,15 @@ public static class StageCommand
         // ADR-166: after a conflict with main the approved PR is merged in, and the developer only resolves it. Not over
         // unfinished work, whose patch already holds what the stopped run made of it
         var carried = false;
-        if (develops && !resumes && new EventReader(events.Path).ConflictHeadOf(product.MainRepo, issue) is { } approved)
+        if (develops && !resumes && new EventReader(events.Path).ConflictOf(product.MainRepo, issue) is { } conflict)
         {
+            var approved = conflict.Sha;
             var start = startSha ?? baseSha!;
             var failure = await workspace!.CarryAsync(product, work!, start, approved, cancellationToken);
             carried = failure is null;
             if (carried)
             {
-                request = request with { Inputs = [.. request.Inputs, CarriedWork.Input(product.MainRepo, issue, approved, start)] };
+                request = request with { Inputs = [.. request.Inputs, CarriedWork.Input(product.MainRepo, issue, approved, start, conflict.Answered)] };
             }
 
             Console.Error.WriteLine(carried

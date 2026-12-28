@@ -209,11 +209,13 @@ public sealed class CarriedWorkTests : IDisposable
         ["head_sha"] = head,
     };
 
-    private string? ConflictHead(params JsonObject[] events)
+    private string? ConflictHead(params JsonObject[] events) => Conflicted(events)?.Sha;
+
+    private ConflictedWork? Conflicted(params JsonObject[] events)
     {
         var path = Path.Combine(_tmp, "events.jsonl");
         File.WriteAllLines(path, events.Select(e => e.ToJsonString()));
-        return new EventReader(path).ConflictHeadOf("o/shop", 7);
+        return new EventReader(path).ConflictOf("o/shop", 7);
     }
 
     [Fact]
@@ -231,6 +233,31 @@ public sealed class CarriedWorkTests : IDisposable
         Assert.Null(ConflictHead(conflict(), Move("reviewer", "changes", "in-review", "in-dev", null)));
         Assert.Null(ConflictHead(conflict(), Move("command", "answer", "needs-human", "in-dev", null)));
         Assert.Null(ConflictHead(Move(MergeGate.EventStage, MergeGate.OnConflict, "ready-to-merge", "in-dev", "main")));
+    }
+
+    [Fact]
+    public void An_answer_to_a_conflict_starts_from_the_approved_work_too()
+    {
+        // ADR-170: the gate gave Daniel the PR because its rebuilds were used up
+        JsonObject GaveUp(string reason, string outcome = MergeGate.OnNotMergeable)
+        {
+            var e = Move(MergeGate.EventStage, outcome, "in-review", "needs-human", Head);
+            e["reason"] = reason;
+            return e;
+        }
+
+        var answer = () => Move("command", "answer", "needs-human", "in-dev", null);
+
+        Assert.Equal(new ConflictedWork(Head, true), Conflicted(GaveUp(MergeGate.ConflictReason), answer()));
+        Assert.Equal(new ConflictedWork(Head, false), Conflicted(answer(), Move(MergeGate.EventStage, MergeGate.OnConflict, "in-review", "in-dev", Head)));
+        // any other reason to stop is no conflict, and the work may have to change
+        Assert.Null(Conflicted(GaveUp("GitHub won't merge the PR now (merge state blocked)"), answer()));
+        Assert.Null(Conflicted(GaveUp("the check failed", MergeGate.OnChecksFailed), answer()));
+        Assert.Null(Conflicted(GaveUp(MergeGate.ConflictReason)));
+        Assert.Null(Conflicted(GaveUp(MergeGate.ConflictReason), answer(), Move("developer", "pr_opened", "in-dev", "in-review", null)));
+
+        Assert.Contains("/answer", CarriedWork.Input("o/shop", 7, Head, Base, answered: true).Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("/answer", CarriedWork.Input("o/shop", 7, Head, Base).Text, StringComparison.Ordinal);
     }
 
     [Fact]

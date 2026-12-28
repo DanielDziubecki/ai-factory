@@ -204,6 +204,12 @@ public static class MergeGate
     /// <summary>How many times a conflict goes back to the developer before it waits for Daniel (ADR-099).</summary>
     public const int ConflictRebuilds = 2;
 
+    /// <summary>Why a PR that used up its rebuilds waits for Daniel; the round after his answer starts from it (ADR-170).</summary>
+    public const string ConflictReason = "the PR conflicts with main";
+
+    /// <summary>How long after a PR went back to development the PRs that share a file with it let it merge first (ADR-170).</summary>
+    public static readonly TimeSpan ConflictFirst = TimeSpan.FromHours(2);
+
     /// <summary>CI failed on a PR the review had approved while it ran: back to the developer with the logs (ADR-151).</summary>
     public const string OnCiFailed = "ci_failed";
 
@@ -303,7 +309,7 @@ public static class MergeGate
             _ => pr.Mergeable switch
             {
                 Mergeability.Unknown => new(GateKind.Wait, "GitHub hasn't computed whether the PR can merge yet"),
-                Mergeability.Conflict => new(GateKind.Escalate, "the PR conflicts with main", OnNotMergeable),
+                Mergeability.Conflict => new(GateKind.Escalate, ConflictReason, OnNotMergeable),
                 Mergeability.Blocked => new(GateKind.Escalate, $"GitHub won't merge the PR now (merge state {Lower(pr.MergeState)})", OnNotMergeable),
                 _ => new(GateKind.Advance, $"the review approved PR #{Num(pr.Number)} at {ShortSha(pr.HeadSha)}, every check passed and GitHub can merge it", OnAdvance),
             },
@@ -347,7 +353,7 @@ public static class MergeGate
             case Mergeability.Unknown:
                 return new(GateKind.Wait, "GitHub hasn't computed whether the PR can merge yet");
             case Mergeability.Conflict:
-                return Hold("the PR conflicts with main");
+                return Hold(ConflictReason);
             case Mergeability.Blocked:
                 return Hold($"GitHub won't merge the PR now (merge state {Lower(pr.MergeState)})");
         }
