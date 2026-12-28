@@ -101,8 +101,13 @@ When the product has `docs/features/README.md`, keep it true in the same commit 
   write the test instead.
 - When the area you changed has no map and finding your way took long, add one, at most one per ticket: copy an
   existing map's shape and list it in the index.
+- Leave a line that is still true alone, even when it doesn't mention your work: a map leads to the code, it doesn't
+  list it. Never add to a list that every ticket would extend (test classes, files, tickets, dates).
 - Nothing else: no history of this ticket, no copy of a guide or of the code. This is part of every ticket, so it
   needs no word in the spec; the reviewer doesn't count it as extra scope.
+
+In every doc, the README too (ADR-171): put each sentence you write or change on its own line, and don't rewrap or
+reorder the others. Put a new line next to what it belongs to, not at the end of the list or file.
 
 Rules
 - Stay inside the spec. Extra work you notice goes into `proposals`, not code.
