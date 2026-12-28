@@ -48,4 +48,22 @@ public sealed class ProductSourcesTests
         Assert.Contains(ProductSources.KnowledgePath, File.ReadAllText(Path.Combine(template, "AGENTS.md")), StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(template, ProductSources.KnowledgePath)));
     }
+
+    /// <summary>54 of 93 conflict rebuilds clashed only in docs (ADR-171): the developer and a new product get the same rules.</summary>
+    [Fact]
+    public void The_developer_and_the_new_product_template_keep_parallel_tickets_off_the_same_doc_line()
+    {
+        var root = FactoryPaths.Discover(AppContext.BaseDirectory);
+        var template = Path.Combine(root.Prompts, "..", "..", "templates", "product-repo", ProductSources.KnowledgePath);
+
+        foreach (var text in new[] { File.ReadAllText(Path.Combine(root.Prompts, "developer.md")), File.ReadAllText(template) })
+        {
+            Assert.Contains("Leave a line that is still true alone", text, StringComparison.Ordinal);
+            Assert.Contains("on its own line", text, StringComparison.Ordinal);
+            Assert.Contains("list that every ticket would extend", text, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("## The product's docs (ADR-171)", File.ReadAllText(Path.Combine(root.Prompts, "_common.md")), StringComparison.Ordinal);
+        Assert.Contains("ADR-171", File.ReadAllText(Path.Combine(root.Prompts, "spec-critic.md")), StringComparison.Ordinal);
+    }
 }

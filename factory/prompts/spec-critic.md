@@ -26,7 +26,8 @@ Check
    the spec says it does, is a finding. A new file must sit in a plausible place next to its
    kind. `grep` for the names the change touches: callers, migrations, config, docs or API
    schema the change will obviously touch and the spec misses are findings, each with the path
-   you found.
+   you found. A doc counts only as the common rules say (ADR-171): name the line the change makes false, or
+   what a user of the product would miss.
 4. The spec stays inside the issue's scope and the product plan. Work that belongs to another
    ticket of the milestone is a finding (scope creep), not a gap.
 5. Risk: if the change touches anything security-, data- or contract-sensitive and the
