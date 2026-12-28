@@ -70,7 +70,8 @@ public static class MergeGateCommand
             throw new InvalidOperationException($"gh issue list failed: {SecretMasker.Mask(list.Stderr.Trim())}");
         }
 
-        var issues = OpenIssue.ParseList(list.Stdout).Where(x => only is null || x.Number == only).ToList();
+        var open = OpenIssue.ParseList(list.Stdout);
+        var issues = open.Where(x => only is null || x.Number == only).ToList();
         using var http = new HttpClient();
         http.DefaultRequestHeaders.UserAgent.ParseAdd("ai-factory-merge-gate");
         var budgets = BudgetsConfig.Load(Path.Combine(paths.Config, "budgets.yml"));
@@ -79,6 +80,7 @@ public static class MergeGateCommand
             budgets.RateLimits.AutoMergesPerDay, Console.Error)
         {
             SizeExempt = product.Stage == ProductStage.Mvp,
+            AllIssues = open,
         };
         var steps = await gate.RunAsync(repo, issues, apply, cancellationToken);
         foreach (var s in steps)

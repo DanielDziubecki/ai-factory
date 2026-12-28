@@ -33,6 +33,9 @@ public sealed class MergeGateRun(IGh gh, IJev jev, AttentionConfig attention, Ri
     /// <summary>A product in its MVP (ADR-109): a PR high by size alone may merge like a medium one.</summary>
     public bool SizeExempt { get; init; }
 
+    /// <summary>Every open issue of the product, when the gate runs on only some of them: a PR may have to let another merge first (ADR-170).</summary>
+    public IReadOnlyList<OpenIssue>? AllIssues { get; init; }
+
     public async Task<IReadOnlyList<MergeGateStep>> RunAsync(string repo, IReadOnlyList<OpenIssue> issues, bool apply, CancellationToken cancellationToken)
     {
         var steps = new List<MergeGateStep>();
@@ -61,7 +64,7 @@ public sealed class MergeGateRun(IGh gh, IJev jev, AttentionConfig attention, Ri
 
             try
             {
-                steps.AddRange(await DecideAsync(repo, issue.Number, status, approval, apply, cancellationToken));
+                steps.AddRange(await DecideAsync(repo, issue.Number, status, approval, AllIssues ?? issues, apply, cancellationToken));
             }
             catch (InvalidOperationException ex)
             {
@@ -73,7 +76,7 @@ public sealed class MergeGateRun(IGh gh, IJev jev, AttentionConfig attention, Ri
         return steps;
     }
 
-    private async Task<IReadOnlyList<MergeGateStep>> DecideAsync(string repo, int issue, string status, ReviewApproval? approval, bool apply, CancellationToken cancellationToken)
+    private async Task<IReadOnlyList<MergeGateStep>> DecideAsync(string repo, int issue, string status, ReviewApproval? approval, IReadOnlyList<OpenIssue> open, bool apply, CancellationToken cancellationToken)
     {
         var snapshot = await Stages.PullRequests.FindAsync(gh, repo, issue, factoryLogin, cancellationToken);
         var pr = await FactsAsync(repo, snapshot, cancellationToken);
@@ -90,6 +93,7 @@ public sealed class MergeGateRun(IGh gh, IJev jev, AttentionConfig attention, Ri
             return steps;
         }
 
+        GateDecision? advance = null;
         if (status == MergeGate.InReview)
         {
             var sendBacks = new EventReader(events.Path).OutcomesSinceHuman(repo, issue, MergeGate.EventStage, MergeGate.OnCiFailed);
@@ -128,12 +132,24 @@ public sealed class MergeGateRun(IGh gh, IJev jev, AttentionConfig attention, Ri
                     return steps;
             }
 
+            advance = review;
+        }
+
+        // ADR-170: before the advance, so neither the factory nor Daniel is offered a merge that would undo the other's round
+        if (pr.Mergeable != Mergeability.Conflict && await FirstAsync(repo, issue, pr, open, cancellationToken) is { } first)
+        {
+            steps.Add(new(issue, pr.Number, GateKind.Wait, first));
+            return steps;
+        }
+
+        if (advance is not null)
+        {
             if (apply)
             {
-                await MoveAsync(repo, issue, pr, MergeGate.InReview, MergeGate.ReadyToMerge, review, null, null, cancellationToken);
+                await MoveAsync(repo, issue, pr, MergeGate.InReview, MergeGate.ReadyToMerge, advance, null, null, cancellationToken);
             }
 
-            steps.Add(new(issue, pr.Number, GateKind.Advance, review.Reason, MergeGate.InReview, MergeGate.ReadyToMerge));
+            steps.Add(new(issue, pr.Number, GateKind.Advance, advance.Reason, MergeGate.InReview, MergeGate.ReadyToMerge));
         }
 
         var riskResult = MergeGate.Risk(pr, risk, SizeExempt);
@@ -188,6 +204,39 @@ public sealed class MergeGateRun(IGh gh, IJev jev, AttentionConfig attention, Ri
 
         steps.Add(new(issue, pr.Number, GateKind.Hold, decision.Reason));
         return steps;
+    }
+
+    /// <summary>
+    /// Why the PR lets another merge first: one that lost a conflict with main earlier and changes a file this one changes too.
+    /// An order and no brake, so a PR that can't be read holds nobody up.
+    /// </summary>
+    private async Task<string?> FirstAsync(string repo, int issue, PrFacts pr, IReadOnlyList<OpenIssue> open, CancellationToken cancellationToken)
+    {
+        foreach (var other in new EventReader(events.Path).ConflictedBefore(repo, issue, _clock.GetUtcNow() - MergeGate.ConflictFirst))
+        {
+            if (open.FirstOrDefault(i => i.Number == other)?.Statuses is not [MergeGate.InDev or MergeGate.InReview or MergeGate.ReadyToMerge])
+            {
+                continue;
+            }
+
+            try
+            {
+                var theirs = await Stages.PullRequests.FindAsync(gh, repo, other, factoryLogin, cancellationToken);
+                var view = await RequireAsync(repo, ["pr", "view", Num(theirs.Number), "--repo", repo, "--json", PrFacts.ViewFields], null, "gh pr view", cancellationToken);
+                var files = PrFacts.ParseView(view).Files;
+                if (files.Count >= PrFacts.FilesListed || !pr.FilesComplete
+                    || files.Select(f => f.Path).Intersect(pr.Files.Select(f => f.Path), StringComparer.Ordinal).Any())
+                {
+                    return $"PR #{Num(theirs.Number)} of #{Num(other)} already lost a conflict with main and changes the same files, so it merges first (ADR-170)";
+                }
+            }
+            catch (InvalidOperationException ex)
+            {
+                log.WriteLine($"#{Num(issue)}: the gate doesn't wait for #{Num(other)}: {SecretMasker.Mask(ex.Message)}");
+            }
+        }
+
+        return null;
     }
 
     private async Task<PrFacts> FactsAsync(string repo, PullRequestSnapshot snapshot, CancellationToken cancellationToken)
