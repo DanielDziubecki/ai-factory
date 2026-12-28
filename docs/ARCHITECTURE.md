@@ -204,7 +204,8 @@ Cap: `budgets.yml: proposals_per_day`.
 * A run stopped at `timeouts_minutes.develop` leaves its changes and notes in `~/work/<repo>-<N>.unfinished/`
   in the sandbox. The next run starts clean from `main` and gets them as an untrusted input the gate reads (ADR-149).
 * A run after a conflict with `main` starts with the approved PR merged into its worktree, uncommitted, and only resolves
-  the conflicts; if the merge can't be made it builds from `main` (ADR-166).
+  the conflicts; if the merge can't be made it builds from `main` (ADR-166). So does the run after an `/answer` to a PR the
+  gate gave to Daniel over a conflict (ADR-170).
 * Order: tests from acceptance criteria first, then implementation, `make check`, commits. The
   model never pushes; its output (`development.schema.json`) is the PR's title, summary, the test
   per acceptance criterion, proposals, and changes it may not make (`protected_changes`).
@@ -277,6 +278,8 @@ checks every brake again (not the factory's repo, the approval is for the head, 
 state, tier `low`/`medium` over every path the diff names, the whole diff fits in Jev's 5 overlapping parts (ADR-156), the daily
 limit), then asks Jev; only a clear `no_attention` merges, at the reviewed commit. Anything else
 stays in `ready-to-merge` with `attention:needs-human` and a push, for Daniel's merge.
+A PR that already lost a conflict goes first: others that change one of its files wait in the gate, for at most two hours
+after its last return to development (ADR-170).
 
 ### 3.7 Production intake
 * Error tracker webhook / poller → fingerprint dedup → issue with `source:production`,
