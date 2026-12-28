@@ -1404,6 +1404,64 @@ public sealed class FrictionReportTests
         Assert.DoesNotContain(reruns.Evidence, x => throttled.Contains(x.Id));
     }
 
+    /// <summary>Per issue a design, then two more after <paramref name="outcome"/> of <paramref name="stage"/>: two thirds of the cost redone.</summary>
+    private static List<JsonObject> Redesigned(int issues, string stage, string outcome)
+    {
+        var events = Enumerable.Range(1, issues).SelectMany(i => new[]
+        {
+            M(40 - (i * 0.1), i, "ux_designer", "done", run: true),
+            M(39 - (i * 0.1), i, stage, outcome),
+            M(38 - (i * 0.1), i, "ux_designer", "done", run: true),
+            M(37 - (i * 0.1), i, stage, outcome),
+            M(36 - (i * 0.1), i, "ux_designer", "done", run: true),
+        }).ToList();
+        foreach (var e in events.Where(e => e["model"] is not null))
+        {
+            e["cost_usd"] = 1.0;
+        }
+
+        return events;
+    }
+
+    private static List<Finding> RedoneFindings(IReadOnlyList<JsonObject> events) =>
+        [.. Detectors.MetricLimits(events, new MetricLimitsConfig { MinSample = 3, RedoneCostAbove = 0.6 }, MetricNow - TimeSpan.FromDays(7), MetricNow)
+            .Where(f => f.Fingerprint == "metric:reruns:o/shop")];
+
+    [Theory]
+    [InlineData("answer")]
+    [InlineData("pick")]
+    [InlineData("rebuild")]
+    public void Runs_daniel_asked_for_are_no_redone_runs_finding(string command) =>
+        Assert.Empty(RedoneFindings(Redesigned(4, "command", command)));   // household's first design, three versions on request
+
+    [Fact]
+    public void Runs_the_factory_redid_are_a_finding_on_enough_issues_only()
+    {
+        var found = Assert.Single(RedoneFindings(Redesigned(3, "spec_critic", "changes")));
+        Assert.Equal("o/shop: Cost of runs the factory redid is 67% (above 60%)", found.Title);
+        Assert.Contains("on 3 items", found.Explanation, StringComparison.Ordinal);
+        Assert.Equal(6, found.Count);
+
+        Assert.Empty(RedoneFindings(Redesigned(2, "spec_critic", "changes")));   // six runs, but two issues
+    }
+
+    [Fact]
+    public void A_finding_cites_only_the_runs_the_factory_redid()
+    {
+        var events = Redesigned(15, "spec_critic", "changes");
+        events.AddRange(Redesigned(1, "command", "answer").Select(e =>
+        {
+            e["issue"] = 20;
+            e["id"] = "asked-" + e["id"];
+            return e;
+        }));
+
+        var found = Assert.Single(RedoneFindings(events));   // 30 of 48 runs
+
+        Assert.Equal(30, found.Count);
+        Assert.DoesNotContain(found.Evidence, x => x.Issue == 20);
+    }
+
     [Fact]
     public void Too_few_items_or_a_limit_of_zero_is_no_finding()
     {

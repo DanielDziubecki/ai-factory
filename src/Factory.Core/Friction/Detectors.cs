@@ -447,6 +447,7 @@ public static class Detectors
             var events = product.OrderBy(e => Spend.Ts(e)).ToList();
             var window = Ui.Metrics.Window(events, [], from, now);
             var numbers = window.Numbers.ToDictionary(m => m.Key, StringComparer.Ordinal);
+            numbers["reruns"] = Ui.Metrics.RedoneByTheFactory(events, from, now).Number;   // ADR-167: the panel's number counts what Daniel asked for too
             findings.AddRange(LoopLimits(product.Key, events, window.Loops, limits, from, now));
             foreach (var (key, limit, below) in limits.Limits())
             {
