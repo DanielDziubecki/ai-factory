@@ -339,8 +339,26 @@ public static class Metrics
     }
 
     /// <summary>
+    /// The redone runs the judge holds to a limit (ADR-167), with the runs behind them: the share of the window's cost
+    /// spent on runs that came again for the factory's own reasons. One a human's command asked for (a new design
+    /// after /answer) is work, not friction. The sample is issues, not runs: two tickets show nothing recurring.
+    /// </summary>
+    public static (Metric Number, IReadOnlyList<JsonObject> Against) RedoneByTheFactory(IReadOnlyList<JsonObject> events, DateTimeOffset from, DateTimeOffset to)
+    {
+        ArgumentNullException.ThrowIfNull(events);
+        bool In(JsonObject e) => Spend.Ts(e) is { } t && t >= from && t < to;
+        var runs = events.Where(e => In(e) && IsRun(e) && !Tick.IsThrottled(e)).ToList();
+        var own = Redone(events.GroupBy(Key).Select(g => g.ToList()))
+            .Where(x => In(x.Run) && x.Cause is not (YourAnswer or YourRebuild)).Select(x => x.Run).ToList();
+        var cost = own.Sum(Cost);
+        var all = runs.Sum(Cost);
+        return (new("reruns", "Cost of runs the factory redid", $"{Percent(own.Count, runs.Count)} of runs, {Percent(cost, all)} of cost", runs.Select(Key).Distinct(StringComparer.Ordinal).Count(),
+            "Runs of a stage on an issue after its first run of that stage, and their share of the window's cost; runs after a human's command, and those a usage or rate limit stopped, are not counted.", Share(cost, all)), own);
+    }
+
+    /// <summary>
     /// The window's events that count against a number (ADR-084), for the judge to cite: the first
-    /// verdicts that weren't approve, the redone runs, the moves to needs-human other than required
+    /// verdicts that weren't approve, the runs the factory redid (ADR-167), the moves to needs-human other than required
     /// approval requests (ADR-128), the failed runs.
     /// Events in time order, per issue; a key with no such events gives none.
     /// </summary>
@@ -355,7 +373,7 @@ public static class Metrics
                 .Select(list => list.FirstOrDefault(e => Decision(e, key[..key.IndexOf("_first_pass", StringComparison.Ordinal)])))
                 .OfType<JsonObject>()
                 .Where(e => In(e) && e["outcome"]?.ToString() != Tick.Approved)],
-            "reruns" => [.. Redone(byIssue).Select(x => x.Run).Where(In)],
+            "reruns" => RedoneByTheFactory(events, from, to).Against,
             "needs_you" => [.. events.Where(e => In(e) && IsNeedsHuman(e) && !IsRequiredApproval(e))],
             "failed_runs" => [.. events.Where(e => In(e) && IsRun(e) && Failures.Contains(e["outcome"]?.ToString() ?? ""))],
             _ => [],
@@ -426,6 +444,9 @@ public static class Metrics
 
     private static long Long(JsonNode? n) => n is JsonValue v ? v.TryGetValue<long>(out var x) ? x : v.TryGetValue<int>(out var i) ? i : 0 : 0;
 
+    private const string YourAnswer = "your answer";
+    private const string YourRebuild = "your /rebuild";
+
     private static string? CauseOf(JsonObject e)
     {
         var stage = e["stage"]?.ToString();
@@ -435,8 +456,12 @@ public static class Metrics
             ("reviewer", "changes") => "review asked for changes",
             ("spec_critic", "changes") => "spec critic asked for changes",
             ("plan_critic", "changes") => "plan critic asked for changes",
-            ("command", "rebuild") => "your /rebuild",   // ADR-158: no answer to a question
-            ("command", _) => "your answer",
+            ("command", "rebuild") => YourRebuild,   // ADR-158: no answer to a question
+            ("command", _) when e["actor"]?.ToString() == TransitionRules.SystemActor => "an answer the factory took",   // ADR-112
+            ("command", _) => YourAnswer,
+            (Attention.MergeGate.EventStage, Attention.MergeGate.OnConflict) => "a conflict with main",
+            (Attention.MergeGate.EventStage, Attention.MergeGate.OnCiFailed) => "failed checks",
+            (_, DevelopmentRun.ChecksFailed or IssueStage.ChecksRetryOutcome) => "failed checks",
             _ when Failures.Contains(outcome ?? "") || outcome == "no_output_retry" => "a failed run",
             _ => null,
         };
