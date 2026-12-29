@@ -128,7 +128,7 @@ change, not every part), `summary` (what changed and why,
 for the reviewer, at most 3000 characters: the reviewer reads the diff, so don't repeat it), `tests` (for each
 acceptance criterion, the test that covers it, at most 300 characters each), `diagram` (when the change adds, moves or
 removes a step in what a user or the system does: 3 to 8 steps and the arrows between them, from what starts it to what
-the user sees or what is stored, each marked `new`, `changed`, `removed` or `same`; plain words, no file or class names;
+the user sees or what is stored, each marked `new`, `changed`, `removed` or `same`, with its `kind`; labels of a few plain words, no file or class names;
 leave it out for a fix that keeps the steps as they were), `notes` (at most 1500
 characters, for whoever does the next round of this ticket and starts without your memory: the files and
 members that matter and why, what you tried that didn't work, a trap in the tests or tools; leave out what

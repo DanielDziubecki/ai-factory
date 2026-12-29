@@ -32,6 +32,42 @@ public static partial class ChangeOverview
 
     public const int MaxTables = 8;
     public const int MaxColumns = 12;
+    /// <summary>
+    /// The look of both diagrams: light cards that read the same on GitHub's light and dark page. No font of its own: GitHub
+    /// measures the text in its own font, and another one is cut off.
+    /// </summary>
+    private const string Theme =
+        """
+        ```mermaid
+        ---
+        config:
+          theme: base
+          themeVariables:
+            primaryColor: "#f6f8fa"
+            primaryBorderColor: "#d0d7de"
+            primaryTextColor: "#1f2328"
+            lineColor: "#8b949e"
+            edgeLabelBackground: "#f6f8fa"
+            rowOdd: "#ffffff"
+            rowEven: "#f6f8fa"
+          flowchart:
+            curve: basis
+            padding: 14
+        ---
+
+        """;
+
+    private const string Classes =
+        """
+          classDef same fill:#f6f8fa,stroke:#d0d7de,color:#424a53
+          classDef new fill:#dafbe1,stroke:#4ac26b,color:#0a3d1c,stroke-width:2px
+          classDef changed fill:#fff8c5,stroke:#d4a72c,color:#4d2d00,stroke-width:2px
+          classDef removed fill:#ffebe9,stroke:#ff8182,color:#82071e,stroke-dasharray:5 4
+
+        """;
+
+    private const string Legend = "🟩 new · 🟨 changed · 🟥 removed · ⬜ as before";
+
     private const int MaxNodes = 12;
     private const int MaxEdges = 16;
 
@@ -136,11 +172,11 @@ public static partial class ChangeOverview
         }
 
         var ids = new Dictionary<string, string>(StringComparer.Ordinal);
-        var sb = new StringBuilder("```mermaid\nerDiagram\n");
+        var sb = new StringBuilder(Legend).Append("\n\n").Append(Theme.ReplaceLineEndings("\n")).Append("erDiagram\n").Append(Classes.ReplaceLineEndings("\n"));
         foreach (var t in tables)
         {
             var word = t.Edit switch { SchemaEdit.Added => "new", SchemaEdit.Removed => "removed", _ => "changed" };
-            sb.Append(CultureInfo.InvariantCulture, $"  {Id(t.Name)}[\"{Label(t.Name)} ({word})\"]");
+            sb.Append(CultureInfo.InvariantCulture, $"  {Id(t.Name)}[\"{Label(t.Name)}\"]:::{word}");
             if (t.Columns.Count == 0)
             {
                 sb.Append('\n');
@@ -151,7 +187,7 @@ public static partial class ChangeOverview
             foreach (var c in t.Columns.Take(MaxColumns))
             {
                 // in a new table every column is new, so only a changed table's columns say so
-                var note = t.Edit == SchemaEdit.Added ? "" : c.Edit switch { SchemaEdit.Added => " \"new\"", SchemaEdit.Removed => " \"removed\"", _ => " \"changed\"" };
+                var note = t.Edit == SchemaEdit.Added ? "" : c.Edit switch { SchemaEdit.Added => " \"🟩\"", SchemaEdit.Removed => " \"🟥\"", _ => " \"🟨\"" };
                 sb.Append(CultureInfo.InvariantCulture, $"    {Word(c.Type, "column")} {Word(c.Name, "unnamed")}{note}\n");
             }
 
@@ -162,7 +198,7 @@ public static partial class ChangeOverview
         {
             if (!ids.ContainsKey(other))
             {
-                sb.Append(CultureInfo.InvariantCulture, $"  {Id(other)}[\"{Label(other)}\"]\n");
+                sb.Append(CultureInfo.InvariantCulture, $"  {Id(other)}[\"{Label(other)}\"]:::same\n");
             }
 
             sb.Append(CultureInfo.InvariantCulture, $"  {Id(other)} ||--o{{ {Id(table)} : \"\"\n");
@@ -190,7 +226,9 @@ public static partial class ChangeOverview
         {
             if (Text(n["id"]) is { } id && Text(n["label"]) is { } label && ids.TryAdd(id, "s" + Num(ids.Count)))
             {
-                sb.Append(CultureInfo.InvariantCulture, $"  {ids[id]}[\"{Label(label)}\"]:::{Change(n)}\n");
+                // what a person does, what is stored, and everything else, each in its own shape
+                var (open, close) = Text(n["kind"]) switch { "user" => ("([", "])"), "data" => ("[(", ")]"), _ => ("(", ")") };
+                sb.Append(CultureInfo.InvariantCulture, $"  {ids[id]}{open}\"{Label(label)}\"{close}:::{Change(n)}\n");
             }
         }
 
@@ -210,13 +248,9 @@ public static partial class ChangeOverview
             return null;
         }
 
-        return "Drawn by the developer. Green is new, amber is changed, red and dashed is removed, grey was there before.\n\n"
-            + "```mermaid\nflowchart TD\n"
-            + "  classDef same fill:#eaeef2,stroke:#8c959f,color:#1f2328\n"
-            + "  classDef new fill:#dafbe1,stroke:#1a7f37,color:#1f2328,stroke-width:2px\n"
-            + "  classDef changed fill:#fff8c5,stroke:#9a6700,color:#1f2328,stroke-width:2px\n"
-            + "  classDef removed fill:#ffebe9,stroke:#cf222e,color:#1f2328,stroke-dasharray:4\n"
-            + sb + "```\n";
+        return Legend + ". Rounded ends: a person does it. Cylinder: it is stored. Drawn by the developer.\n\n"
+            + Theme.ReplaceLineEndings("\n") + "flowchart TD\n" + Classes.ReplaceLineEndings("\n")
+            + sb + "  linkStyle default stroke:#8b949e,stroke-width:1.5px,color:#1f2328\n```\n";
 
         static string Change(JsonObject o) => Text(o["change"]) is { } c and ("new" or "changed" or "removed") ? c : "same";
     }
