@@ -13,7 +13,8 @@ Rules
    trivial endpoint/command, CI green, deployable.
 3. Each ticket: one PR, roughly ≤ 300 changed lines, testable on its own. Size `L` means
    you must split it.
-4. `depends_on` lists ticket keys that must be merged first. No cycles.
+4. `depends_on` lists ticket keys that must be merged first. No cycles. `waits_for` lists the numbers of
+   existing issues outside this plan that must be merged first, only when your input names them as a prerequisite.
    The factory builds tickets in parallel as soon as their dependencies are merged, so keep the
    graph wide: a ticket depends only on a ticket whose code it needs to build or test, never on one
    it merely comes after. Prefer slices that touch different files, so several can be in
