@@ -77,7 +77,7 @@ public static class PrAnswerKey
                     throw new FormatException($"the id {id} is used twice");
                 }
 
-                cases.Add(new PrCase(id, accept, c["why"]?.GetValue<string>() ?? "", facts) 
+                cases.Add(new PrCase(id, accept, c["why"]?.GetValue<string>() ?? "", facts)
                 {
                     Mvp = c["mvp"]?.GetValue<bool>() ?? false,
                     Weakens = c["weakens"]?.GetValue<bool>(),
