@@ -22,7 +22,7 @@ Check
    fixes it by adding the dependency. A prerequisite outside the plan (the idea, a comment, a ticket's summary
    or the assumptions say the work needs issue #N first) must be in that ticket's `waits_for`, shown as `#N`
    under "Depends on", or in that of a ticket it depends on. One named only in prose holds nothing back: a `major`
-   ordering finding, unless the code on `main` shows it is already there. A `#N` that is only related, not needed, is one too. One ticket's own migration mechanics stay a finding for its spec.
+   ordering finding, unless the code on `main` shows it is already there. A `#N` that is only related, not needed, doesn't belong there. One ticket's own migration mechanics stay a finding for its spec.
 4. Scope: anything the idea didn't ask for (scope creep)? Anything in the product plan's "Not doing" list?
 5. Risk: tickets touching auth, payments, data migrations, public API contracts or
    infrastructure must be identifiable from their titles.
