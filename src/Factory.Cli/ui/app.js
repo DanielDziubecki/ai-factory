@@ -167,7 +167,7 @@ function renderStatus(v) {
   }
 }
 
-// ---- the delivery ETA of the open tickets (ADR-159): p50 to p75, with what it leaves out
+// ---- the delivery ETA of the open tickets (ADR-159, ADR-180): p50 to p75, with what it can't count
 const hours = (x) => (Math.round(x * 10) / 10).toFixed(1);
 
 function etaItem(eta) {
@@ -175,14 +175,14 @@ function etaItem(eta) {
   const n = `n=${eta.sample_size}${eta.cross_product_fallback ? ", cross-product" : ""}`;
   const across = eta.cross_product_fallback ? "merged tickets across all products" : "merged tickets";
   const left = [
-    eta.waiting_for_you ? `${eta.waiting_for_you} waiting for you` : "",
-    eta.blocked_on_human ? `${eta.blocked_on_human} blocked on you` : "",
+    eta.blocked ? `${eta.blocked} held by ${eta.blocked_by}` : "",
     eta.unclaimed ? `${eta.unclaimed} unclaimed` : "",
   ].filter(Boolean);
-  const excludes = left.length ? `excludes ${left.join(", ")}` : "";
+  const excludes = left.length ? `not counted: ${left.join(", ")}` : "";
+  const yours = eta.waiting_for_you ? `${eta.waiting_for_you} waiting for you` : "";
   const note = eta.limit_reset_note;
-  const label = el("span", { class: "label" }, "ETA open tickets · likely–cautious");
-  const why = (...parts) => el("span", { class: "why" }, ...parts.filter(Boolean).map((t, i) => el("span", { class: i === 1 && t.startsWith("excludes") && eta.waiting_for_you ? "you" : "" }, t)));
+  const label = el("span", { class: "label" }, "Time left, open tickets · likely–cautious");
+  const why = (...parts) => el("span", { class: "why" }, ...parts.filter(Boolean).map((t, i) => el("span", { class: t === excludes || t === yours ? "you" : "" }, t)));
   const reset = note ? el("span", { class: "reset", role: "note" },
     svg("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" }, svg("circle", { cx: 8, cy: 8, r: 6.2 }), svg("path", { d: "M8 4.5V8l2.4 1.6" })), note) : null;
   const cls = (extra) => ["eta", extra, note ? "warn" : ""].filter(Boolean).join(" ");
@@ -192,19 +192,19 @@ function etaItem(eta) {
       why(`insufficient data (n=${eta.sample_size}/3)`), reset);
   }
   if (eta.tickets_counted === 0) {
-    return el("span", { class: cls("none"), tabindex: 0, title: `No ticket is in the automated queue${excludes ? `; ${excludes}` : ""}. ${n} ${across}, last 30 days.${note ? " " + note + "." : ""}` },
-      label, el("b", { "aria-label": "No ticket in the automated queue" }, el("span", { class: "p50" }, "0"), el("span", { class: "unit" }, "h")),
-      why("no ticket in the automated queue", excludes), reset);
+    return el("span", { class: cls("none"), tabindex: 0, title: `No ticket can be counted${excludes ? `; ${excludes}` : ""}. ${n} ${across}, last 30 days.${note ? " " + note + "." : ""}` },
+      label, el("b", { "aria-label": "No ticket to count" }, el("span", { class: "p50" }, "0"), el("span", { class: "unit" }, "h")),
+      why("no ticket to count", excludes, yours), reset);
   }
   const p50 = eta.p50_hours, p75 = eta.p75_hours;
   const step = p75 > 0 ? Math.min(10, Math.max(1, Math.round((p50 / p75) * 10))) * 10 : 100;
   const tickets = `${eta.tickets_counted} ticket${eta.tickets_counted === 1 ? "" : "s"}`;
   return el("span", { class: cls(""), tabindex: 0,
-    title: `${tickets} in the automated queue${excludes ? `; ${excludes}` : ""}; ${n} ${across}, last 30 days.${note ? " " + note + "." : ""}` },
+    title: `${tickets} counted, your part included${excludes ? `; ${excludes}` : ""}; ${n} ${across}, last 30 days.${note ? " " + note + "." : ""}` },
     label,
-    el("b", { "aria-label": `Estimated ${hours(p50)} to ${hours(p75)} hours` }, el("span", { class: "p50" }, hours(p50)), el("span", { class: "p75" }, `–${hours(p75)}`), el("span", { class: "unit" }, "h")),
+    el("b", { "aria-label": `Estimated ${hours(p50)} to ${hours(p75)} hours${excludes ? `, ${excludes}` : ""}` }, el("span", { class: "p50" }, hours(p50)), el("span", { class: "p75" }, `–${hours(p75)}`), el("span", { class: "unit" }, excludes ? "h +" : "h")),
     el("span", { class: `strip w-${step}`, "aria-hidden": "true" }, el("i", { class: "to75" }), el("i", { class: "to50" })),
-    why(tickets, excludes, n), reset);
+    why(tickets, excludes, yours, n), reset);
 }
 
 // ---- which product the page shows (ADR-060)
