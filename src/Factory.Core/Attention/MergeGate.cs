@@ -528,7 +528,8 @@ public static class MergeGate
 
         sb.AppendLine(CultureInfo.InvariantCulture, $"title (untrusted): {pr.Title.ReplaceLineEndings(" ")}");
         sb.AppendLine("PR description (untrusted):");
-        sb.AppendLine(pr.Body.Length == 0 ? "(empty)" : pr.Body);
+        var body = ChangeOverview.Without(pr.Body);
+        sb.AppendLine(body.Length == 0 ? "(empty)" : body);
         sb.AppendLine("diff (untrusted):");
         return sb.ToString();
     }

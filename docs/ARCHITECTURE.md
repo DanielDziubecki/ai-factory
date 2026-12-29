@@ -216,6 +216,9 @@ Cap: `budgets.yml: proposals_per_day`.
   pushes the branch as `ddagents-ai` and opens the PR (`Closes #N`): `pr_opened` → `in-review`.
   A failed check → `needs-human` by `system` on `checks_failed`, with what failed; nothing is
   pushed. Without `--post` it runs and checks, and pushes and moves nothing.
+* The PR's description starts with what this is, in 2-3 sentences, and how the app behaves differently (ADR-172).
+  Under that come the database, dependencies and size, read by code, a diagram of the tables, and the developer's diagram of how it works now.
+  A later round replaces that block only.
 
 ### 3.4a Design (ADR-063)
 * The refiner's spec says `touches_ui`; true labels the issue `area:ui`. In the development lane a

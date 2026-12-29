@@ -329,6 +329,42 @@ public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceCo
                 : $"{Count(files.Count, "file")} in {onlyUnder}/, the secret scan passed", head, files);
     }
 
+    /// <summary>The most of one migration that is read; a longer one counts as unread.</summary>
+    private const int MaxMigration = 100_000;
+
+    /// <summary>
+    /// What the checked commits change, for the top of the PR (ADR-172), read from the executor's bare repository. Null when
+    /// git can't say: it decides nothing, so it never stops a PR.
+    /// </summary>
+    public async Task<ChangeFacts?> FactsAsync(Workspace w, string baseSha, string head, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(w);
+        var bare = BareRepo(w.Repo);
+        try
+        {
+            var numstat = await RequireLocalAsync(["-C", bare, "diff", "--numstat", "--no-renames", baseSha, head], "git diff --numstat", cancellationToken);
+            var files = Numstat.Parse(numstat.Stdout);
+            var manifests = files.Select(f => f.Path).Where(ChangeFacts.IsManifest).ToList();
+            var packages = manifests.Count == 0 ? ""
+                : (await RequireLocalAsync(["-C", bare, "diff", "--no-renames", "--no-color", "--no-ext-diff", baseSha, head, "--", .. manifests], "git diff of the dependencies", cancellationToken)).Stdout;
+
+            // a migration is a new file: one that only changed has no steps of its own to show, and the diff has it
+            var added = await RequireLocalAsync(["-C", bare, "diff", "--name-only", "--no-renames", "--diff-filter=A", "-z", baseSha, head], "git diff of new files", cancellationToken);
+            var migrations = new List<(string, string)>();
+            foreach (var path in added.Stdout.Split('\0', StringSplitOptions.RemoveEmptyEntries).Where(SchemaChange.IsMigration))
+            {
+                var text = (await RequireLocalAsync(["-C", bare, "show", $"{head}:{path}"], "git show of a migration", cancellationToken)).Stdout;
+                migrations.Add((path, text.Length > MaxMigration ? "" : text));
+            }
+
+            return new ChangeFacts(PrSize.Of(files.Select(f => (f.Path, f.ChangedLines))), DependencyDiff.AddedPackages(packages), manifests, SchemaChange.Read(migrations));
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or FormatException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Pushes the checked branch from the bare repository as the factory; overwrites only its own factory/ branch.</summary>
     public async Task PushAsync(Workspace w, string head, string publicUrl, string token, CancellationToken cancellationToken)
     {
@@ -411,11 +447,16 @@ public static class DevelopmentMarkdown
 
     public static string Title(JsonObject output) => (output["title"]?.GetValue<string>() ?? "").Trim() is { Length: > 0 } t ? t : "Factory change";
 
-    public static string PrBody(JsonObject output, int issue, WorkCheck check, string? traceId)
+    public static string PrBody(JsonObject output, int issue, WorkCheck check, string? traceId, string? overview = null)
     {
         var sb = new StringBuilder();
+        if (overview is not null)
+        {
+            sb.AppendLine(overview);
+        }
+
         sb.AppendLine(CultureInfo.InvariantCulture, $"Closes #{issue.ToString(CultureInfo.InvariantCulture)}").AppendLine();
-        sb.AppendLine("## Summary").AppendLine().AppendLine((output["summary"]?.GetValue<string>() ?? "").Trim()).AppendLine();
+        sb.AppendLine("## Technical summary").AppendLine().AppendLine((output["summary"]?.GetValue<string>() ?? "").Trim()).AppendLine();
         if (output["tests"] is JsonArray { Count: > 0 } tests)
         {
             sb.AppendLine("## Tests per acceptance criterion").AppendLine().AppendLine("| Criterion | Test |").AppendLine("| --- | --- |");
@@ -569,11 +610,13 @@ public sealed class DevelopmentRun(TransitionRules rules, IssueStage stage, IGh 
             return new(check, decision, comment, null, post);
         }
 
+        var overview = ChangeOverview.Render(await workspace.FactsAsync(work, baseSha, check.Head!, cancellationToken), output);
+        var body = DevelopmentMarkdown.PrBody(output, request.Issue, check, result.TraceId, overview);
         var move = rules.Resolve(from, request.Role, PrOpened);
         var opened = new IssueDecision(move.To is null ? null : PrOpened, move.To, move.Reason, [], null);
         if (!post)
         {
-            return new(check, opened, DevelopmentMarkdown.PrBody(output, request.Issue, check, result.TraceId), null, false);
+            return new(check, opened, body, null, false);
         }
 
         if (opened.To is null)
@@ -583,14 +626,14 @@ public sealed class DevelopmentRun(TransitionRules rules, IssueStage stage, IGh 
 
         var token = await tokens.TokenAsync(repo, cancellationToken);
         await workspace.PushAsync(work, check.Head!, PublicUrl(repo), token, cancellationToken);
-        var url = await OpenPrAsync(repo, DevelopmentMarkdown.Title(output), DevelopmentMarkdown.PrBody(output, request.Issue, check, result.TraceId), cancellationToken);
+        var url = await OpenPrAsync(repo, DevelopmentMarkdown.Title(output), body, overview, cancellationToken);
         var note = DevelopmentMarkdown.Opened(url, check, result.TraceId, DevelopmentMarkdown.ProtectedChanges(output).Count, output);
         await stage.ApplyAsync(repo, request.Issue, request.Role, from, opened, note, cancellationToken);
         return new(check, opened, note, url, true);
     }
 
     /// <summary>The open PR for the branch, or a new one: a second run after a failed move doesn't open two.</summary>
-    private async Task<string> OpenPrAsync(string repo, string title, string body, CancellationToken cancellationToken)
+    private async Task<string> OpenPrAsync(string repo, string title, string body, string overview, CancellationToken cancellationToken)
     {
         var list = await gh.RunAsync(repo, ["pr", "list", "--repo", repo, "--head", work.Branch, "--state", "open", "--json", "url", "--jq", ".[0].url // empty"], null, cancellationToken);
         if (list.ExitCode != 0)
@@ -600,6 +643,7 @@ public sealed class DevelopmentRun(TransitionRules rules, IssueStage stage, IGh 
 
         if (list.Stdout.Trim() is { Length: > 0 } existing)
         {
+            await RefreshAsync(repo, existing, overview, cancellationToken);
             return existing;
         }
 
@@ -610,6 +654,20 @@ public sealed class DevelopmentRun(TransitionRules rules, IssueStage stage, IGh 
         }
 
         return create.Stdout.Trim().Split('\n')[^1].Trim();
+    }
+
+    /// <summary>
+    /// A later round's overview in the open PR's description; the rest stays, as a human may have edited it (ADR-172).
+    /// The branch is pushed by now, so an old overview is no reason to stop: a failure leaves it.
+    /// </summary>
+    private async Task RefreshAsync(string repo, string url, string overview, CancellationToken cancellationToken)
+    {
+        var number = url[(url.LastIndexOf('/') + 1)..];
+        var view = await gh.RunAsync(repo, ["pr", "view", number, "--repo", repo, "--json", "body", "--jq", ".body"], null, cancellationToken);
+        if (view.ExitCode == 0)
+        {
+            await gh.RunAsync(repo, ["pr", "edit", number, "--repo", repo, "--body-file", "-"], ChangeOverview.Replace(view.Stdout.TrimEnd(), overview), cancellationToken);
+        }
     }
 }
 

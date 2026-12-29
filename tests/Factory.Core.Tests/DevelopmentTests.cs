@@ -495,6 +495,8 @@ public sealed class DevelopmentTests : IDisposable
     private static JsonObject Output() => new()
     {
         ["title"] = "Add the health endpoint",
+        ["about"] = "Tells whether the service is up.",
+        ["behavior"] = new JsonArray(new JsonObject { ["change"] = "new", ["text"] = "GET /health answers 200." }),
         ["summary"] = "Adds GET /health.",
         ["tests"] = new JsonArray(new JsonObject { ["criterion"] = "AC2", ["test"] = "tests/Api.Tests/HealthTests.cs | Answers_200" }),
         ["proposals"] = new JsonArray("Add a readiness probe"),
@@ -521,7 +523,8 @@ public sealed class DevelopmentTests : IDisposable
         Assert.Contains(git.Calls, c => c.Args.Contains("push"));
         var create = gh.Calls.Single(c => c.Args[1] == "create");
         Assert.Equal(["--base", "main", "--head", "factory/7-m1-t1-walking-skeleton", "--title", "Add the health endpoint"], create.Args.Skip(4).Take(6));
-        Assert.StartsWith("Closes #7", create.Stdin, StringComparison.Ordinal);
+        Assert.StartsWith(ChangeOverview.Start, create.Stdin, StringComparison.Ordinal);
+        Assert.Contains("\nCloses #7", create.Stdin, StringComparison.Ordinal);
         Assert.Contains(@"tests/Api.Tests/HealthTests.cs \| Answers_200", create.Stdin, StringComparison.Ordinal);   // a | can't break the table
         Assert.Contains("Add a readiness probe", create.Stdin, StringComparison.Ordinal);
         Assert.Contains(gh.Calls, c => c.Args[1] == "edit" && c.Args.Contains("status:in-review"));
@@ -557,6 +560,53 @@ public sealed class DevelopmentTests : IDisposable
 
         Assert.Equal("https://github.com/o/shop/pull/11", outcome.PrUrl);
         Assert.DoesNotContain(gh.Calls, c => c.Args[1] == "create");
+        // its description shows this round's change (ADR-172)
+        var edit = gh.Calls.Single(c => c.Args[0] == "pr" && c.Args[1] == "edit");
+        Assert.Equal("11", edit.Args[2]);
+        Assert.StartsWith(ChangeOverview.Start, edit.Stdin, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_pr_starts_with_what_the_checked_commits_change()
+    {
+        var (box, git) = Good();
+        git.Rules["diff --numstat"] = Ok("10\t2\tsrc/Api/Program.cs\n5\t0\tdb/migrations/1.sql\n1\t0\tDirectory.Packages.props\n");
+        git.Rules["diff --no-renames --no-color"] = Ok("+    <PackageVersion Include=\"Npgsql\" Version=\"9.0.0\" />\n");
+        git.Rules["diff --name-only --no-renames --diff-filter=A"] = Ok("db/migrations/1.sql\0src/Api/New.cs\0");
+        git.Rules[$"show {Head}:db/migrations/1.sql"] = Ok("ALTER TABLE payments ADD COLUMN paid boolean;");
+        var gh = new Gh();
+        var output = Output();
+        output["diagram"] = JsonNode.Parse("""{"steps":[{"id":"a","label":"Opens Home","change":"same"},{"id":"b","label":"Sees payments","change":"new"}],"arrows":[{"from":"a","to":"b"}]}""");
+        Assert.Empty(new SchemaValidator(Paths.Schemas).Validate("development.schema.json", output));
+
+        await Run(box, git, gh).FinishAsync(Request, new StageResult(StageOutcome.Done, output, 1, null, null, null), "in-dev", post: true, CancellationToken.None);
+
+        var body = gh.Calls.Single(c => c.Args[1] == "create").Stdin!;
+        // what it is for, what the app does differently, and only then the technical part
+        var at = 0;
+        foreach (var part in new[] { "Tells whether the service is up.", "🟩 **New:** GET /health answers 200.", "## Under the hood", "Closes #7", "## Technical summary", "## Tests per", "## Checked by" })
+        {
+            var next = body.IndexOf(part, at, StringComparison.Ordinal);
+            Assert.True(next >= 0, part);
+            at = next;
+        }
+
+        Assert.Contains("`payments`: new `paid`", body, StringComparison.Ordinal);
+        Assert.Contains("new: `Npgsql`", body, StringComparison.Ordinal);
+        Assert.Contains("Sees payments", body, StringComparison.Ordinal);
+        Assert.DoesNotContain(git.Calls, c => c.Args.Any(a => a.EndsWith("New.cs", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Facts_that_cannot_be_read_stop_no_pr()
+    {
+        var (box, git) = Good();
+        git.Rules["diff --numstat"] = Exit(128, "bad object");
+        var gh = new Gh();
+
+        await Run(box, git, gh).FinishAsync(Request, Done(), "in-dev", post: true, CancellationToken.None);
+
+        Assert.Contains("couldn't read the facts", gh.Calls.Single(c => c.Args[1] == "create").Stdin, StringComparison.Ordinal);
     }
 
     [Fact]
