@@ -259,6 +259,9 @@ proxy on the VPS checks each host name, and an Incus ACL rejects anything that d
 the proxy. Any line that isn't a plain host name stops `lockdown` before it changes anything.
 It ends with a self-test in each sandbox; if a line says FAIL, send it.
 
+After a restart of the VPS the proxy waits for the sandbox network and starts by itself (ADR-177). While
+it is down every sandbox has no network at all, never an open one. `systemctl status tinyproxy` shows it.
+
 Run `lockdown` again after any allowlist change. A new product's sandbox needs no `unlock`: once
 the network is locked, `provision` goes through the proxy and allows the installers' hosts
 (`factory/sandbox/provision-allowlist.txt`) only while it runs, then runs the self-test (ADR-068).
