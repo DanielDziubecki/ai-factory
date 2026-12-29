@@ -3,8 +3,8 @@ using Xunit;
 
 namespace Factory.Core.Tests;
 
-// ADR-149: a developer run stopped at its time limit leaves its changes and notes for the next one.
-// The save script runs for real, with sh and git, on Linux (the sandbox's system, and CI's).
+// ADR-149, ADR-178: a developer run that was cut off leaves its changes and notes for the next one.
+// The scripts run for real, with sh and git, on Linux (the sandbox's system, and CI's).
 
 public sealed class UnfinishedWorkTests : IDisposable
 {
@@ -75,7 +75,17 @@ public sealed class UnfinishedWorkTests : IDisposable
         return await Git(w.Worktree, "rev-parse", "HEAD");
     }
 
-    private Task<string> Save(string start) => new UnfinishedWork(new LocalBox()).SaveAsync("box", Local, start, CancellationToken.None);
+    private Task<string?> Begin(string start) => new UnfinishedWork(new LocalBox()).BeginAsync("box", Local, start, CancellationToken.None);
+
+    private Task<string?> Rescue() => new UnfinishedWork(new LocalBox()).RescueAsync("box", Local, CancellationToken.None);
+
+    /// <summary>The next run's clean worktree, marked as the executor does right before the model starts.</summary>
+    private async Task<string> Start()
+    {
+        var start = await Prepare();
+        Assert.Null(await Begin(start));
+        return start;
+    }
 
     private Task<StageInput?> Input() => new UnfinishedWork(new LocalBox()).InputAsync("box", Local, CancellationToken.None);
 
@@ -92,7 +102,8 @@ public sealed class UnfinishedWorkTests : IDisposable
             return;
         }
 
-        var start = await Prepare();
+        await Start();
+        Assert.Equal("", await Git(Local.Worktree, "status", "--porcelain"));   // the mark is nothing the model or a commit sees
         Write("Committed.cs", "committed\n");
         await Git(Local.Worktree, "add", "-A");
         await Git(Local.Worktree, "commit", "-q", "-m", "part");
@@ -104,7 +115,8 @@ public sealed class UnfinishedWorkTests : IDisposable
         // a git killed with the run leaves the index locked
         File.WriteAllText(Path.Combine(await Git(Local.Worktree, "rev-parse", "--absolute-git-dir"), "index.lock"), "");
 
-        Assert.Contains("is kept in", await Save(start), StringComparison.Ordinal);
+        Assert.Contains("is kept in", await Rescue(), StringComparison.Ordinal);
+        Assert.Null(await Rescue());   // saved once: the mark is gone
         await Prepare();
 
         // the next run starts clean, and takes the work only by applying it
@@ -132,21 +144,91 @@ public sealed class UnfinishedWorkTests : IDisposable
             return;
         }
 
-        var start = await Prepare();
-        Assert.Contains("left no change and no notes", await Save(start), StringComparison.Ordinal);
+        await Start();
+        Assert.Contains("left no change and no notes", await Rescue(), StringComparison.Ordinal);
         Assert.Null(await Input());
 
+        await Start();
         Write("New.cs", "first run\n");
-        await Save(start);
-        await Prepare();
-        await Save(start);
+        await Rescue();
+        await Start();
+        await Rescue();
         Assert.Contains("+first run", (await Input())!.Text, StringComparison.Ordinal);
 
+        await Start();
         await WriteNotes("only read\n");   // notes without a change don't drop the earlier patch
-        await Save(start);
+        await Rescue();
         var text = (await Input())!.Text;
         Assert.Contains("only read", text, StringComparison.Ordinal);
         Assert.Contains("+first run", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_run_cut_off_early_keeps_the_work_and_notes_of_the_runs_before_it()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        foreach (var run in new[] { "first", "second", "third" })
+        {
+            await Start();
+            Write(run + ".cs", run + " run\n");
+            if (run == "first")
+            {
+                await WriteNotes("three commits are done\n");
+            }
+
+            await Rescue();
+        }
+
+        var folder = UnfinishedWork.Folder(Local);
+        Assert.Contains("+third run", File.ReadAllText(Path.Combine(folder, UnfinishedWork.PatchFile)), StringComparison.Ordinal);
+        Assert.Contains("+first run", File.ReadAllText(Path.Combine(folder, "earlier-1.patch")), StringComparison.Ordinal);
+        Assert.Contains("+second run", File.ReadAllText(Path.Combine(folder, "earlier-2.patch")), StringComparison.Ordinal);
+        Assert.Contains("three commits are done", (await Input())!.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Without_a_mark_nothing_is_saved()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        Assert.Null(await Rescue());   // no worktree yet
+
+        await Prepare();               // a reviewer's or a spec stage's worktree has none
+        Write("New.cs", "new\n");
+        Assert.Null(await Rescue());
+
+        await Start();                 // a run whose end is recorded took its mark away
+        Write("New.cs", "new\n");
+        await new UnfinishedWork(new LocalBox()).EndAsync("box", Local, CancellationToken.None);
+        Assert.Null(await Rescue());
+        Assert.Null(await Input());
+    }
+
+    [Fact]
+    public async Task A_merge_the_factory_carried_in_is_no_work_until_the_run_changes_it()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        var start = await Prepare();
+        Write("Feed.cs", "carried\n");   // ADR-166: the approved PR, merged in and not committed
+        await Begin(start);
+        Assert.Contains("left no change", await Rescue(), StringComparison.Ordinal);
+        Assert.Null(await Input());      // so the next run is carried again
+
+        await Begin(start);
+        Write("Feed.cs", "carried and resolved\n");
+        await Rescue();
+        Assert.Contains("+carried and resolved", (await Input())!.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -157,12 +239,12 @@ public sealed class UnfinishedWorkTests : IDisposable
             return;
         }
 
-        var start = await Prepare();
+        await Start();
         var outside = Path.Combine(_tmp, "login.json");
         File.WriteAllText(outside, "private\n");
         File.CreateSymbolicLink(Path.Combine(await Git(Local.Worktree, "rev-parse", "--absolute-git-dir"), UnfinishedWork.NotesFile), outside);
 
-        await Save(start);
+        await Rescue();
 
         Assert.Null(await Input());
     }
@@ -188,14 +270,38 @@ public sealed class UnfinishedWorkTests : IDisposable
     {
         var broken = new UnfinishedWork(new FakeBox(_ => throw new InvalidOperationException("incus is down")));
 
-        Assert.Contains("couldn't be kept: incus is down", await broken.SaveAsync("box", Work, new string('a', 40), CancellationToken.None), StringComparison.Ordinal);
+        Assert.Contains("couldn't be marked", await broken.BeginAsync("box", Work, new string('a', 40), CancellationToken.None), StringComparison.Ordinal);
+        Assert.Null(await broken.RescueAsync("box", Work, CancellationToken.None));
+        await broken.EndAsync("box", Work, CancellationToken.None);
         Assert.Null(await broken.InputAsync("box", Work, CancellationToken.None));
         await broken.DiscardAsync("box", Work, CancellationToken.None);
     }
 
     [Fact]
-    public async Task The_save_takes_only_a_full_commit() =>
-        await Assert.ThrowsAsync<ArgumentException>(() => new UnfinishedWork(new FakeBox(_ => Result(0))).SaveAsync("box", Work, "main", CancellationToken.None));
+    public async Task A_save_that_failed_keeps_the_mark_for_the_next_try()
+    {
+        var sha = new string('a', 40);
+        var box = new FakeBox(c => c[3] == "read-started" ? Result(0, $"{sha} {sha}\n") : Result(1, stderr: "Instance is not running"));
+
+        Assert.Contains("couldn't be kept: Instance is not running", await new UnfinishedWork(box).RescueAsync("box", Work, CancellationToken.None), StringComparison.Ordinal);
+        Assert.DoesNotContain(box.Calls, c => c.Contains("end-started", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("main HEAD")]
+    [InlineData("--output=/home/agent/x --output=/home/agent/y")]
+    public async Task A_mark_that_isnt_two_full_hashes_is_ignored(string mark)
+    {
+        var box = new FakeBox(_ => Result(0, mark));
+
+        Assert.Null(await new UnfinishedWork(box).RescueAsync("box", Work, CancellationToken.None));
+        Assert.Single(box.Calls);
+    }
+
+    [Fact]
+    public async Task The_mark_takes_only_a_full_commit() =>
+        await Assert.ThrowsAsync<ArgumentException>(() => new UnfinishedWork(new FakeBox(_ => Result(0))).BeginAsync("box", Work, "main", CancellationToken.None));
 
     [Fact]
     public void The_developers_prompt_names_its_limit_from_budgets_yml_and_where_the_work_is()
