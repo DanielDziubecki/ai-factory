@@ -128,9 +128,9 @@ public sealed class ChangeOverviewTests
         Assert.Contains("| **Database** | new table `facts`<br>`events`: new `Id`, changes `Date`, **removes `Old`**<br>1 migration step not read here, see the diff |", text, StringComparison.Ordinal);
         Assert.Contains("| **Dependencies** | new: `Npgsql` |", text, StringComparison.Ordinal);
         Assert.Contains("| **Size** | 3 files; changed lines: code 40, tests 12 |", text, StringComparison.Ordinal);
-        Assert.Contains("  t0[\"facts (new)\"] {\n    uuid Id\n    character_varying_100 Name\n  }\n", text, StringComparison.Ordinal);
-        Assert.Contains("    column Old \"removed\"\n", text, StringComparison.Ordinal);
-        Assert.Contains("  t2[\"sources\"]\n  t2 ||--o{ t0 : \"\"\n", text, StringComparison.Ordinal);
+        Assert.Contains("  t0[\"facts\"]:::new {\n    uuid Id\n    character_varying_100 Name\n  }\n", text, StringComparison.Ordinal);
+        Assert.Contains("    column Old \"🟥\"\n", text, StringComparison.Ordinal);
+        Assert.Contains("  t2[\"sources\"]:::same\n  t2 ||--o{ t0 : \"\"\n", text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -145,7 +145,7 @@ public sealed class ChangeOverviewTests
         Assert.Contains("couldn't read", Render(null), StringComparison.Ordinal);
     }
 
-    private static JsonObject Step(string id, string label, string change = "same") => new() { ["id"] = id, ["label"] = label, ["change"] = change };
+    private static JsonObject Step(string id, string label, string change = "same", string kind = "system") => new() { ["id"] = id, ["label"] = label, ["change"] = change, ["kind"] = kind };
 
     private static JsonObject Diagram(JsonObject[] steps, params (string From, string To, string? Label, string? Change)[] arrows) => new()
     {
@@ -174,11 +174,11 @@ public sealed class ChangeOverviewTests
     public void The_developers_diagram_is_drawn_by_code_and_its_text_stays_text()
     {
         var text = Render(Facts(), Diagram(
-            [Step("end", "Opens Home"), Step("b", "a\"]\n```\n<img src=x> #1 click s0 \"javascript:x\"", "new"), Step("c", "Old way", "removed")],
+            [Step("end", "Opens Home"), Step("b", "a\"]\n```\n<img src=x> #1 click s0 \"javascript:x\"", "new", "user"), Step("c", "Old way", "removed")],
             ("end", "b", "1 | 2", "new"), ("end", "c", null, "removed"), ("b", "nowhere", null, null)));
 
-        Assert.Contains("  s0[\"Opens Home\"]:::same\n", text, StringComparison.Ordinal);   // "end" is a Mermaid keyword: ids are the factory's
-        Assert.Contains("  s1[\"a#quot;] ''' #lt;img src=x#gt; #35;1 click s0 #quot;javascript:x#quot;\"]:::new\n", text, StringComparison.Ordinal);
+        Assert.Contains("  s0(\"Opens Home\"):::same\n", text, StringComparison.Ordinal);   // "end" is a Mermaid keyword: ids are the factory's
+        Assert.Contains("  s1([\"a#quot;] ''' #lt;img src=x#gt; #35;1 click s0 #quot;javascript:x#quot;\"]):::new\n", text, StringComparison.Ordinal);
         Assert.Contains("  s0 -->|\"1 | 2\"| s1\n", text, StringComparison.Ordinal);
         Assert.Contains("  s0 -.-> s2\n", text, StringComparison.Ordinal);
         Assert.DoesNotContain("nowhere", text, StringComparison.Ordinal);

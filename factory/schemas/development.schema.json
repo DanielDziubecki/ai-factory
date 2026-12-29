@@ -78,6 +78,14 @@
                 "maxLength": 80,
                 "description": "What the user or the system does here, in plain words"
               },
+              "kind": {
+                "enum": [
+                  "user",
+                  "system",
+                  "data"
+                ],
+                "description": "user: a person does it; data: something is stored; system, the default: anything else"
+              },
               "change": {
                 "enum": [
                   "same",
