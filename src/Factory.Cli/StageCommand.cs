@@ -398,6 +398,16 @@ public static class StageCommand
         if (result.Output is null)
         {
             Console.Error.WriteLine($"needs a human: {result.Error}");
+            // ADR-179: the sandbox went down under the run, so it failed for no reason of its own: like a crash it runs again
+            // after the pause (ADR-038), and it uses up neither its one retry nor a push, which the tick sends for the product
+            if (o.ContainsKey("post") && issueStage is not null && !Tick.IsThrottledError(result.Error)
+                && await new SandboxProbe(new IncusSandbox()).ProblemAsync(product.Sandbox, cancellationToken) is { } down)
+            {
+                events.Append(SandboxProbe.CutOff(product.MainRepo, issue, role, down, DateTimeOffset.UtcNow));
+                Console.Error.WriteLine($"{product.MainRepo}#{issue}: {role} was cut off, {down}; the tick runs it again after the pause (ADR-179)");
+                return 1;
+            }
+
             // ADR-046: a run with no valid output takes the issue to needs-human with a comment, so it
             // doesn't sit in its status; a 429 doesn't, it retries by itself after the pause (ADR-038)
             if (issueStage is not null && status is not null && !Tick.IsThrottledError(result.Error))
