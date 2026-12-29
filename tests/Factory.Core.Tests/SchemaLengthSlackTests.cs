@@ -12,6 +12,8 @@ public sealed class SchemaLengthSlackTests
     private static JsonObject Development(string summary, string title = "Add the health endpoint") => new()
     {
         ["title"] = title,
+        ["about"] = "Tells whether the service is up.",
+        ["behavior"] = new JsonArray(new JsonObject { ["change"] = "new", ["text"] = "GET /health answers 200." }),
         ["summary"] = summary,
         ["tests"] = new JsonArray(new JsonObject { ["criterion"] = "AC1", ["test"] = "tests/Api.Tests/HealthTests.cs | Answers_200" }),
         ["injection_suspected"] = false,

@@ -450,13 +450,13 @@ public static class DevelopmentMarkdown
     public static string PrBody(JsonObject output, int issue, WorkCheck check, string? traceId, string? overview = null)
     {
         var sb = new StringBuilder();
-        sb.AppendLine(CultureInfo.InvariantCulture, $"Closes #{issue.ToString(CultureInfo.InvariantCulture)}").AppendLine();
         if (overview is not null)
         {
             sb.AppendLine(overview);
         }
 
-        sb.AppendLine("## Summary").AppendLine().AppendLine((output["summary"]?.GetValue<string>() ?? "").Trim()).AppendLine();
+        sb.AppendLine(CultureInfo.InvariantCulture, $"Closes #{issue.ToString(CultureInfo.InvariantCulture)}").AppendLine();
+        sb.AppendLine("## Technical summary").AppendLine().AppendLine((output["summary"]?.GetValue<string>() ?? "").Trim()).AppendLine();
         if (output["tests"] is JsonArray { Count: > 0 } tests)
         {
             sb.AppendLine("## Tests per acceptance criterion").AppendLine().AppendLine("| Criterion | Test |").AppendLine("| --- | --- |");

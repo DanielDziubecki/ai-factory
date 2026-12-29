@@ -74,7 +74,20 @@ public static partial class ChangeOverview
     public static string Render(ChangeFacts? facts, JsonObject? output, string? screens = null)
     {
         var sb = new StringBuilder();
-        sb.AppendLine(Start).AppendLine("## What changed").AppendLine();
+        sb.AppendLine(Start);
+        if (Plain(output?["about"]) is { } about)
+        {
+            sb.AppendLine(about).AppendLine();
+        }
+
+        if (output?["behavior"] is JsonArray behavior)
+        {
+            sb.AppendLine("## How the app behaves now").AppendLine();
+            var lines = behavior.OfType<JsonObject>().Select(Behavior).OfType<string>().ToList();
+            sb.AppendLine(lines.Count == 0 ? "Nothing a user can notice changes." : string.Join("\n", lines)).AppendLine();
+        }
+
+        sb.AppendLine("## Under the hood").AppendLine();
         if (facts is null)
         {
             sb.AppendLine("The factory couldn't read the facts of this change.").AppendLine();
@@ -126,6 +139,32 @@ public static partial class ChangeOverview
         var start = body.IndexOf(Start, StringComparison.Ordinal);
         var end = start < 0 ? -1 : body.IndexOf(End, start, StringComparison.Ordinal);
         return end < 0 ? body : body[..start] + body[(end + End.Length)..].TrimStart();
+    }
+
+    private static string? Behavior(JsonObject item)
+    {
+        var word = Text(item["change"]) switch { "new" => "🟩 **New:**", "removed" => "🟥 **Removed:**", _ => "🟨 **Changed:**" };
+        return Plain(item["text"]) is { } text ? $"- {word} {text}" : null;
+    }
+
+    /// <summary>A model's sentence as one line of plain text: no Markdown, HTML, mention or issue reference of its own.</summary>
+    private static string? Plain(JsonNode? node)
+    {
+        var words = (Text(node) ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length == 0)
+        {
+            return null;
+        }
+
+        var sb = new StringBuilder();
+        foreach (var c in string.Join(' ', words))
+        {
+            _ = c is '&' or '<' or '>' or '`' or '*' or '_' or '[' or ']' or '\\' or '|' or '~' or '#' or '@' or '!'
+                ? sb.Append(CultureInfo.InvariantCulture, $"&#{(int)c};")
+                : sb.Append(c);
+        }
+
+        return sb.Replace("://", "&#58;//").ToString();
     }
 
     private static string Database(SchemaChange schema)
