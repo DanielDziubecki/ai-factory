@@ -36,6 +36,7 @@ PROXY_PORT=8888
 PROXY_CONF=/etc/tinyproxy/tinyproxy.conf
 PROXY_FILTER=/etc/tinyproxy/sandbox-allowlist
 PROXY_LOG=/var/log/tinyproxy/tinyproxy.log
+PROXY_UNIT=/etc/systemd/system/tinyproxy.service.d/sandbox-bridge.conf
 # the images the stages run in the sandbox's Docker; a test holds both to the C# code that uses them.
 # The designer's screenshots (DesignTools.Image), and the secret scan of a developer's commits (SecretScan.Image)
 SCREENSHOT_IMAGE="mcr.microsoft.com/playwright:v1.66.0-noble"
@@ -589,6 +590,30 @@ cmd_status() {
     done
 }
 
+# ADR-177: tinyproxy listens on the bridge's address, which exists only once Incus has made the bridge.
+# At boot the package's unit starts before that, can't bind, and never tries again, so every sandbox
+# stays without network. This drop-in starts it after Incus, waits for the address (the start timeout
+# ends the wait), and starts it again after any failure, without a limit. $1 is the bridge's address.
+proxy_unit() {
+    printf '%s\n' \
+        "# Written by scripts/sandbox.sh lockdown (ADR-177)" \
+        "[Unit]" \
+        "After=incus.service incus-startup.service" \
+        "StartLimitIntervalSec=0" \
+        "" \
+        "[Service]" \
+        "ExecStartPre=/bin/sh -c 'until ip -4 -o addr show dev $BRIDGE 2>/dev/null | grep -qF \" $1/\"; do sleep 1; done'" \
+        "TimeoutStartSec=90" \
+        "Restart=on-failure" \
+        "RestartSec=5"
+}
+
+install_proxy_unit() {
+    mkdir -p "$(dirname "$PROXY_UNIT")"
+    proxy_unit "$1" > "$PROXY_UNIT"
+    systemctl daemon-reload
+}
+
 # ADR-011: every sandbox may connect only to the allowlisted hosts (the base list plus every
 # product's additions). A proxy on the VPS (tinyproxy) lets through only those names; an Incus
 # ACL on the sandbox network drops everything that doesn't go through the proxy. The proxy
@@ -634,6 +659,7 @@ cmd_lockdown() {
         # only for a VPS that itself must go through another proxy
         if [ -n "${SANDBOX_UPSTREAM:-}" ]; then echo "Upstream http $SANDBOX_UPSTREAM"; fi
     } > "$PROXY_CONF"
+    install_proxy_unit "$ip"
     systemctl enable tinyproxy >/dev/null || fail "couldn't enable tinyproxy at boot"
     systemctl restart tinyproxy
 
