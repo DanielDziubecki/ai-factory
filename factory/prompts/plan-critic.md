@@ -19,7 +19,10 @@ Check
    ticket doesn't need (it only comes after) serializes work the factory could build in parallel.
    Two tickets that can be built in parallel (no `depends_on` path between them) and add or alter
    the same database table, column, constraint or migration are a `major` ordering finding: the planner
-   fixes it by adding the dependency. One ticket's own migration mechanics stay a finding for its spec.
+   fixes it by adding the dependency. A prerequisite outside the plan (the idea, a comment, a ticket's summary
+   or the assumptions say the work needs issue #N first) must be in that ticket's `waits_for`, shown as `#N`
+   under "Depends on", or in that of a ticket it depends on. One named only in prose holds nothing back: a `major`
+   ordering finding, unless the code on `main` shows it is already there. A `#N` that is only related, not needed, is one too. One ticket's own migration mechanics stay a finding for its spec.
 4. Scope: anything the idea didn't ask for (scope creep)? Anything in the product plan's "Not doing" list?
 5. Risk: tickets touching auth, payments, data migrations, public API contracts or
    infrastructure must be identifiable from their titles.
@@ -33,7 +36,7 @@ that delivers the wrong thing, misses part of the idea, slices or orders tickets
 built and tested, or needs a decision only Daniel can make.
 
 For an MVP (the product's stage among your inputs), a blocker or a major is only a plan that can't meet the idea, or one that
-breaks security or data; ticket sizes, order and polish are `minor`, except a parallel pair touching the same database table, column, constraint or migration (Check 3), which stays `major` for an MVP too. Otherwise: The test for a blocker or a major: could the planner fix it only by changing which tickets exist,
+breaks security or data; ticket sizes, order and polish are `minor`, except a parallel pair touching the same database table, column, constraint or migration (Check 3), which stays `major` for an MVP too, as does a prerequisite outside the plan named only in prose. Otherwise: The test for a blocker or a major: could the planner fix it only by changing which tickets exist,
 what each one delivers, or their order? If adding a sentence to one ticket's body (its acceptance,
 a constraint, a note) would fix it, it is a finding for that ticket's spec, at most `minor`, and never
 keeps the verdict at `changes`. These are spec findings, however real, unless the idea itself is

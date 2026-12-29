@@ -97,7 +97,7 @@ description, in the product's main repo, by the factory's account, with `status:
    `approve` moves it to `needs-human` for Daniel; `changes` sends it back to `idea` for the
    planner's next round, at most `loops.plan_rounds` (2), after which Daniel is asked.
 3. Daniel decides once, on GitHub or in the panel's chat: `/approve` builds the recorded plan as
-   for a product plan (step 4 of §3.1) and closes the idea; `/answer <what to change>` sends it back
+   for a product plan (step 4 of §3.1) and closes the idea, after checking that each `waits_for` number is an issue of the repo (ADR-175); `/answer <what to change>` sends it back
    to the planner; `/reject` ends it. The scheduler moves the new tickets.
 
 ### 3.1b A drafted idea (ADR-064)
@@ -124,7 +124,8 @@ Cap: `budgets.yml: proposals_per_day`.
   the plan's order, while fewer than `budgets.yml: wip_refining` tickets are in `refining` or
   `critique`. A ticket waits until every ticket it depends on is at least being built (`in-dev`,
   `in-review`, `ready-to-merge`, `merged` or `deployed`; ADR-091); into development, until each is
-  `merged` or `deployed`. The
+  `merged` or `deployed`. A `waits_for` issue outside the plan (rendered as "Waits for: #N", ADR-175), like any
+  ADR-079 wait, holds both lanes until it is merged or closed. The
   tickets and their dependencies come from the factory's plan records, never from issue text,
   so an issue text can't get itself picked. After them come the issues in no plan that the factory opened
   itself (ADR-056, ADR-064) and those its event log records as accepted by triage or by a human's command,

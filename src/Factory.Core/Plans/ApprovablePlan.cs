@@ -3,7 +3,11 @@ using System.Text.RegularExpressions;
 
 namespace Factory.Core.Plans;
 
-public sealed record PlanTicket(string Key, string Title, string Type, string Summary, string AcceptanceHint, IReadOnlyList<string> DependsOn, string Size);
+public sealed record PlanTicket(string Key, string Title, string Type, string Summary, string AcceptanceHint, IReadOnlyList<string> DependsOn, string Size)
+{
+    /// <summary>Issues outside this plan the ticket waits for (`waits_for`, ADR-175); empty in a plan from before the field.</summary>
+    public IReadOnlyList<int> WaitsFor { get; init; } = [];
+}
 
 public sealed record PlanMilestone(string Key, string Title, string Goal, IReadOnlyList<PlanTicket> Tickets)
 {
@@ -14,12 +18,15 @@ public sealed record PlanMilestone(string Key, string Title, string Goal, IReadO
 /// <summary>
 /// A planner's output (plan.schema.json) checked for everything `/approve` turns into GitHub
 /// objects: keys are unique and well formed, ticket types are the four `type:*` labels, and
-/// dependencies name ticket keys. Anything else fails closed with a FormatException that names
+/// dependencies name ticket keys, waits are positive issue numbers. Anything else fails closed with a FormatException that names
 /// the field, never its text.
 /// </summary>
 public sealed partial record ApprovablePlan(IReadOnlyList<PlanMilestone> Milestones, bool InjectionSuspected)
 {
     public static readonly IReadOnlySet<string> TicketTypes = new HashSet<string>(StringComparer.Ordinal) { "feature", "bug", "chore", "spike" };
+
+    /// <summary>The largest issue number a "Waits for: #N" line carries (<see cref="Stages.OpenIssue.Dependencies"/> reads nine digits).</summary>
+    public const int MaxIssueNumber = 999_999_999;
 
     public int TicketCount => Milestones.Sum(m => m.Tickets.Count);
 
@@ -97,7 +104,31 @@ public sealed partial record ApprovablePlan(IReadOnlyList<PlanMilestone> Milesto
             throw new FormatException($"ticket {key} has no valid size (S, M or L)");
         }
 
-        return new PlanTicket(key, Text(t, "title", key), type, Text(t, "summary", key), Text(t, "acceptance_hint", key), deps, size);
+        return new PlanTicket(key, Text(t, "title", key), type, Text(t, "summary", key), Text(t, "acceptance_hint", key), deps, size) { WaitsFor = Waits(t, key) };
+    }
+
+    private static List<int> Waits(JsonObject t, string key)
+    {
+        if (t["waits_for"] is not { } node)
+        {
+            return [];
+        }
+
+        var waits = new List<int>();
+        foreach (var w in node as JsonArray ?? throw new FormatException($"ticket {key} has a waits_for that isn't a list"))
+        {
+            if (w is not JsonValue value || !value.TryGetValue<int>(out var number) || number is < 1 or > MaxIssueNumber)
+            {
+                throw new FormatException($"ticket {key} waits for something that isn't an issue number");
+            }
+
+            if (!waits.Contains(number))
+            {
+                waits.Add(number);
+            }
+        }
+
+        return waits;
     }
 
     private static string Key(JsonObject o, string name, Regex pattern, string what)

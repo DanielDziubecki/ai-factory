@@ -35,6 +35,10 @@ internal static class Plans
         return plan;
     }
 
+    /// <summary>The valid plan with M1-T1 waiting for these issues outside the plan (ADR-175).</summary>
+    public static JsonObject Waiting(params int[] issues) =>
+        Mutate(p => Ticket(p, 0)["waits_for"] = new JsonArray([.. issues.Select(n => (JsonNode)n)]));
+
     public static JsonObject Ticket(JsonObject plan, int i) => plan["milestones"]![0]!["tickets"]![i]!.AsObject();
 }
 
@@ -97,6 +101,38 @@ public sealed class ApprovablePlanTests
         Assert.DoesNotContain("@someone", ex.Message, StringComparison.Ordinal);
         Assert.DoesNotContain("--label", ex.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void A_ticket_can_wait_for_issues_outside_the_plan_and_an_old_plan_waits_for_none()
+    {
+        var tickets = ApprovablePlan.Parse(Plans.Waiting(47, 53, 47)).Milestones[0].Tickets;
+
+        Assert.Equal([47, 53], tickets[0].WaitsFor);
+        Assert.Empty(tickets[1].WaitsFor);   // no field, as in every plan recorded before ADR-175
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-3")]
+    [InlineData("1.5")]
+    [InlineData("1000000000")]
+    [InlineData("99999999999")]
+    [InlineData("\"47\"")]
+    [InlineData("\"o/other#47\"")]
+    [InlineData("null")]
+    [InlineData("[47]")]
+    public void A_wait_that_isnt_an_issue_number_is_refused_without_quoting_it(string value)
+    {
+        var plan = Plans.Mutate(p => Plans.Ticket(p, 0)["waits_for"] = JsonNode.Parse($"[{value}]"));
+
+        var ex = Assert.Throws<FormatException>(() => ApprovablePlan.Parse(plan));
+
+        Assert.Equal("ticket M1-T1 waits for something that isn't an issue number", ex.Message);
+    }
+
+    [Fact]
+    public void Waits_that_arent_a_list_are_refused() =>
+        Assert.Throws<FormatException>(() => ApprovablePlan.Parse(Plans.Mutate(p => Plans.Ticket(p, 0)["waits_for"] = 47)));
 
     [Fact]
     public void A_question_is_not_a_plan()
@@ -185,6 +221,13 @@ internal sealed class PlanGh(params string[] labels) : IGh
     public string ExistingMilestones { get; init; } = "[]";
     public int Creates { get; private set; }
 
+    /// <summary>What the API answers for an issue by number; any other is a 404 (ADR-175).</summary>
+    public Dictionary<int, string> Issues { get; } = [];
+    public bool FailIssueRead { get; init; }
+
+    public static string Issue(int number, string state = "open", string label = "status:in-dev", string repo = "o/shop", bool pr = false) =>
+        $$"""{"number": {{number}}, "state": "{{state}}", "repository_url": "https://api.github.com/repos/{{repo}}", "labels": [{"name": "{{label}}"}]{{(pr ? ", \"pull_request\": {}" : "")}}}""";
+
     public Task<AgentResult> RunAsync(string repo, IReadOnlyList<string> args, string? stdin, CancellationToken cancellationToken)
     {
         Calls.Add(args);
@@ -195,6 +238,10 @@ internal sealed class PlanGh(params string[] labels) : IGh
         {
             ("issue", "view") => Ok(new JsonObject { ["labels"] = new JsonArray(labels.Select(l => (JsonNode)new JsonObject { ["name"] = l }).ToArray()) }.ToJsonString()),
             ("api", "-X") => FailMilestone ? Fail() : Ok("""{"number": 3, "title": "M1: Offers in one list"}"""),
+            ("api", var path) when path.Contains("/issues/", StringComparison.Ordinal) =>
+                FailIssueRead ? Fail()
+                : Issues.TryGetValue(int.Parse(path[(path.LastIndexOf('/') + 1)..], System.Globalization.CultureInfo.InvariantCulture), out var json) ? Ok(json)
+                : new AgentResult(1, """{"message":"Not Found"}""", "gh: Not Found (HTTP 404)", false, TimeSpan.Zero),
             ("api", _) => Ok(ExistingMilestones),
             ("issue", "create") => ++Creates == FailCreateAt ? Fail() : Ok($"https://github.com/{repo}/issues/{_nextIssue++}\n"),
             _ => Ok(""),
@@ -317,6 +364,64 @@ public sealed class PlanApprovalTests : IDisposable
         Assert.Contains("**Acceptance:** A note in docs/.", body, StringComparison.Ordinal);
         Assert.Contains("**Depends on:** #100 (M1-T1), #101 (M1-T2)", body, StringComparison.Ordinal);
         Assert.Contains("Ticket M1-T3 of milestone M1, from plan #5", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_ticket_body_has_a_line_the_tick_reads_for_each_issue_it_waits_for()
+    {
+        var (store, record) = Recorded(Plans.Waiting(47, 53));
+        var gh = new PlanGh();
+
+        await new PlanApproval(gh, store).ApplyAsync(record, ApprovablePlan.Parse(record.Plan), CancellationToken.None);
+
+        var bodies = gh.Calls.Select((c, i) => (c, i)).Where(x => x.c[1] == "create").Select(x => gh.Stdins[x.i]!).ToList();
+        Assert.Contains("**Depends on:** #47, #53", bodies[0], StringComparison.Ordinal);
+        Assert.Equal([47, 53], OpenIssue.Dependencies("Walking skeleton", bodies[0]));
+        Assert.DoesNotContain("Waits for", bodies[1], StringComparison.Ordinal);
+        Assert.Empty(OpenIssue.Dependencies("Read board A", bodies[1]));
+    }
+
+    [Fact]
+    public async Task A_wait_for_a_built_plan_becomes_a_wait_for_its_tickets()
+    {
+        // the plan's own issue closes on /approve, before any of its code merges
+        var (store, record) = Recorded(Plans.Waiting(4));
+        var other = store.Create("o/shop", 4, Plans.Valid());
+        other.Tickets["M1-T1"] = 20;
+        other.Tickets["M1-T2"] = 21;
+        store.Save(other);
+        var gh = new PlanGh();
+
+        await new PlanApproval(gh, store).ApplyAsync(record, ApprovablePlan.Parse(record.Plan), CancellationToken.None);
+
+        Assert.Equal([20, 21], OpenIssue.Dependencies(null, gh.Stdins[gh.Calls.FindIndex(c => c[1] == "create")]));
+    }
+
+    [Fact]
+    public void The_posted_plan_shows_the_waits_with_the_dependencies()
+    {
+        var plan = Plans.Waiting(47);
+        Plans.Ticket(plan, 1)["waits_for"] = new JsonArray(53);
+
+        var text = OutputMarkdown.Render("idea_planner", plan, null);
+
+        Assert.Contains("| M1-T1 | Walking skeleton | chore | S | #47 |", text, StringComparison.Ordinal);
+        Assert.Contains("| M1-T2 | Read board A | feature | M | M1-T1, #53 |", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_prompts_and_the_schema_know_the_field()
+    {
+        var paths = FactoryPaths.Discover(AppContext.BaseDirectory);
+        foreach (var prompt in new[] { "planner.md", "idea-planner.md", "plan-critic.md" })
+        {
+            Assert.Contains("`waits_for`", File.ReadAllText(Path.Combine(paths.Prompts, prompt)), StringComparison.Ordinal);
+        }
+
+        var schema = JsonNode.Parse(File.ReadAllText(Path.Combine(paths.Schemas, "plan.schema.json")))!;
+        var ticket = schema["properties"]!["milestones"]!["items"]!["properties"]!["tickets"]!["items"]!;
+        Assert.Equal(ApprovablePlan.MaxIssueNumber, ticket["properties"]!["waits_for"]!["items"]!["maximum"]!.GetValue<int>());
+        Assert.DoesNotContain("waits_for", ticket["required"]!.AsArray().Select(r => r!.GetValue<string>()));
     }
 
     [Fact]
@@ -461,6 +566,73 @@ public sealed class PlanCommandTests : IDisposable
         Assert.Equal(CommandStatus.Applied, second.Status);
         Assert.Equal(4, gh.Creates);   // 2 + the failed one + the last
         Assert.Single(gh.Of("close"));
+    }
+
+    [Theory]
+    [InlineData(47, "doesn't exist in this repository")]
+    [InlineData(5, "is this plan's own issue")]
+    [InlineData(60, "is a pull request, not an issue")]
+    [InlineData(61, "doesn't exist in this repository")]
+    [InlineData(62, "is an idea without tickets yet")]
+    [InlineData(63, "is an idea without tickets yet")]
+    public async Task A_wait_for_something_that_cant_hold_the_ticket_refuses_the_approval_before_anything_is_created(int number, string why)
+    {
+        Store.Create("o/shop", 5, Plans.Waiting(number));
+        Store.Create("o/shop", 63, Plans.Valid(), idea: true);
+        var gh = new PlanGh("status:needs-human")
+        {
+            Issues =
+            {
+                [60] = PlanGh.Issue(60, pr: true),
+                [61] = PlanGh.Issue(8, repo: "o/other"),   // transferred
+                [62] = PlanGh.Issue(62, label: "status:idea"),
+                [63] = PlanGh.Issue(63, label: "status:needs-human"),
+            },
+        };
+
+        var d = await Handle(gh, "/approve");
+
+        Assert.Equal(CommandStatus.Rejected, d.Status);
+        Assert.StartsWith($"M1-T1 waits for #{number}, which {why}", d.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain(gh.Calls, c => c[1] is "-X" or "create" or "close");
+        Assert.Contains("Nothing changed", gh.Reply, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("open", "status:in-dev", "o/shop")]
+    [InlineData("closed", "status:merged", "O/Shop")]   // GitHub names ignore case
+    [InlineData("closed", "status:idea", "o/shop")]
+    public async Task A_wait_for_an_issue_of_the_repo_is_approved(string state, string label, string repo)
+    {
+        Store.Create("o/shop", 5, Plans.Waiting(47));
+        var gh = new PlanGh("status:needs-human") { Issues = { [47] = PlanGh.Issue(47, state, label, repo) } };
+
+        Assert.Equal(CommandStatus.Applied, (await Handle(gh, "/approve")).Status);
+    }
+
+    [Fact]
+    public async Task A_wait_that_cant_be_read_stops_the_approval_without_calling_it_missing()
+    {
+        Store.Create("o/shop", 5, Plans.Waiting(47));
+        var gh = new PlanGh("status:needs-human") { FailIssueRead = true };
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => Handle(gh, "/approve"));
+
+        Assert.DoesNotContain("ghp_", ex.Message, StringComparison.Ordinal);
+        Assert.Empty(gh.Of("create"));
+    }
+
+    [Fact]
+    public async Task An_approval_that_continues_doesnt_check_the_waits_again()
+    {
+        Store.Create("o/shop", 5, Plans.Waiting(47));
+        var gh = new PlanGh("status:needs-human") { FailCreateAt = 2, Issues = { [47] = PlanGh.Issue(47) } };
+        Assert.Equal(CommandStatus.Rejected, (await Handle(gh, "/approve")).Status);
+
+        gh.FailCreateAt = 0;
+        gh.Issues.Clear();   // deleted since
+
+        Assert.Equal(CommandStatus.Applied, (await Handle(gh, "/approve")).Status);
     }
 
     [Fact]

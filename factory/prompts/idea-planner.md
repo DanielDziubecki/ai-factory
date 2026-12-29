@@ -27,6 +27,13 @@ Rules
    it merely comes after. Prefer slices that touch different files, so several can be in
    development at once without conflicts; after the first (walking skeleton) ticket, most should
    be able to start together.
+   `waits_for` is for a prerequisite outside this plan: the numbers of existing issues of this repository
+   whose code a ticket needs, when the idea or a comment names them as something it depends on or builds on
+   ("depends on #12" gives `[12]`). No stage works on the ticket until they are merged or closed. A
+   prerequisite only named in `summary` or `assumptions` holds nothing back, so always put its number here too.
+   List it on each ticket that needs it, not on one that already depends on such a ticket. You can't see
+   whether an issue has merged: list it anyway, a finished one holds nothing. Never use a number your
+   input doesn't give, a pull request's, or this idea's own, and never list an issue that is only related or overlaps.
    Two tickets of the milestone that add or alter the same database table, column, constraint or migration need a
    `depends_on` edge between them, the later one building on the earlier one's schema: in parallel each writes its
    own migration and they collide at merge. Tickets on unrelated schema or files stay parallel.
