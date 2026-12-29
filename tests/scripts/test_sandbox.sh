@@ -265,6 +265,34 @@ t_provision_unlocked() {
 }
 check "provision on an open network connects directly and leaves the proxy alone" t_provision_unlocked
 
+# 2026-12-29: after a reboot tinyproxy started before Incus had made the bridge, failed once and stayed down (ADR-177)
+t_proxy_unit() {
+    : > "$FIX/calls"
+    sb eval "PROXY_UNIT=\"$FIX/unit.d/bridge.conf\"; systemctl() { echo \"systemctl \$*\" >> \"$FIX/calls\"; }; install_proxy_unit 10.0.0.1 && install_proxy_unit 10.0.0.2" || return 1
+    local u="$FIX/unit.d/bridge.conf"
+    # incus-startup ends once the daemon is ready; the address is this network's own, written once
+    grep -qx 'After=incus.service incus-startup.service' "$u" && grep -qx 'Restart=on-failure' "$u" \
+        && grep -qx 'StartLimitIntervalSec=0' "$u" && [ "$(grep -c '^ExecStartPre=.*incusbr0.*" 10\.0\.0\.2/"' "$u")" = 1 ] \
+        && ! grep -q '10\.0\.0\.1' "$u" && [ "$(grep -c '^systemctl daemon-reload$' "$FIX/calls")" = 2 ]
+}
+check "the proxy's unit waits for the bridge's address and restarts after a failure" t_proxy_unit
+t_proxy_waits() {
+    # the unit's own wait, run with an ip that has the address only on the third call
+    local wait; wait="$(sb proxy_unit 10.0.0.1 | sed -n "s/^ExecStartPre=\/bin\/sh -c '\(.*\)'$/\1/p")"
+    [ -n "$wait" ] || return 1
+    mkdir -p "$FIX/bin"; : > "$FIX/ips"
+    printf '#!/bin/sh\necho x >> "%s"\n[ "$(grep -c x "%s")" -ge 3 ] || { echo "4: incusbr0 inet 10.0.0.10/24"; exit 0; }\necho "4: incusbr0    inet 10.0.0.1/24 scope global"\n' "$FIX/ips" "$FIX/ips" > "$FIX/bin/ip"
+    printf '#!/bin/sh\n' > "$FIX/bin/sleep"
+    chmod +x "$FIX/bin/ip" "$FIX/bin/sleep"
+    PATH="$FIX/bin:$PATH" timeout 20 sh -c "$wait" && [ "$(grep -c x "$FIX/ips")" = 3 ]
+}
+check "the proxy's start waits until the bridge has exactly that address" t_proxy_waits
+t_lockdown_installs_unit() {
+    local body; body="$(sed -n '/^cmd_lockdown()/,/^}/p' "$ROOT/scripts/sandbox.sh")"
+    [ "$(grep -n 'install_proxy_unit "$ip"' <<<"$body" | cut -d: -f1)" -lt "$(grep -n 'systemctl restart tinyproxy' <<<"$body" | cut -d: -f1)" ]
+}
+check "lockdown installs the proxy's unit before it restarts the proxy" t_lockdown_installs_unit
+
 # Docker's start limit is cleared before each restart, and a Docker that stays down fails loudly
 t_docker_restart() {
     local up down
