@@ -93,7 +93,7 @@ public sealed record DashboardInput
     public required DateTimeOffset Now { get; init; }
     public required IReadOnlyList<StatusIssue> Issues { get; init; }
     public IReadOnlyList<OpenPr> Prs { get; init; } = [];
-    /// <summary>Recently closed issues: one closed in a status the factory never leaves on its own waits for Daniel (ADR-045).</summary>
+    /// <summary>Recently closed issues: one closed in flight waits for Daniel only while an open ticket's plan needs it (ADR-045, ADR-181).</summary>
     public IReadOnlyList<StatusIssue> Closed { get; init; } = [];
     public required IReadOnlyList<JsonObject> Events { get; init; }
 
@@ -102,6 +102,12 @@ public sealed record DashboardInput
 
     /// <summary>Each open issue's dependencies, its plan's and its text's (ADR-079, ADR-155) together, for the delivery ETA (ADR-159).</summary>
     public IReadOnlyDictionary<int, IReadOnlyList<int>> Dependencies { get; init; } = new Dictionary<int, IReadOnlyList<int>>();
+
+    /// <summary>
+    /// Each open issue's dependencies from its plan alone: only those need the other issue merged. A wait in the text ends
+    /// when the other issue is closed, whatever its status (ADR-079).
+    /// </summary>
+    public IReadOnlyDictionary<int, IReadOnlyList<int>> PlanDependencies { get; init; } = new Dictionary<int, IReadOnlyList<int>>();
 
     /// <summary>What `Tick.Plan` makes of the open issues now: who runs next, and why the rest wait.</summary>
     public IReadOnlyList<TickStep> Plan { get; init; } = [];
@@ -306,7 +312,11 @@ public static class Dashboard
         }
 
         // a closed issue still in a status the work goes on from: the tick reads open issues only, so
-        // nothing moves it, and every ticket that depends on it waits (ADR-045)
+        // nothing moves it, and every ticket whose plan depends on it waits (ADR-045). With no such ticket
+        // it is simply closed, and nothing waits for Daniel (ADR-181)
+        var held = input.Issues.Where(i => i.Statuses is [var s] && BeforeBuild.Contains(s))
+            .SelectMany(i => (input.PlanDependencies.GetValueOrDefault(i.Number) ?? []).Select(d => (On: d, i.Number)))
+            .ToLookup(x => x.On, x => x.Number);
         foreach (var issue in input.Closed.Where(i => i.Statuses is [var s] && !Settled.Contains(s)).OrderBy(i => i.Number))
         {
             var status = issue.Statuses[0];
@@ -322,11 +332,17 @@ public static class Dashboard
                 continue;
             }
 
+            if (!held.Contains(issue.Number))
+            {
+                continue;
+            }
+
+            var who = string.Join(", ", held[issue.Number].Order().Select(n => "#" + Num(n)));
             waits.Add(new WaitItem(issue.Number, Clean(issue.Title, TitleMax), "closed",
-                Clean($"closed with status:{status}: the tick doesn't move closed issues, so tickets that depend on it wait", TextMax),
+                Clean($"closed with status:{status}: the tick doesn't move closed issues, so {who} can't start", TextMax),
                 "its work is on main: set status:merged · otherwise reopen it, or set status:rejected",
                 IssueUrl(repo, issue.Number), null, null,
-                Clean($"It was closed while still in status:{status}, and the tick moves only open issues, so the tickets that depend on it wait. "
+                Clean($"It was closed while still in status:{status}, and the tick moves only open issues, so what depends on it can't start: {who}. "
                     + "If its work is on main, set status:merged; otherwise reopen it or set status:rejected.", SummaryMax))
             { Author = issue.Author });
         }
@@ -928,6 +944,9 @@ public static class Dashboard
 
     /// <summary>Statuses a closed issue may rest in: done, refused, or a proposal never taken up.</summary>
     public static readonly IReadOnlySet<string> Settled = new HashSet<string>(StringComparer.Ordinal) { "merged", "deployed", "rejected", "proposed" };
+
+    /// <summary>The statuses in which a ticket still needs what its plan depends on merged, before its build starts.</summary>
+    private static readonly HashSet<string> BeforeBuild = new(StringComparer.Ordinal) { "planned", "refining", "critique", "ready", "needs-human" };
 
     public static string IssueUrl(string repo, int issue) => $"https://github.com/{repo}/issues/{Num(issue)}";
 

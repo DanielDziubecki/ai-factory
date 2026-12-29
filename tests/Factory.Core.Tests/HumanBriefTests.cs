@@ -536,6 +536,7 @@ public sealed class WaitSummaryTests
             Events = events,
             Prs = prs ?? [],
             Closed = closed ?? [],
+            PlanDependencies = issues.ToDictionary(i => i.Number, _ => (IReadOnlyList<int>)[.. (closed ?? []).Select(c => c.Number)]),
             Limits = new DashboardLimits(300, 3, 15, 150),
         });
 
@@ -688,8 +689,9 @@ public sealed class WaitSummaryTests
     [Fact]
     public void A_closed_issue_left_in_flight_says_what_to_set()
     {
-        var view = Build([], [], closed: [I(7, "in-review")]);
+        var view = Build([I(8, "planned")], [], closed: [I(7, "in-review")]);
         var summary = Assert.Single(view.WaitsForYou).Summary;
+        Assert.Contains("#8", summary, StringComparison.Ordinal);
         Assert.Contains("status:in-review", summary, StringComparison.Ordinal);
         Assert.Contains("set status:merged", summary, StringComparison.Ordinal);
     }
