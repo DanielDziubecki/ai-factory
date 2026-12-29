@@ -183,7 +183,7 @@ public sealed class RailwayTokenTests : IDisposable
     public void Each_environment_gets_its_own_token_and_both_are_masked_from_then_on()
     {
         var (staging, production) = (NewToken(), NewToken());
-        var tokens = RailwayTokens.Load(Write($"RAILWAY_TOKEN_SHOP_STAGING={staging}\nRAILWAY_TOKEN_SHOP_PRODUCTION={production}\n"), "shop")!;
+        var tokens = RailwayTokens.Load(Write($"RAILWAY_TOKEN_SHOP_STAGING={staging}\nRAILWAY_TOKEN_SHOP_PRODUCTION={production}\n"), "shop", hasProduction: true)!;
 
         Assert.Equal(staging, tokens.For("staging"));
         Assert.Equal(production, tokens.For("production"));
@@ -199,7 +199,7 @@ public sealed class RailwayTokenTests : IDisposable
     public void A_token_in_the_rlwy_proj_format_is_loaded_and_masked()
     {
         var (staging, production) = (NewPrefixedToken(), NewPrefixedToken());
-        var tokens = RailwayTokens.Load(Write($"RAILWAY_TOKEN_SHOP_STAGING={staging}\nRAILWAY_TOKEN_SHOP_PRODUCTION={production}\n"), "shop")!;
+        var tokens = RailwayTokens.Load(Write($"RAILWAY_TOKEN_SHOP_STAGING={staging}\nRAILWAY_TOKEN_SHOP_PRODUCTION={production}\n"), "shop", hasProduction: true)!;
 
         Assert.Equal(staging, tokens.For("staging"));
         Assert.DoesNotContain(staging, SecretMasker.Mask($"token {staging} and {production}"), StringComparison.Ordinal);
@@ -211,15 +211,26 @@ public sealed class RailwayTokenTests : IDisposable
         Assert.DoesNotContain("wy_proj_", SecretMasker.Mask($"leaked {NewPrefixedToken()} here"), StringComparison.Ordinal);
 
     [Fact]
-    public void No_file_is_no_tokens() => Assert.Null(RailwayTokens.Load(Path.Combine(_tmp, "none.env"), "shop"));
+    public void No_file_is_no_tokens() => Assert.Null(RailwayTokens.Load(Path.Combine(_tmp, "none.env"), "shop", hasProduction: true));
 
     [Fact]
     public void A_missing_token_or_one_token_for_both_environments_is_refused()
     {
         var token = NewToken();
-        Assert.Throws<InvalidOperationException>(() => RailwayTokens.Load(Write($"RAILWAY_TOKEN_SHOP_STAGING={token}\n"), "shop"));
-        Assert.Throws<InvalidOperationException>(() => RailwayTokens.Load(Write($"RAILWAY_TOKEN_SHOP_STAGING={token}\nRAILWAY_TOKEN_SHOP_PRODUCTION={token}\n"), "shop"));
-        Assert.Throws<InvalidOperationException>(() => RailwayTokens.Load(Write($"RAILWAY_TOKEN_SHOP_STAGING=short\nRAILWAY_TOKEN_SHOP_PRODUCTION={NewToken()}\n"), "shop"));
+        Assert.Throws<InvalidOperationException>(() => RailwayTokens.Load(Write($"RAILWAY_TOKEN_SHOP_STAGING={token}\n"), "shop", hasProduction: true));
+        Assert.Throws<InvalidOperationException>(() => RailwayTokens.Load(Write($"RAILWAY_TOKEN_SHOP_STAGING={token}\nRAILWAY_TOKEN_SHOP_PRODUCTION={token}\n"), "shop", hasProduction: true));
+        Assert.Throws<InvalidOperationException>(() => RailwayTokens.Load(Write($"RAILWAY_TOKEN_SHOP_STAGING=short\nRAILWAY_TOKEN_SHOP_PRODUCTION={NewToken()}\n"), "shop", hasProduction: true));
+    }
+
+    [Fact]
+    public void A_product_without_production_needs_only_the_staging_token()
+    {
+        var token = NewToken();
+        var tokens = RailwayTokens.Load(Write($"RAILWAY_TOKEN_SHOP_STAGING={token}\n"), "shop", hasProduction: false)!;
+
+        Assert.Equal(token, tokens.For("staging"));
+        Assert.Throws<InvalidOperationException>(() => tokens.For("production"));
+        Assert.Throws<InvalidOperationException>(() => RailwayTokens.Load(Write("OTHER=1\n"), "shop", hasProduction: false));
     }
 
     [Fact]
@@ -271,7 +282,7 @@ public sealed class RailwayClientTests
         }
 
         var handler = new Handler(answer);
-        return (new RailwayClient(new HttpClient(handler), RailwayTokens.Load(path, "shop")!), handler, staging);
+        return (new RailwayClient(new HttpClient(handler), RailwayTokens.Load(path, "shop", hasProduction: true)!), handler, staging);
     }
 
     private static string Answer(string query, JsonObject v) => query switch
