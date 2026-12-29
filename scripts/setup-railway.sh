@@ -6,8 +6,8 @@
 #   bash scripts/setup-railway.sh PRODUCT --check    # only shows what is done
 #
 # What it does:
-#  1. ~/.config/factory/railway.env (mode 600): asks for the product's staging and production
-#     project tokens (not shown) and adds RAILWAY_TOKEN_<PRODUCT>_STAGING / _PRODUCTION
+#  1. ~/.config/factory/railway.env (mode 600): asks for the project token of each environment in
+#     products/PRODUCT/deploy.yml (not shown; production is optional) and adds RAILWAY_TOKEN_<PRODUCT>_STAGING / _PRODUCTION
 #  2. `factory deploy --product PRODUCT --check`: each token reaches its own Railway environment
 #     (the names in products/PRODUCT/deploy.yml), every service there exists, and Railway's API has
 #     every operation the deploy step uses. Changes nothing in Railway.
@@ -65,6 +65,12 @@ token_key() {
     printf 'RAILWAY_TOKEN_%s_%s\n' "$product" "$env"
 }
 
+# The environments a deploy.yml has: staging always, production when it has that block (ADR-092).
+deploy_environments() {
+    echo staging
+    ! grep -qE '^[[:space:]]+production:[[:space:]]*(#.*)?$' "$1" || echo production
+}
+
 # The value of KEY in an env file, or nothing.
 env_value() {
     local file=$1 key=$2
@@ -91,7 +97,7 @@ step_tokens() {
         chmod 600 "$file"
         warn "$file is now 600"
     fi
-    for env in staging production; do
+    for env in $(deploy_environments "$ROOT/products/$PRODUCT/deploy.yml"); do
         key="$(token_key "$PRODUCT" "$env")"
         token="$(env_value "$file" "$key")"
         if [ -n "$token" ]; then
