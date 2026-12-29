@@ -141,6 +141,38 @@ public sealed class TickBrakes(BudgetsConfig budgets, BrakeLedger ledger, INotif
     }
 
     /// <summary>
+    /// A product whose sandbox can't work now (ADR-179, <see cref="SandboxProbe"/>) starts no stage: one push for the
+    /// product per episode, whatever number of issues wait. It goes out the second time in a row the problem is seen,
+    /// so a restart of the VPS that heals within a round pushes nothing. Returns why the product waits, or null.
+    /// </summary>
+    public async Task<string?> SandboxAsync(string product, string? problem, bool apply, CancellationToken cancellationToken)
+    {
+        var (seen, pushed) = ($"sandbox-seen:{product}", $"sandbox:{product}");
+        var now = _clock.GetUtcNow();
+        if (problem is null)
+        {
+            foreach (var key in new[] { seen, pushed }.Where(k => apply && ledger.Has(k)))
+            {
+                ledger.Remove(key, now);
+            }
+
+            return null;
+        }
+
+        if (apply && !ledger.Has(seen))
+        {
+            ledger.Add(seen, now);
+            return problem;
+        }
+
+        await PushOnceAsync(pushed, new Notification(
+            $"{product} paused: its sandbox can't work",
+            $"{problem}.\nNo stage of {product} starts, and no retry is used up. The tick goes on by itself once the sandbox works.",
+            Urgency.High, null, ["warning"]), apply, cancellationToken);
+        return problem;
+    }
+
+    /// <summary>
     /// Open issues that sat too long in one status: a status a tick role works on (from
     /// transitions.yml and models.yml) for <c>status_hours</c>, or one waiting for a human for
     /// <c>human_hours</c>. Queue statuses (planned, ready) and the rest are not stalls. The time

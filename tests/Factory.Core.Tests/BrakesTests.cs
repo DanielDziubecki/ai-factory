@@ -437,6 +437,39 @@ public sealed class TickBrakesTests : IDisposable
     }
 
     [Fact]
+    public async Task A_sandbox_that_is_down_pauses_its_product_with_one_push_per_episode()
+    {
+        const string Down = "sandbox shop can't reach its proxy";
+        Task<string?> Round(string? problem, string product = "shop") => Brakes().SandboxAsync(product, problem, apply: true, CancellationToken.None);
+
+        Assert.Equal(Down, await Round(Down));
+        Assert.Empty(_phone.Sent);            // a restart of the VPS that heals within a round pushes nothing
+        Assert.Null(await Round(null));
+        Assert.Equal(Down, await Round(Down));
+        Assert.Empty(_phone.Sent);
+
+        Assert.Equal(Down, await Round(Down));
+        Assert.Equal(Down, await Round(Down));
+        Assert.Contains("shop paused", Assert.Single(_phone.Sent).Title, StringComparison.Ordinal);
+        Assert.Null(await Round(null, "other"));   // another product's health is its own
+
+        Assert.Null(await Round(null));
+        await Round(Down);
+        await Round(Down);
+        Assert.Equal(2, _phone.Sent.Count);
+    }
+
+    [Fact]
+    public async Task A_sandbox_that_is_down_is_only_told_without_apply()
+    {
+        Assert.Equal("down", await Brakes().SandboxAsync("shop", "down", apply: false, CancellationToken.None));
+        Assert.Equal("down", await Brakes().SandboxAsync("shop", "down", apply: false, CancellationToken.None));
+
+        Assert.Empty(_phone.Sent);
+        Assert.False(File.Exists(Ledger.Path));
+    }
+
+    [Fact]
     public async Task Each_stall_pushes_once_and_a_new_stall_of_the_issue_pushes_again()
     {
         var brakes = Brakes();

@@ -61,6 +61,7 @@ public static class TickCommand
         public bool First { get; set; } = true;
         public bool AnyRan { get; set; }
         public bool PauseSaid { get; set; }
+        public string? SandboxSaid { get; set; }
         public bool Failed { get; set; }
 
         /// <summary>The product's deploy step running beside the stages (ADR-062), one at a time.</summary>
@@ -408,6 +409,22 @@ public static class TickCommand
             }
 
             return due;
+        }
+
+        // ADR-179: with its sandbox down or without network every stage would fail, so none starts and no retry is used up
+        if (due && hold is null)
+        {
+            var problem = await s.Brakes.SandboxAsync(lane.Name, await new SandboxProbe(new IncusSandbox()).ProblemAsync(lane.Product.Sandbox, cancellationToken), s.Apply, cancellationToken);
+            if (problem is not null && problem != lane.SandboxSaid)
+            {
+                Console.WriteLine($"nothing new starts on this product: {problem}");
+            }
+
+            lane.SandboxSaid = problem;
+            if (problem is not null)
+            {
+                return due;
+            }
         }
 
         // a held brake (ADR-040) starts nothing new; the stages already running finish

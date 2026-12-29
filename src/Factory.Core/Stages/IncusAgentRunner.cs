@@ -72,12 +72,35 @@ public sealed class IncusAgentRunner : IAgentRunner
         string? streamTo = null, Action<string>? onLine = null)
     {
         var id = await Run("incus", ["exec", sandbox, "--", "id", "-u", AgentUser], TimeSpan.FromSeconds(30), cancellationToken);
-        if (id.ExitCode != 0)
+        if (NoAgent(sandbox, id) is { } problem)
         {
-            throw new InvalidOperationException($"no user {AgentUser} in sandbox {sandbox}: run `sandbox.sh provision`");
+            throw new InvalidOperationException(problem);
         }
 
         return await Run("incus", AgentArguments(sandbox, command, workingDirectory), timeout, cancellationToken, stdin, streamTo: streamTo, onLine: onLine);
+    }
+
+    /// <summary>
+    /// Why the agent can't run, from `id -u agent` in the sandbox, or null when it can (ADR-179). Only `id` itself saying
+    /// that the user is missing means a sandbox without provision; anything else is a sandbox that is stopped, stopping
+    /// or starting, or an Incus that didn't answer.
+    /// </summary>
+    public static string? NoAgent(string sandbox, AgentResult id)
+    {
+        ArgumentNullException.ThrowIfNull(id);
+        if (id is { ExitCode: 0, TimedOut: false })
+        {
+            return null;
+        }
+
+        if (id.Stderr.Contains("no such user", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"no user {AgentUser} in sandbox {sandbox}: run `sandbox.sh provision`";
+        }
+
+        var said = SecretMasker.Mask(id.Stderr.ReplaceLineEndings(" ").Trim());
+        said = id.TimedOut ? "no answer in time" : said.Length == 0 ? "no message" : said.Length > 300 ? said[..300] + "…" : said;
+        return $"sandbox {sandbox} doesn't answer (it may be stopped, stopping or starting; `incus list` shows it): {said} (exit {id.ExitCode.ToString(CultureInfo.InvariantCulture)})";
     }
 
     /// <summary>
