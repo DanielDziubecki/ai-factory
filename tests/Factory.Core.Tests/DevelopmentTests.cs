@@ -39,6 +39,7 @@ public sealed class DevelopmentTests : IDisposable
         public List<(IReadOnlyList<string> Command, string Cwd)> Calls { get; } = [];
         public Dictionary<string, AgentResult> Rules { get; } = new(StringComparer.Ordinal);
         public List<string> Pulled { get; } = [];
+        public string PulledText { get; set; } = "bundle";
         public List<IReadOnlyList<string>> RootCalls { get; } = [];
 
         public Task<AgentResult> ExecAsRootAsync(string sandbox, IReadOnlyList<string> command, TimeSpan timeout, CancellationToken cancellationToken)
@@ -58,7 +59,7 @@ public sealed class DevelopmentTests : IDisposable
         public Task PullAsync(string sandbox, string path, string localPath, CancellationToken cancellationToken)
         {
             Pulled.Add(path);
-            File.WriteAllText(localPath, "bundle");
+            File.WriteAllText(localPath, PulledText, System.Text.Encoding.Latin1);
             return Task.CompletedTask;
         }
     }
@@ -584,6 +585,34 @@ public sealed class DevelopmentTests : IDisposable
         Assert.Contains("new: `Npgsql`", body, StringComparison.Ordinal);
         Assert.Contains("Sees payments", body, StringComparison.Ordinal);
         Assert.DoesNotContain(git.Calls, c => c.Args.Any(a => a.EndsWith("New.cs", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task A_ticket_with_a_camera_shows_its_screens_or_says_there_are_none()
+    {
+        foreach (var pushFails in new[] { false, true })
+        {
+            var (box, git) = Good();
+            box.Rules["sh -c [ ! -d"] = Ok("after/home-desktop.png\0");
+            git.Rules["hash-object"] = Ok(new string('d', 40) + "\n");
+            git.Rules["commit-tree"] = Ok(new string('e', 40) + "\n");
+            box.PulledText = "\u0089PNG\r\n\u001a\n";
+            if (pushFails)
+            {
+                git.Rules[$"push -q https://github.com/o/shop.git +{new string('e', 40)}"] = Exit(1, "refused");
+            }
+
+            var gh = new Gh();
+            var run = new DevelopmentRun(Rules, new IssueStage(Rules, IssueStageTests.Loops, gh, Events), gh, new FileTokenSource("ddagents-ai", Token), Dev(box, git), Work, Base, TimeSpan.FromMinutes(15),
+                camera: new AppCamera(box, git, _tmp, _tmp));
+
+            var outcome = await run.FinishAsync(Request, Done(), "in-dev", post: true, CancellationToken.None);
+
+            Assert.True(outcome.Check.Passed);
+            Assert.Contains(git.Calls, c => c.Args[^1] == $"+{new string('e', 40)}:refs/heads/factory/7.screens");
+            var body = gh.Calls.Single(c => c.Args[1] == "create").Stdin!;
+            Assert.Contains(pushFails ? "no usable pictures" : $"/{new string('e', 40)}/after/home-desktop.png", body, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

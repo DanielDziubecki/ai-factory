@@ -216,6 +216,8 @@ Cap: `budgets.yml: proposals_per_day`.
   pushes the branch as `ddagents-ai` and opens the PR (`Closes #N`): `pr_opened` → `in-review`.
 * The PR's description starts with what changed (ADR-172): the database, dependencies and size, read by code, a diagram of
   the tables, and the developer's diagram of how it works now. A later round replaces that block only.
+* A ticket with an approved design also shows its screens there, before and after (ADR-173): the developer takes them with the
+  factory's camera, and the executor checks them and pushes them to `factory/<N>.screens`, a branch with nothing else.
   A failed check → `needs-human` by `system` on `checks_failed`, with what failed; nothing is
   pushed. Without `--post` it runs and checks, and pushes and moves nothing.
 

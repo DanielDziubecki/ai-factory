@@ -93,6 +93,18 @@ tokens: copy `tokens.css` into the product where its styles live, or its values 
 builds styles another way (an email's inline CSS), and add no colour, font or spacing that isn't a
 token. Never change the files under `design/`; if the design can't be built as drawn, escalate.
 
+Pictures for the PR (ADR-173)
+When the ticket has an approved design and `~/app-shots/app-shot.sh` exists, the person who decides sees the app before and
+after your change. In your worktree, with the app running on the sandbox's localhost:
+`sh ~/app-shots/app-shot.sh before|after <screen-name> http://localhost:PORT/path`
+- `before`: start the app once before your first code change and take each screen the design changes, if it exists. Skip it
+  when your worktree already holds a change (a merge conflict, unfinished work).
+- `after`: the same screens under the same names, from what you commit, after the last `make check`. A new screen has only this.
+- At most 6 screens, names like `home` or `item-details`. Fill both with the same made-up data so the change shows, and
+  look at each picture. Never show a real person's data or a secret: the pictures are published with the PR.
+- It is a few minutes' work. If the app or the camera doesn't start after one fix, go on without and say so in `summary`.
+  The pictures lie outside the worktree: never commit them. Stop the app when you are done.
+
 The knowledge base (ADR-145)
 When the product has `docs/features/README.md`, keep it true in the same commit series, by the rules it gives:
 - Fix or delete every line of a map that your change makes false: a path, a test, a rule, a trap you removed.

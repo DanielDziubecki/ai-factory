@@ -574,7 +574,7 @@ public sealed record DevelopmentOutcome(WorkCheck Check, IssueDecision Decision,
 /// branch) and moves the issue on <c>pr_opened</c>. Without <c>post</c> it checks and moves nothing.
 /// </summary>
 public sealed class DevelopmentRun(TransitionRules rules, IssueStage stage, IGh gh, IGitHubTokenSource tokens,
-    DevelopmentWorkspace workspace, Workspace work, string baseSha, TimeSpan checkTimeout, string? startSha = null, bool mergeGate = false, bool carried = false)
+    DevelopmentWorkspace workspace, Workspace work, string baseSha, TimeSpan checkTimeout, string? startSha = null, bool mergeGate = false, bool carried = false, AppCamera? camera = null)
 {
     public const string ChecksFailed = "checks_failed";
     public const string PrOpened = "pr_opened";
@@ -610,13 +610,12 @@ public sealed class DevelopmentRun(TransitionRules rules, IssueStage stage, IGh 
             return new(check, decision, comment, null, post);
         }
 
-        var overview = ChangeOverview.Render(await workspace.FactsAsync(work, baseSha, check.Head!, cancellationToken), output);
-        var body = DevelopmentMarkdown.PrBody(output, request.Issue, check, result.TraceId, overview);
+        var facts = await workspace.FactsAsync(work, baseSha, check.Head!, cancellationToken);
         var move = rules.Resolve(from, request.Role, PrOpened);
         var opened = new IssueDecision(move.To is null ? null : PrOpened, move.To, move.Reason, [], null);
         if (!post)
         {
-            return new(check, opened, body, null, false);
+            return new(check, opened, DevelopmentMarkdown.PrBody(output, request.Issue, check, result.TraceId, ChangeOverview.Render(facts, output)), null, false);
         }
 
         if (opened.To is null)
@@ -626,10 +625,36 @@ public sealed class DevelopmentRun(TransitionRules rules, IssueStage stage, IGh 
 
         var token = await tokens.TokenAsync(repo, cancellationToken);
         await workspace.PushAsync(work, check.Head!, PublicUrl(repo), token, cancellationToken);
+        var overview = ChangeOverview.Render(facts, output, await ScreensAsync(request.Product, token, cancellationToken));
+        var body = DevelopmentMarkdown.PrBody(output, request.Issue, check, result.TraceId, overview);
         var url = await OpenPrAsync(repo, DevelopmentMarkdown.Title(output), body, overview, cancellationToken);
         var note = DevelopmentMarkdown.Opened(url, check, result.TraceId, DevelopmentMarkdown.ProtectedChanges(output).Count, output);
         await stage.ApplyAsync(repo, request.Issue, request.Role, from, opened, note, cancellationToken);
         return new(check, opened, note, url, true);
+    }
+
+    /// <summary>The app's pictures on their own branch, as Markdown; null when the ticket has no camera, and a word when it left none (ADR-173).</summary>
+    private async Task<string?> ScreensAsync(ProductRegistration product, string token, CancellationToken cancellationToken)
+    {
+        if (camera is null)
+        {
+            return null;
+        }
+
+        if (await camera.CollectAsync(product.Sandbox, work, workspace.BareRepo(work.Repo), cancellationToken) is { } screens)
+        {
+            try
+            {
+                await workspace.PushAsync(work with { Branch = AppScreens.Branch(work.Issue) }, screens.Commit, PublicUrl(work.Repo), token, cancellationToken);
+                return AppScreens.Markdown(work.Repo, screens);
+            }
+            catch (InvalidOperationException)
+            {
+                // the change itself is pushed: a PR without pictures beats none
+            }
+        }
+
+        return "### Screens\n\nThis ticket changes a screen, but there are no usable pictures of the app from this run.\n";
     }
 
     /// <summary>The open PR for the branch, or a new one: a second run after a failed move doesn't open two.</summary>

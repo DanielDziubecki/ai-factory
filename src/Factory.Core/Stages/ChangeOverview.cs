@@ -71,7 +71,7 @@ public static partial class ChangeOverview
     private const int MaxNodes = 12;
     private const int MaxEdges = 16;
 
-    public static string Render(ChangeFacts? facts, JsonObject? output)
+    public static string Render(ChangeFacts? facts, JsonObject? output, string? screens = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine(Start).AppendLine("## What changed").AppendLine();
@@ -85,6 +85,12 @@ public static partial class ChangeOverview
             sb.AppendLine(CultureInfo.InvariantCulture, $"| **Database** | {Database(facts.Schema)} |");
             sb.AppendLine(CultureInfo.InvariantCulture, $"| **Dependencies** | {Dependencies(facts)} |");
             sb.AppendLine(CultureInfo.InvariantCulture, $"| **Size** | {Size(facts.Size)} |").AppendLine();
+        }
+
+        // already Markdown of the factory's own: names of one pattern and a commit it made (ADR-173)
+        if (screens is not null)
+        {
+            sb.AppendLine(screens);
         }
 
         if (Flow(output?["diagram"] as JsonObject) is { } flow)
