@@ -184,6 +184,36 @@
       "type": "string",
       "maxLength": 500
     },
+    "question": {
+      "description": "On a stage's own escalation to needs-human (ADR-174): its question and options, for the panel's buttons. Masked, each text one line, cut.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text",
+        "options"
+      ],
+      "properties": {
+        "text": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "options": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "recommended": {
+          "description": "The recommended option, counted from 1.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        }
+      }
+    },
     "card": {
       "description": "On an approval (ADR-141): what the PR means for whoever merges it, in the reviewer's words. Masked, each text one line, cut.",
       "type": "object",

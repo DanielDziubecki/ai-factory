@@ -287,6 +287,12 @@ h2 { margin: 0; font-size: var(--font-size-section); font-weight: var(--font-wei
 .hint { color: var(--muted); font-size: var(--font-size-small); }
 .do { display: grid; gap: var(--space-sm); margin-top: var(--space-sm); }
 .do + .do { margin-top: var(--space-md); }
+/* the buttons that decide a wait (ADR-174): one per row, a long option wraps */
+.decide { display: grid; gap: var(--space-sm); margin-top: var(--space-md); }
+.decide .question { margin: 0; font-weight: var(--font-weight-semibold); overflow-wrap: anywhere; }
+.decide button { height: auto; white-space: normal; overflow-wrap: anywhere; }
+.decide .question ~ button { flex-wrap: wrap; justify-content: flex-start; text-align: left; }
+.decide .rec { flex: none; font-size: var(--font-size-micro); font-weight: var(--font-weight-regular); }
 .cmd {
   display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-xs) var(--space-xs) var(--space-xs) var(--space-md);
   border-radius: var(--radius-md); background: var(--bg); border: 1px solid var(--line);

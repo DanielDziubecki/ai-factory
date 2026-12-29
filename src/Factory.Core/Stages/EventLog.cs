@@ -58,6 +58,9 @@ public sealed record StageEvent
     /// <summary>On a move to needs-human: why the work stopped and what Daniel decides (ADR-052, <see cref="HumanBrief"/>).</summary>
     public string? Summary { get; init; }
 
+    /// <summary>On a move to needs-human by a stage's own question: its options, for the panel's buttons (ADR-174).</summary>
+    public HumanQuestion? Question { get; init; }
+
     /// <summary>On an approval: what the PR means for whoever merges it, in the reviewer's words (ADR-141).</summary>
     public ReviewCard? Card { get; init; }
 

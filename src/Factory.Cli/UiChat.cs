@@ -5,6 +5,7 @@ using Factory.Core.Attention;
 using Factory.Core.Chat;
 using Factory.Core.Commands;
 using Factory.Core.GitHub;
+using Factory.Core.Notify;
 using Factory.Core.Plans;
 using Factory.Core.Stages;
 using Factory.Core.Transitions;
@@ -78,6 +79,7 @@ internal sealed class UiChat
         app.MapGet(Prefix + "/issues/{issue:int}/chat/stream", StreamAsync);
         app.MapPost(Prefix + "/issues/{issue:int}/chat", SendAsync);
         app.MapPost(Prefix + "/issues/{issue:int}/chat/apply", ApplyAsync);
+        app.MapPost(Prefix + "/issues/{issue:int}/decide", DecideAsync);
         app.MapPost(Prefix + "/issues/{issue:int}/chat/new", (int issue) =>
         {
             using var held = _sessions.Hold(issue);
@@ -193,25 +195,60 @@ internal sealed class UiChat
             return Results.Conflict(new { error = refusal });
         }
 
-        // the same code as a comment command (ADR-054): status, origin, transitions.yml, the event, then one comment
-        var handler = new CommandHandler(_rules, new HashSet<string>(), new EventLog(FactoryState.EventsPath()).For(EventLog.NewJobId(), EventLog.ByUi), _gh, plans: _plans);
-        CommandDecision d;
-        try
+        var (d, error) = await CommandAsync(issue, proposal.Body, proposal.Reason, context.RequestAborted);
+        if (d is null)
         {
-            d = await PanelApply.DecideAsync(handler, _product.MainRepo, issue, proposal.Body, proposal.Reason, context.RequestAborted);
-        }
-        catch (InvalidOperationException ex)
-        {
-            return Results.Problem("not applied: " + SecretMasker.Mask(ex.Message), statusCode: StatusCodes.Status502BadGateway);
-        }
-
-        if (d.Status != CommandStatus.Applied)
-        {
-            return Results.Conflict(new { error = $"not applied: {d.Reason}" });
+            return error!;
         }
 
         _store.Save(ChatApply.Mark(_store.Load(_product.MainRepo, issue), proposal.Id,
             new ChatApplied(DateTimeOffset.UtcNow, "applied", d.From, d.To, d.Reason)));
+        return Moved(d);
+    }
+
+    /// <summary>
+    /// A button on the wait itself (ADR-174): no chat and no model. The choice is looked up again in the events as they
+    /// are now, under the issue's chat lock, so the command and its reason are the server's, never the page's.
+    /// </summary>
+    private async Task<IResult> DecideAsync(int issue, HttpContext context)
+    {
+        var body = await Body(context);
+        using var held = _sessions.Hold(issue);
+        if (held is null)
+        {
+            return Results.Conflict(new { error = "a chat turn runs on this issue; decide when it answered" });
+        }
+
+        var now = WaitDecision.Of(_rules, new EventReader(FactoryState.EventsPath()).All(), _product.MainRepo, issue, _plans.Load(_product.MainRepo, issue));
+        var (choice, refusal) = WaitDecision.Find(now, body?.GetValueOrDefault("wait") ?? "", body?.GetValueOrDefault("command") ?? "");
+        if (choice is null)
+        {
+            return Results.Conflict(new { error = refusal });
+        }
+
+        var (d, error) = await CommandAsync(issue, choice.Command, choice.Reason, context.RequestAborted);
+        return d is null ? error! : Moved(d);
+    }
+
+    /// <summary>One command from the panel, applied; otherwise the refusal to send back, and nothing moved.</summary>
+    private async Task<(CommandDecision? Decision, IResult? Error)> CommandAsync(int issue, string body, string reason, CancellationToken cancellationToken)
+    {
+        // the same code as a comment command (ADR-054): status, origin, transitions.yml, the event, then one comment
+        var handler = new CommandHandler(_rules, new HashSet<string>(), new EventLog(FactoryState.EventsPath()).For(EventLog.NewJobId(), EventLog.ByUi), _gh, plans: _plans);
+        try
+        {
+            var d = await PanelApply.DecideAsync(handler, _product.MainRepo, issue, body, reason, cancellationToken);
+            return d.Status == CommandStatus.Applied ? (d, null) : (null, Results.Conflict(new { error = $"not applied: {d.Reason}" }));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return (null, Results.Problem("not applied: " + SecretMasker.Mask(ex.Message), statusCode: StatusCodes.Status502BadGateway));
+        }
+    }
+
+    /// <summary>After a command: the page reads GitHub again, and the tick wakes.</summary>
+    private IResult Moved(CommandDecision d)
+    {
         _refresh();
         // ADR-041: a moved label wakes the tick now; its lock keeps it to one
         if (TickWaker.ShouldWake(applied: true, apply: true, noWake: false))

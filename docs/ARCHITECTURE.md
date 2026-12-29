@@ -314,6 +314,9 @@ Or in `factory ui` (ADR-054): "Talk it through" opens a chat with the `issue_cha
 its own worktree, the issue, its PR and its events assembled by the executor and gated by Jev), which ends
 a decision with one proposed command; Apply runs it through the same `CommandHandler` as `human` from the
 panel, and the factory comments `## Decided in the factory panel` with the command and its reason.
+A wait that takes no words is decided on its card ([ADR-174](decisions/ADR-174-decide-a-wait-with-a-button.md)):
+Approve for a finished plan or design, or one button per option of a stage's question (its move's event records
+them). A press names the wait it saw, is refused once that changed, and runs through the same `CommandHandler`.
 Several waits at once (ADR-080): the panel heads "Waits for you" with a brief from the `inbox_brief` role,
 at most five sentences across the products on what needs Daniel, ordered by what unblocks the most work and
 cached per set of waits (`inbox/brief.json`; the daily summary sends the same one). "📥 Inbox" opens one chat
@@ -359,7 +362,7 @@ command posted while one runs and another waits cancels the waiting one.
 | Question | Where |
 | --- | --- |
 | All of it in one place, and pause, run now, stop | `factory ui` on the VPS through an SSH tunnel or the tailnet (ADR-043, ADR-049; every product, with a switcher, ADR-060) |
-| What does this issue need from me, and what do I decide? | `factory ui`: Talk it through, then Apply (ADR-054) |
+| What does this issue need from me, and what do I decide? | `factory ui`: the buttons on the wait (ADR-174), or Talk it through, then Apply (ADR-054) |
 | What needs me across the products, and can I decide several at once? | `factory ui`: the brief above "Waits for you", and "📥 Inbox": one chat, an Apply per decision and Apply all (ADR-080) |
 | I want to speak instead of type | 🎤 beside each chat's box: the browser transcribes into the box, you send (ADR-065) |
 | I have a new idea for a product | `factory ui`: New idea opens the agent; Accept sends the draft to refinement (ADR-064). "Write it yourself" opens the plain form: planned, critiqued, then `/approve` (ADR-061) |

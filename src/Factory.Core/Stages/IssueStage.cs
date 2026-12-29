@@ -22,6 +22,9 @@ public sealed record IssueDecision(string? On, string? To, string Reason, IReadO
     /// <summary>On a move to needs-human: the stage's own brief, or the factory's sentence (<see cref="HumanBrief"/>).</summary>
     public string? Summary { get; init; }
 
+    /// <summary>On a stage's own escalation: its question with the options, recorded for the panel's buttons (ADR-174).</summary>
+    public HumanQuestion? Question { get; init; }
+
     /// <summary>Who makes the move when it isn't the stage itself: <c>system</c> for a loop that ran out (ADR-053).</summary>
     public string? Actor { get; init; }
 
@@ -365,6 +368,7 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
                 Summary = move.To != TransitionRules.NeedsHuman ? null
                     : Ui.Metrics.IsRequiredApproval(from, role, on, role) ? HumanBrief.Of(result.Output) ?? HumanBrief.SignOff(role)   // ADR-160
                     : HumanBrief.Escalated(role, result.Output),
+                Question = move.To == TransitionRules.NeedsHuman && on == "escalate" ? HumanQuestion.From(result.Output) : null,
             };
         }
 
@@ -598,6 +602,7 @@ public sealed class IssueStage(TransitionRules rules, LoopsConfig loops, IGh gh,
             FromStatus = from,
             ToStatus = to,
             Summary = decision.Summary is { } summary ? HumanBrief.Clean(summary) : null,
+            Question = decision.Question,
             HeadSha = decision.HeadSha,
             Reason = decision.Verdict,
         });
