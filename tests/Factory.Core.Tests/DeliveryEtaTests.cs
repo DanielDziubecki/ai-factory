@@ -36,9 +36,12 @@ public sealed class DeliveryEtaTests
         yield return Move(endHoursAgo, issue, "in-review", "merged", repo);
     }
 
-    /// <summary>Spec 2, 4, 6 h and dev 5, 7, 9 h: p50 is 4 + 7 = 11 h, p75 is 6 + 9 = 15 h (nearest rank).</summary>
+    /// <summary>Every spec 4 h and every build 7 h, so a ticket is 11 h whatever is drawn.</summary>
     private static List<JsonObject> History(string repo = Shop) =>
-        [.. Merged(101, 2, 5, repo: repo), .. Merged(102, 4, 7, repo: repo), .. Merged(103, 6, 9, repo: repo)];
+        [.. Merged(101, 4, 7, repo: repo), .. Merged(102, 4, 7, repo: repo), .. Merged(103, 4, 7, repo: repo)];
+
+    /// <summary>Spec 2, 4, 6 h and dev 5, 7, 9 h: a ticket is 7 to 15 h.</summary>
+    private static List<JsonObject> Uneven() => [.. Merged(101, 2, 5), .. Merged(102, 4, 7), .. Merged(103, 6, 9)];
 
     private static StatusIssue Issue(int n, string status, params string[] labels) => new(n, $"#{n}", [$"status:{status}", .. labels]);
 
@@ -56,13 +59,26 @@ public sealed class DeliveryEtaTests
         Assert.Equal(1, eta.TicketsCounted);
         Assert.Equal(3, eta.SampleSize);
         Assert.Equal(11.0, eta.P50Hours);
-        Assert.Equal(15.0, eta.P75Hours);
+        Assert.Equal(11.0, eta.P75Hours);
+    }
+
+    [Fact]
+    public void Uneven_samples_give_a_range_and_the_slowest_of_many_tickets_decides_the_end()
+    {
+        var limits = new DashboardLimits(0, 8, 0, 0) { WipRefining = 8, WipInDev = 8 };
+
+        var one = Eta(Uneven(), [Issue(1, "planned")], limits);
+        var eight = Eta(Uneven(), [.. Enumerable.Range(1, 8).Select(n => Issue(n, "planned"))], limits);
+
+        Assert.InRange(one.P50Hours!.Value, 9, 13);
+        Assert.True(one.P75Hours > one.P50Hours);
+        Assert.True(eight.P50Hours > one.P50Hours, $"{eight.P50Hours} after {one.P50Hours}");   // all medians side by side would say the same
     }
 
     [Fact]
     public void The_same_inputs_in_any_event_order_give_the_same_estimate()
     {
-        var events = History();
+        var events = Uneven();
         var issues = new[] { Issue(1, "planned"), Issue(2, "in-dev"), Issue(3, "needs-human") };
 
         var first = Eta(events, issues);
@@ -75,23 +91,18 @@ public sealed class DeliveryEtaTests
     }
 
     [Fact]
-    public void A_stay_in_needs_human_is_left_out_of_a_segment()
+    public void The_time_a_ticket_waited_for_Daniel_is_part_of_how_long_tickets_take()
     {
-        // #103's spec of 6 h has 10 h in needs-human in the middle; without it, the same estimate as a ticket that never stopped
-        var history = History().Where(e => (int)e["issue"]! != 103).ToList();
-        history.AddRange(
+        // every build stood 10 h in needs-human: 7 h of work took 17 h
+        var history = Enumerable.Range(101, 3).SelectMany(n => (JsonObject[])
         [
-            Move(60, 103, "planned", "refining"),
-            Move(57, 103, "refining", "needs-human", stage: "refiner", outcome: "escalate"),
-            Move(47, 103, "needs-human", "refining", stage: "command", outcome: "answer"),
-            Move(44, 103, "critique", "ready"),
-            Move(33, 103, "ready", "in-dev"),
-            Move(24, 103, "in-review", "merged"),
-        ]);
+            Move(46, n, "planned", "refining"), Move(42, n, "critique", "ready"), Move(41, n, "ready", "in-dev"),
+            Move(38, n, "in-dev", "needs-human", stage: "developer", outcome: "escalate"),
+            Move(28, n, "needs-human", "in-dev", stage: "command", outcome: "answer"),
+            Move(24, n, "in-review", "merged"),
+        ]).ToList();
 
-        var eta = Eta(history, [Issue(1, "planned")]);
-
-        Assert.Equal(Eta(History(), [Issue(1, "planned")]), eta);
+        Assert.Equal(21.0, Eta(history, [Issue(1, "planned")]).P50Hours);
     }
 
     [Fact]
@@ -153,40 +164,57 @@ public sealed class DeliveryEtaTests
     }
 
     [Fact]
-    public void Tickets_that_wait_on_Daniel_or_on_nothing_that_moves_are_counted_apart()
+    public void A_ticket_that_waits_for_you_and_what_depends_on_it_still_have_their_work_counted()
     {
-        var issues = new[]
-        {
-            Issue(1, "needs-human"),
-            Issue(2, "ready-to-merge", "attention:needs-human"),
-            Issue(3, "planned"),
-            Issue(4, "planned"),
-            Issue(5, "planned"),
-            Issue(6, "ready"),
-            Issue(7, "in-dev"),
-            Issue(8, "idea"),
-            Issue(9, "proposed"),
-            Issue(10, "plan-review"),
-            Issue(11, "merged"),
-            Issue(12, "rejected"),
-        };
+        List<JsonObject> events = [.. History(), Move(4, 1, "in-dev", "needs-human", stage: "developer", outcome: "escalate")];
 
-        var eta = Eta(History(), issues, deps: new() { [3] = [1], [4] = [3], [6] = [5] }, unclaimed: [5]);
+        var eta = Eta(events, [Issue(1, "needs-human"), Issue(2, "ready"), Issue(3, "ready-to-merge", "attention:needs-human")], deps: new() { [2] = [1] });
 
-        Assert.Equal((2, 2, 2, 1), (eta.WaitingForYou, eta.BlockedOnHuman, eta.Unclaimed, eta.TicketsCounted));
+        Assert.Equal((3, 2, 0), (eta.TicketsCounted, eta.WaitingForYou, eta.Blocked));
+        Assert.Equal(14.0, eta.P50Hours);   // #1's build, then #2's
     }
 
     [Fact]
-    public void Time_already_spent_in_the_current_status_comes_off_its_remaining_time()
+    public void Tickets_held_by_an_issue_no_lane_works_on_are_named_not_counted()
     {
-        // dev samples 3, 5, 7 h: p50 5 h
-        List<JsonObject> history = [.. Merged(101, 2, 3), .. Merged(102, 4, 5), .. Merged(103, 6, 7)];
+        // #88 is a decision with no status; #5 no lane will take; #30 is a plan waiting for its approval
+        var issues = new[]
+        {
+            new StatusIssue(88, "Decide: which mailbox", []), Issue(30, "needs-human"),
+            Issue(3, "planned"), Issue(4, "planned"), Issue(5, "planned"), Issue(6, "ready"), Issue(7, "in-dev"), Issue(9, "ready"),
+            Issue(8, "idea"), Issue(10, "plan-review"), Issue(11, "merged"), Issue(12, "rejected"),
+        };
+        List<JsonObject> events = [.. History(), Move(4, 30, "plan-review", "needs-human", stage: "plan_critic", outcome: "approve")];
 
-        var two = Eta([.. history, Move(2, 1, "ready", "in-dev")], [Issue(1, "in-dev")]);
-        var nine = Eta([.. history, Move(9, 1, "ready", "in-dev")], [Issue(1, "in-dev")]);
+        var eta = Eta(events, issues, deps: new() { [3] = [88], [4] = [3], [6] = [5], [9] = [11] }, unclaimed: [5]);
 
-        Assert.Equal(3.0, two.P50Hours);
-        Assert.Equal(0.0, nine.P50Hours);
+        Assert.Equal((3, "#5, #88"), (eta.Blocked, eta.BlockedBy));
+        Assert.Equal((2, 1, 1), (eta.TicketsCounted, eta.Unclaimed, eta.WaitingForYou));
+    }
+
+    [Fact]
+    public void The_whole_factory_names_the_product_of_what_holds_a_ticket()
+    {
+        var scope = new EtaScope(Shop, [new StatusIssue(88, "Decide", []), Issue(3, "planned")]) { Dependencies = new Dictionary<int, IReadOnlyList<int>> { [3] = [88] } };
+
+        Assert.Equal("shop#88", DeliveryEta.Whole(History(), [scope, new EtaScope(Blog, [])], Roomy, Now).BlockedBy);
+    }
+
+    [Fact]
+    public void Time_already_spent_comes_off_and_a_ticket_past_every_sample_is_not_done_now()
+    {
+        var two = Eta([.. History(), Move(2, 1, "ready", "in-dev")], [Issue(1, "in-dev")]);
+        var nine = Eta([.. History(), Move(9, 1, "ready", "in-dev")], [Issue(1, "in-dev")]);
+
+        Assert.Equal(5.0, two.P50Hours);
+        Assert.Equal(7.0, nine.P50Hours);
+    }
+
+    [Fact]
+    public void Only_the_samples_longer_than_the_time_already_spent_say_what_is_left()
+    {
+        // builds of 5, 7 and 9 h, 8 h in: only the 9 h one fits
+        Assert.Equal(1.0, Eta([.. Uneven(), Move(8, 1, "ready", "in-dev")], [Issue(1, "in-dev")]).P75Hours);
     }
 
     [Fact]
@@ -274,11 +302,19 @@ public sealed class DeliveryEtaTests
     }
 
     [Fact]
-    public void A_dependency_cycle_ends_and_its_tickets_wait_on_Daniel()
+    public void A_limit_blocked_for_longer_than_any_usage_window_is_no_note()
+    {
+        var reset = new JsonObject { ["ts"] = Now.AddHours(-1).ToString("o"), ["repo"] = Shop, ["limit_resets"] = new JsonObject { ["qwen"] = Now.AddDays(22).ToString("o") } };
+
+        Assert.Null(Eta([.. History(), reset], [Issue(1, "planned")]).LimitResetNote);
+    }
+
+    [Fact]
+    public void A_dependency_cycle_ends_and_is_named()
     {
         var eta = Eta(History(), [Issue(8, "planned"), Issue(9, "planned")], deps: new() { [8] = [9], [9] = [8] });
 
-        Assert.Equal((0, 2), (eta.TicketsCounted, eta.BlockedOnHuman));
+        Assert.Equal((0, 2, "#8, #9"), (eta.TicketsCounted, eta.Blocked, eta.BlockedBy));
     }
 
     [Fact]
