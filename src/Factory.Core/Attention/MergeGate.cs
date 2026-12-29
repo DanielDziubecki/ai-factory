@@ -594,24 +594,24 @@ public static class MergeGate
             return Human("Jev's answer wasn't the choice and the noul the gate asked for");
         }
 
-        if (brake > t.WeakensBrakeMax)
+        // each question holds on its own, and the reason names both when both do (ADR-182)
+        var weaker = brake > t.WeakensBrakeMax ? $"weaken a test or other safety gate (p={P(brake)}, above {P(t.WeakensBrakeMax)})" : null;
+        var look = attention.Choice == MergeVerdict.NeedsHuman ? $"Jev says Daniel should look (p(needs_human)={(pHuman is { } a ? P(a) : "none")})"
+            : pHuman is not (>= 0 and <= 1) || pHuman > t.NeedsHumanMax ? $"Jev isn't sure enough that Daniel needn't look (p(needs_human)={(pHuman is { } b ? P(b) : "none")}, above {P(t.NeedsHumanMax)})"
+            : null;
+        if (look is not null)
         {
-            return Human($"Jev thinks the change may weaken a test, check or other safety gate (p={P(brake)}, above {P(t.WeakensBrakeMax)})");
+            return Human(weaker is null ? look : $"{look}; it may also {weaker}");
         }
 
-        if (attention.Choice == MergeVerdict.NeedsHuman)
+        if (weaker is not null)
         {
-            return Human($"Jev says Daniel should look (p(needs_human)={(pHuman is { } a ? P(a) : "none")})");
-        }
-
-        if (pHuman is not { } pNh || pNh is < 0 or > 1 || pNh > t.NeedsHumanMax)
-        {
-            return Human($"Jev isn't sure enough that Daniel needn't look (p(needs_human)={(pHuman is { } b ? P(b) : "none")}, above {P(t.NeedsHumanMax)})");
+            return Human($"Jev thinks the change may {weaker}");
         }
 
         var label = attention.Choice!;
         return new(label,
-            $"Jev found nothing that needs Daniel ({label}, p(needs_human)={P(pNh)}, weakens a brake p={P(brake)})", Record(label));
+            $"Jev found nothing that needs Daniel ({label}, p(needs_human)={P(pHuman!.Value)}, weakens a brake p={P(brake)})", Record(label));
     }
 
     /// <summary>Asks Jev both questions about the state; null with the reason when Jev couldn't be asked, so nothing moves.</summary>
