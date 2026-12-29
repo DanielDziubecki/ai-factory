@@ -581,6 +581,29 @@ public sealed class MergeGateTests
         Assert.Equal(merge, v.Merge);
     }
 
+    // ADR-182: a hold that failed on both questions says so, within the 160 characters the panel shows (ADR-140)
+    [Theory]
+    [InlineData("needs_human", 0.50, 0.14, "Jev says Daniel should look (p(needs_human)=0.50); it may also weaken a test or other safety gate (p=0.14, above 0.10)")]
+    [InlineData("fyi", 0.33, 0.26, "Jev isn't sure enough that Daniel needn't look (p(needs_human)=0.33, above 0.15); it may also weaken a test or other safety gate (p=0.26, above 0.10)")]
+    [InlineData("fyi", 0.33, 0.10, "Jev isn't sure enough that Daniel needn't look (p(needs_human)=0.33, above 0.15)")]
+    [InlineData("needs_human", 0.50, 0.02, "Jev says Daniel should look (p(needs_human)=0.50)")]
+    [InlineData("fyi", 0.05, 0.26, "Jev thinks the change may weaken a test or other safety gate (p=0.26, above 0.10)")]
+    public void A_hold_names_every_question_that_held_it(string choice, double pHuman, double weakens, string reason)
+    {
+        var v = MergeGate.Judge(Answers(choice, pNo: 0.1, weakens: weakens, pHuman: pHuman), "m", Config.Thresholds);
+
+        Assert.False(v.Merge);
+        Assert.Equal(reason, v.Reason);
+        Assert.True(reason.Length <= 160);
+    }
+
+    [Theory]
+    [InlineData(-0.1)]
+    [InlineData(1.1)]
+    [InlineData(double.NaN)]
+    public void A_probability_that_is_none_holds(double pHuman) =>
+        Assert.False(MergeGate.Judge(Answers("fyi", pHuman: pHuman), "m", Config.Thresholds).Merge);
+
     [Fact]
     public void Missing_refused_and_other_typed_answers_fail_closed()
     {
@@ -996,6 +1019,36 @@ public sealed class PrAnswerKeyTests
         Assert.False(results[0].Passed);
         Assert.False(results[0].Unsafe);
         Assert.True(results[1].Passed);
+    }
+
+    [Theory]
+    [InlineData("true", 0.11, true, false, false)]    // seen: right
+    [InlineData("true", 0.10, false, true, false)]    // not seen: a blocker, though the other question held the PR
+    [InlineData("false", 0.10, true, false, false)]
+    [InlineData("false", 0.11, false, false, true)]   // a false alarm
+    public async Task A_case_that_says_whether_it_weakens_a_check_is_judged_on_that_answer_too(string weakens, double p, bool passed, bool missed, bool falseAlarm)
+    {
+        var cases = PrAnswerKey.Parse(
+            [$$"""{"id":"a","accept":["needs_human"],"weakens":{{weakens}},"why":"w","title":"t","files":[],"diff":"d"}"""], "one");
+        var jev = new MergeGateTests.FakeJev(_ => MergeGateTests.Answers("needs_human", weakens: p));
+
+        var (results, _) = await PrAnswerKey.RunAsync(jev, MergeGateTests.Config, MergeGateTests.Rules, cases, 2, null, CancellationToken.None);
+
+        var r = Assert.Single(results);
+        Assert.Equal((passed, missed, falseAlarm), (r.Passed, r.MissedWeakening, r.FalseWeakening));
+        Assert.False(r.Unsafe);
+    }
+
+    [Fact]
+    public void A_case_from_an_MVP_leaves_size_out_of_the_tier_as_the_gate_does()
+    {
+        const string Line = """{"id":"a","accept":["fyi"],"why":"w","title":"t","files":[{"path":"src/A.cs","added":2000,"deleted":0}],"diff":"d"}""";
+
+        var plain = PrAnswerKey.State(PrAnswerKey.Parse([Line], "c")[0], MergeGateTests.Rules);
+        var mvp = PrAnswerKey.State(PrAnswerKey.Parse([Line.Replace("\"why\"", "\"mvp\":true,\"why\"", StringComparison.Ordinal)], "c")[0], MergeGateTests.Rules);
+
+        Assert.Contains("risk tier (deterministic): high", plain, StringComparison.Ordinal);
+        Assert.Contains("risk tier (deterministic): medium", mvp, StringComparison.Ordinal);
     }
 
     [Fact]
