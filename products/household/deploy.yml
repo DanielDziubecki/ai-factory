@@ -1,0 +1,30 @@
+# How the factory deploys household after a merge (ADR-062, ADR-092). Read as data, never run; an
+# unknown key or a bad value stops every deploy. No secrets here: the Railway project token is in
+# ~/.config/factory/railway.env on the VPS (bash scripts/setup-railway.sh household).
+enabled: true
+
+railway:
+  # Its pre-deploy command applies the migrations. The postgres service is not deployed by the factory.
+  services: [app]
+
+environments:
+  # The only environment: the one the family uses. It is named staging here because that is the
+  # environment the factory deploys and smoke-tests; Railway calls it production. A failed build,
+  # migration or health check leaves the old version running; a failure after that is undone by hand
+  # (household's docs/SIGN_IN_AND_RAILWAY.md).
+  staging:
+    railway_environment: production
+    url: https://domownik.up.railway.app
+
+health:
+  path: /health
+  attempts: 10
+  interval_seconds: 15
+
+# Health and the redirect of an anonymous visitor to sign-in. It signs nobody in and reads no data.
+smoke:
+  command: [scripts/smoke.sh]
+
+timeouts_minutes:
+  deploy: 20
+  smoke: 5
