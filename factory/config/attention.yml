@@ -34,10 +34,15 @@ questions:
   pr:
     attention:
       type: choice
-      instructions: Does Daniel need to look at this pull request before it merges?
+      instructions: Does anything in this pull request's diff need Daniel's own decision before it merges?
       criteria:
-        needs_human: A person must review it, because it changes security, authentication, money, personal data, a check or other safety gate, the deployment, or something in it looks wrong or unexplained.
-        fyi: Worth a glance later, but safe to merge once the automated checks and review pass.
+        needs_human: >-
+          A person must review it, because it changes who may sign in or see whose data, sends or logs personal data somewhere
+          new, loses or overwrites stored data, moves money, weakens a check or other safety gate, changes the deployment,
+          or contains something its title and description don't explain.
+        fyi: >-
+          New or changed product behaviour, however large, that its description explains and that does none of those things:
+          safe to merge once the automated checks and review pass.
         no_attention: A routine change with nothing for a person to look at.
     weakens_brake:
       type: noul

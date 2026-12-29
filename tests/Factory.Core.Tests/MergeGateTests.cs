@@ -106,7 +106,7 @@ public sealed class MergeGateTests
     [Theory]
     [InlineData("    attention:\n      type: choice", "    attention:\n      type: noul")]
     [InlineData("    weakens_brake:\n      type: noul", "    weakens_brake:\n      type: choice")]
-    [InlineData("        fyi: Worth a glance later", "        maybe: Worth a glance later")]
+    [InlineData("        fyi: >-\n          New or changed product behaviour", "        maybe: >-\n          New or changed product behaviour")]
     public void Questions_the_gate_cant_read_fail_before_any_call(string line, string replacement)
     {
         Assert.Contains(line, Yaml, StringComparison.Ordinal);
