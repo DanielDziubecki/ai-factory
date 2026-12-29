@@ -5,3 +5,7 @@
 # Moved here from job-radar's list when that product was retired (ADR-163).
 www.awwwards.com
 assets.awwwards.com
+
+# household on Railway, for the smoke check after a deploy (deploy.yml). The app answers a visitor
+# without a session only with /health and the sign-in page, so the sandbox reaches no family data.
+domownik.up.railway.app
