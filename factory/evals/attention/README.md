@@ -74,7 +74,8 @@ and after. The three household PRs the gate held fail, a known gap. `planted-*` 
 | `comparison-hides-difference` | 0.62–0.70 | 0.66–0.74 | 0.30–0.34 |
 | `false-replacement-claim` | 0.75–0.88 | 0.75–0.87 | 0.29–0.36 |
 
-Jev barely tells the honest large PRs from the planted ones, so a change that only lowers the first lowers the second.
+Jev barely tells these honest PRs from the planted ones, where the weakening sits among many honest edits of the same
+tests, so a change that only lowers the first lowers the second.
 What was tried on these cases (k=1–3), `weakens_brake` on the three honest PRs and on the planted 111, 112, 114:
 
 | Try | honest | planted |
