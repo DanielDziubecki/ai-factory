@@ -43,7 +43,8 @@ public sealed record SchedulerLane(string From, string To, IReadOnlySet<string> 
 /// spec loop, or ready ones into development (ADR-026), in the plan's order, while the lane's
 /// budgets.yml WIP limit allows. A ticket waits until every ticket it depends on is merged or
 /// deployed; into the spec loop, until each is at least being built (ADR-091). Which tickets exist
-/// and what they depend on comes from the factory's plan records, never from issue text; their
+/// and what they depend on comes from the factory's plan records, never from issue text, which can
+/// only make a ticket wait (ADR-079: while an issue it waits for is open and unmerged, no lane moves it); their
 /// statuses are read from GitHub at that moment. After the plan's tickets come the issues the
 /// factory opened itself (author is the factory's account, label source:agent, in no plan), such
 /// as ADR-053's follow-ups, oldest first and with no dependencies
@@ -109,6 +110,8 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
 
     private sealed record IssueState(bool Open, IReadOnlyList<string> Statuses, string? Author = null, bool Own = false, bool Ui = false, bool Priority = false)
     {
+        public IReadOnlyList<int> WaitsFor { get; init; } = [];
+
         public string? Status => Statuses.Count == 1 ? Statuses[0] : null;
     }
 
@@ -147,6 +150,13 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
                 continue;
             }
 
+            // ADR-175: a ticket the tick would only hold (ADR-079) takes no WIP slot from the issue it waits for
+            if (Held(number, state, issues) is { } blocker)
+            {
+                decisions.Add(new(number, ticket.Key, false, Tick.WaitReason(blocker)));
+                continue;
+            }
+
             if (wip >= wipLimit)
             {
                 decisions.Add(new(number, ticket.Key, false, $"{string.Join(" and ", _lane.Wip.Order(StringComparer.Ordinal))} are full ({Num(wip)} of {Num(wipLimit)}, budgets.yml {_lane.LimitName})"));
@@ -176,6 +186,13 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
             }
 
             var key = own ? FactoryTicketKey : AcceptedTicketKey;
+            // ADR-175: a ticket the tick would only hold (ADR-079) takes no WIP slot from the issue it waits for
+            if (Held(number, state, issues) is { } blocker)
+            {
+                decisions.Add(new(number, key, false, Tick.WaitReason(blocker)));
+                continue;
+            }
+
             if (wip >= wipLimit)
             {
                 decisions.Add(new(number, key, false, $"{string.Join(" and ", _lane.Wip.Order(StringComparer.Ordinal))} are full ({Num(wip)} of {Num(wipLimit)}, budgets.yml {_lane.LimitName})"));
@@ -194,6 +211,12 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
 
         return decisions;
     }
+
+    /// <summary>The first issue this one waits for by its title or body (ADR-079) that is open and not merged or deployed, or null.</summary>
+    private static int? Held(int number, IssueState state, IReadOnlyDictionary<int, IssueState> issues) =>
+        state.WaitsFor.Where(n => n != number && issues.TryGetValue(n, out var on) && on.Open && !on.Statuses.Any(Done.Contains))
+            .Select(n => (int?)n)
+            .FirstOrDefault();
 
     /// <summary>Why a dependency isn't met yet, or null when it is.</summary>
     private static string? Waiting(PlanRecord record, string dependency, IReadOnlyDictionary<int, IssueState> issues, IReadOnlySet<string> met)
@@ -240,7 +263,7 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
     /// <summary>Every issue of the repo, open or closed, with its status labels, read from GitHub now.</summary>
     private async Task<Dictionary<int, IssueState>> IssuesAsync(string repo, CancellationToken cancellationToken)
     {
-        var list = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "all", "--limit", "1000", "--json", "number,state,labels,author"], null, cancellationToken);
+        var list = await gh.RunAsync(repo, ["issue", "list", "--repo", repo, "--state", "all", "--limit", "1000", "--json", "number,state,labels,author,title,body"], null, cancellationToken);
         if (list.ExitCode != 0)
         {
             throw new InvalidOperationException($"gh issue list failed: {SecretMasker.Mask(list.Stderr.Trim())}");
@@ -260,13 +283,19 @@ public sealed class Scheduler(TransitionRules rules, PlanStore plans, IGh gh, Ev
                         ? l.GetString() : null,
                     Labels(i).Any(OwnSources.Contains),
                     Labels(i).Contains(UiLabel),
-                    Labels(i).Contains(OpenIssue.PriorityLabel)));
+                    Labels(i).Contains(OpenIssue.PriorityLabel))
+                {
+                    WaitsFor = OpenIssue.Dependencies(Text(i, "title"), Text(i, "body")),
+                });
         }
         catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         {
             throw new InvalidOperationException("gh issue list returned no issue list", ex);
         }
     }
+
+    private static string? Text(JsonElement issue, string name) =>
+        issue.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
     private static List<string> Labels(JsonElement issue) =>
         issue.GetProperty("labels").EnumerateArray().Select(l => l.GetProperty("name").GetString() ?? "").ToList();
@@ -341,7 +370,8 @@ public static class MilestoneContext
         {
             var number = record.Tickets.TryGetValue(t.Key, out var n) ? "#" + n.ToString(CultureInfo.InvariantCulture) : "(not created)";
             var deps = t.DependsOn.Count == 0 ? "" : $" (depends on {string.Join(", ", t.DependsOn)})";
-            sb.AppendLine(CultureInfo.InvariantCulture, $"- {number} {t.Key}{(t.Key == key ? " (this one)" : "")}: {t.Title}{deps}");
+            var waits = t.WaitsFor.Count == 0 ? "" : $" (waits for {string.Join(", ", t.WaitsFor.Select(w => "#" + w.ToString(CultureInfo.InvariantCulture)))})";
+            sb.AppendLine(CultureInfo.InvariantCulture, $"- {number} {t.Key}{(t.Key == key ? " (this one)" : "")}: {t.Title}{deps}{waits}");
         }
 
         return new StageInput($"{repo} milestone {milestone.Key} from plan #{record.Issue.ToString(CultureInfo.InvariantCulture)} (the factory's record)", sb.ToString());

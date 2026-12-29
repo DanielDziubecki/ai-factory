@@ -58,6 +58,7 @@ public sealed partial record ProductRegistration(string Name, IReadOnlyList<stri
         + "machinery beyond its acceptance are `minor`. Only a plan that misses the milestone, breaks security or data, or plans two parallel tickets on the same schema (next line) is `changes`.\n"
         + "- Plan critic and spec critic: two tickets that can be built in parallel and touch the same database table, column, constraint or migration are `major`, "
         + "not `minor`: they collide at merge (ADR-157). The fix is a `depends_on` edge, or only one of the two making the schema change.\n"
+        + "- Plan critic: work that needs an issue outside the plan first, with no `waits_for` on its ticket, is `major` and `changes`, not `minor`: it would start too early (ADR-175).\n"
         + "- A review loop that runs out of rounds with no blocker goes to the merge gate like an approval; Daniel is not asked. One that "
         + "still finds a blocker goes back to the author once more (ADR-113), and only then to Daniel.";
 

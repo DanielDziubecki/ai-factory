@@ -79,6 +79,16 @@
                     "type": "string"
                   }
                 },
+                "waits_for": {
+                  "type": "array",
+                  "maxItems": 10,
+                  "items": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 999999999
+                  },
+                  "description": "Numbers of existing issues of this repository, outside this plan, that must be merged or closed before any work on the ticket starts (ADR-175). Leave it out when there are none."
+                },
                 "size": {
                   "type": "string",
                   "enum": [

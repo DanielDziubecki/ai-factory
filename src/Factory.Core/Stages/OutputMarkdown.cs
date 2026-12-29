@@ -192,7 +192,8 @@ public static class OutputMarkdown
             sb.AppendLine("| Ticket | Title | Type | Size | Depends on |").AppendLine("| --- | --- | --- | --- | --- |");
             foreach (var t in (m["tickets"] as JsonArray ?? []).OfType<JsonObject>())
             {
-                var deps = string.Join(", ", (t["depends_on"] as JsonArray ?? []).Select(d => d?.ToString()));
+                var deps = string.Join(", ", (t["depends_on"] as JsonArray ?? []).Select(d => d?.ToString())
+                    .Concat((t["waits_for"] as JsonArray ?? []).Select(w => "#" + w)));
                 sb.AppendLine(CultureInfo.InvariantCulture, $"| {S(t, "key")} | {Cell(S(t, "title"))} | {S(t, "type")} | {S(t, "size")} | {deps} |");
             }
 
