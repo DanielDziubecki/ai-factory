@@ -267,6 +267,35 @@ function decision(card, key) {
       row("Before", r.before), row("After", r.after), row("Undo", r.undo), row("Checked", card.proof), row("Changed lines", lines))) : null);
 }
 
+const deciding = new Set();   // waits whose button was pressed: they stay disabled across the updates until the wait goes
+
+/** The buttons that decide a wait here (ADR-174). Labels are model text or the factory's, only ever as text. */
+function decideButtons(w) {
+  const d = w.decision;
+  if (!d) return null;
+  const busy = deciding.has(d.wait);
+  return el("div", { class: "decide" },
+    d.question ? el("p", { class: "question" }, d.question) : null,
+    d.choices.map((c) => el("button", { type: "button", class: c.recommended ? "primary big" : "big", disabled: busy, onclick: () => decide(w, c) },
+      c.label, c.recommended && d.question ? el("span", { class: "rec" }, "recommended") : null)));
+}
+
+async function decide(w, choice) {
+  const wait = w.decision.wait;
+  // a tap on a phone is easy to make by accident, and a plan's tickets or a started stage are not undone by one
+  if (deciding.has(wait) || !confirm(`${w.product} #${w.issue}: ${w.title}\n\n${choice.label}?`)) return;
+  deciding.add(wait);
+  renderYou(view);
+  try {
+    const r = await post(`${pp(w.product)}/issues/${w.issue}/decide`, { wait, command: choice.command });
+    toast(r.to ? `applied: status:${r.from} → status:${r.to}` : `applied ${r.done}`);
+  } catch (err) {
+    deciding.delete(wait);
+    renderYou(view);
+    alert(err.message);
+  }
+}
+
 function renderYou(v) {
   const items = v.waits_for_you;
   $("you-count").textContent = String(items.length);
@@ -278,8 +307,10 @@ function renderYou(v) {
       el("div", { class: "title" }, el("span", { class: "kind" }, w.kind), tag(v, w.product), link(w.issue_url, `#${w.issue}`), " ", w.title),
       // the crux in two or three sentences, why it stopped and what you decide (ADR-052); text, never HTML
       w.card ? decision(w.card, `card:${w.product}#${w.issue}`) : w.summary ? el("p", { class: "brief" }, w.summary) : el("div", { class: "why" }, w.why),
-      typed ? el("div", { class: "hint" }, "Comment on the issue with one of:") : null,
-      el("div", { class: "do" }, commands(w.hint)),
+      decideButtons(w),
+      w.decision
+        ? fold(`commands:${w.product}#${w.issue}`, false, "sub", "Or comment on the issue", el("div", { class: "do" }, commands(w.hint)))
+        : [typed ? el("div", { class: "hint" }, "Comment on the issue with one of:") : null, el("div", { class: "do" }, commands(w.hint))],
       el("div", { class: "do" },
         talkButton(w.product, w.issue, w.title, "big"),
         link(w.issue_url, `Open issue #${w.issue} ↗`, "linkbtn"),

@@ -379,6 +379,12 @@ public static class UiCommand
                 var view = Dashboard.BuildAll(inputs) with { Friction = FrictionReport.Rows(events, _frictionRepo, now.AddDays(-7)) };
                 // ADR-080: the waits with the commands each takes, as the issue chat decides them, and their brief
                 var repos = _products.ToDictionary(p => p.Product.Name, p => p.Product.MainRepo, StringComparer.Ordinal);
+                // ADR-174: the waits a button can decide, from the same events and plan records
+                view = view with
+                {
+                    WaitsForYou = [.. view.WaitsForYou.Select(w => w.Kind is "plan" or "escalation" && repos.TryGetValue(w.Product, out var repo)
+                        ? w with { Decision = WaitDecision.Of(_rules, events, repo, w.Issue, _plans.Load(repo, w.Issue)) } : w)],
+                };
                 _inbox = Factory.Core.Chat.InboxWaits.From(view.WaitsForYou, repos,
                     (repo, issue, kind) => Factory.Core.Chat.InboxWaits.Allowed(_rules, kind, EventReader.OriginOf(events, repo, issue), _plans.Load(repo, issue)));
                 return _last = view with { Brief = Brief?.Invoke(_inbox) };
