@@ -6,6 +6,8 @@
   "additionalProperties": false,
   "required": [
     "title",
+    "about",
+    "behavior",
     "summary",
     "tests",
     "injection_suspected"
@@ -16,6 +18,41 @@
       "minLength": 1,
       "maxLength": 72,
       "description": "The PR title: what the change does, imperative"
+    },
+    "about": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "description": "The first lines of the PR (ADR-172): 2-3 short sentences on what this is and what it is for, for someone who knows the product but not the code. No file, class or tool names, no markdown"
+    },
+    "behavior": {
+      "type": "array",
+      "maxItems": 12,
+      "description": "Every way the app behaves differently after this change, as its user sees it, the most important first. Empty when nothing a user can notice changes",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "change",
+          "text"
+        ],
+        "properties": {
+          "change": {
+            "enum": [
+              "new",
+              "changed",
+              "removed"
+            ],
+            "description": "new: the app couldn't do it; changed: it did it differently; removed: it no longer does it"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "One behavior in one plain sentence; for changed, what it was and what it is. No markdown"
+          }
+        }
+      }
     },
     "summary": {
       "type": "string",
@@ -42,6 +79,95 @@
             "type": "string",
             "maxLength": 300,
             "description": "The test's file and name"
+          }
+        }
+      }
+    },
+    "diagram": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "steps",
+        "arrows"
+      ],
+      "description": "How the changed part works after this change, for a human who hasn't read the code: the factory draws it at the top of the PR (ADR-172). Leave it out when the change moves no step",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "label",
+              "change"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 20,
+                "description": "A short name the arrows use"
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 80,
+                "description": "What the user or the system does here, in plain words"
+              },
+              "kind": {
+                "enum": [
+                  "user",
+                  "system",
+                  "data"
+                ],
+                "description": "user: a person does it; data: something is stored; system, the default: anything else"
+              },
+              "change": {
+                "enum": [
+                  "same",
+                  "new",
+                  "changed",
+                  "removed"
+                ]
+              }
+            }
+          }
+        },
+        "arrows": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "from",
+              "to"
+            ],
+            "properties": {
+              "from": {
+                "type": "string",
+                "maxLength": 20
+              },
+              "to": {
+                "type": "string",
+                "maxLength": 20
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 40,
+                "description": "The condition or the data, when it isn't obvious"
+              },
+              "change": {
+                "enum": [
+                  "same",
+                  "new",
+                  "changed",
+                  "removed"
+                ]
+              }
+            }
           }
         }
       }
