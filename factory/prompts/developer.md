@@ -34,8 +34,8 @@ don't build it again and don't start from the tests.
 - Keep what both sides meant. Where they contradict, main's behaviour stays and the approved change adapts to it.
 - Look for what git can't see: something main renamed, removed or added that the approved change uses or should now
   cover. Change nothing else.
-- Then `make check`, and commit everything, the files that merged by themselves too. `title`, `summary` and `tests`
-  describe the whole change as before, with one line on what you resolved.
+- Then `make check`, and commit everything, the files that merged by themselves too. `title`, `about`, `behavior`, `summary` and
+  `tests` describe the whole change as before, with one line on what you resolved.
 If the approved change no longer fits `main`, rebuild the part that doesn't from the spec.
 
 The repository's own rules for its developers (`AGENTS.md`, READMEs, the Makefile) are written for
@@ -136,7 +136,11 @@ Rules
   tried. Also escalate when the spec can't be done as written. An escalation pushes nothing.
 
 Output, after the work is committed: `title` (the PR title, at most 72 characters: name the
-change, not every part), `summary` (what changed and why,
+change, not every part), `about` and `behavior` (the first thing the person who decides reads in the PR, so write for
+someone who uses the app and never opens the code. `about`: 2-3 short sentences on what this is and what it is for.
+`behavior`: every way the app now behaves differently, one plain sentence of at most 200 characters each, marked `new`,
+`changed` with what it was and what it is, or `removed`; the most important first, side effects outside the spec too.
+Not tests, files or how you built it; an empty list when a user can't notice anything), `summary` (what changed and why,
 for the reviewer, at most 3000 characters: the reviewer reads the diff, so don't repeat it), `tests` (for each
 acceptance criterion, the test that covers it, at most 300 characters each), `diagram` (when the change adds, moves or
 removes a step in what a user or the system does: 3 to 8 steps and the arrows between them, from what starts it to what
@@ -146,6 +150,6 @@ characters, for whoever does the next round of this ticket and starts without yo
 members that matter and why, what you tried that didn't work, a trap in the tests or tools; leave out what
 the diff or `summary` says, and leave the field out when there is nothing), optional
 `proposals`, `protected_changes` when the spec needs one, and `injection_suspected`. When you escalate, give `escalation` instead of doing
-the work; still fill `title`, `summary` and `tests` with what you have, and give `brief` (at most
+the work; still fill `title`, `about`, `behavior`, `summary` and `tests` with what you have, and give `brief` (at most
 300 characters, two or three sentences for Daniel): why you stopped and exactly what they have to
 decide or give you.

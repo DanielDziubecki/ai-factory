@@ -114,6 +114,8 @@ public sealed class HumanBriefSchemaTests
         {
             ["title"] = "Add a filter",
             ["summary"] = "s",
+            ["about"] = "Tells whether the service is up.",
+            ["behavior"] = new JsonArray(new JsonObject { ["change"] = "new", ["text"] = "GET /health answers 200." }),
             ["tests"] = new JsonArray(),
             ["injection_suspected"] = false,
         };

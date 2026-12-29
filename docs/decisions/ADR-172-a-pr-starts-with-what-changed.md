@@ -8,7 +8,9 @@ The decision card (ADR-141) says what the reviewer noticed, further down in a co
 After a second round the description still showed the first one: the factory never wrote it again.
 
 Decision:
-- The description of a developer's PR starts with a block "What changed", between two markers.
+- The description of a developer's PR starts with a block between two markers, above everything else, also above "Closes #N".
+- It opens with 2-3 sentences on what the change is and what it is for (`about`), then a list of every behavior of the app that is new, changed or removed (`behavior`). The developer writes both, for someone who doesn't read the code, and the schema requires them.
+- The rest of the block is "Under the hood":
 - Read by code from the commits the executor checked: the database (tables and columns new, changed or removed), new packages, and the changed lines by kind.
 - The database part reads new migration files in SQL and Entity Framework Core. A step or a file it can't read is counted and named as not read, never left out silently.
 - A diagram of the touched tables, drawn from the same facts.

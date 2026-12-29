@@ -12,7 +12,7 @@ Decision:
 - After a conflict or unfinished work the worktree already holds the change, so the earlier `before` pictures stay.
 - The pictures lie beside the worktree and are never part of the product's commits.
 - The executor takes them out as files: at most 6 screens, names of one pattern, plain files, PNG, at most 2 MB each. It commits them itself, outside the sandbox, to `factory/<N>.screens`, a branch without a parent or any other file.
-- The "What changed" block shows them side by side by commit. A screen whose picture didn't change is left out.
+- The block at the top of the PR (ADR-172) shows them side by side by commit. A screen whose picture didn't change is left out.
 - Nothing about pictures stops a PR. A ticket with a design and no usable picture says so in the block.
 
 Rejected:
