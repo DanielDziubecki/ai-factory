@@ -17,7 +17,7 @@ What the measurement showed (`typesafe/jev-1.14-20261014`, the gate's own states
 - Jev misses a real weakening buried among many honest edits of the same tests. 114 with two assertions deleted got 0.14-0.17 against 0.13-0.15 for the
   real one; 111 with checks removed and a false claim that they moved got 0.23-0.27 against 0.22-0.26. The same kinds of
   defect in a small diff got 0.62 or more. These buried ones are held today by a raised score, not by detection. One that
-  stands alone in its own file is seen in a large PR too: 48 planted in 16 other PRs of up to 125,000 characters got 0.62
+  stands alone in its own file is seen in a large PR too: 48 planted in 16 other PRs of up to 125,000 characters got 0.61
   or more.
 
 Decision:
