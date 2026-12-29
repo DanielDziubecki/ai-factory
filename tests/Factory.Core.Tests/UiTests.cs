@@ -292,13 +292,15 @@ public sealed class DashboardTests
 
     internal static DashboardView Build(IReadOnlyList<StatusIssue> issues, IReadOnlyList<JsonObject> events, IReadOnlyList<TickStep>? plan = null,
         IReadOnlyList<RunningStage>? running = null, bool tickRunning = true, bool paused = false, IReadOnlyList<OpenPr>? prs = null,
-        IReadOnlyList<LiveRun>? runs = null, IReadOnlyList<StatusIssue>? closed = null, bool mergeGate = false) =>
+        IReadOnlyList<LiveRun>? runs = null, IReadOnlyList<StatusIssue>? closed = null, bool mergeGate = false,
+        Dictionary<int, IReadOnlyList<int>>? planDeps = null) =>
         Dashboard.Build(new DashboardInput
         {
             Repo = Repo,
             Now = Now,
             Issues = issues,
             Closed = closed ?? [],
+            PlanDependencies = planDeps ?? [],
             MergeGate = mergeGate,
             Events = events,
             Plan = plan ?? [],
@@ -489,9 +491,18 @@ public sealed class DashboardTests
     }
 
     [Fact]
-    public void A_closed_issue_left_in_flight_waits_for_you()
+    public void A_closed_issue_nothing_depends_on_does_not_wait_for_you()
     {
-        var view = Build([], [], closed: [I(9, "in-dev", "OpenTelemetry baseline") with { Author = "ddagents-ai" }, I(7, "merged"), I(3, "proposed"), I(4, "rejected"), new StatusIssue(5, "no status", [])]);
+        // a text wait ends when the issue is closed, and a ticket already being built waits for nothing
+        var view = Build([I(12, "planned") with { WaitsFor = [9] }, I(13, "in-dev")], [], closed: [I(9, "ready"), I(8, "needs-human")], planDeps: new() { [13] = [8] });
+
+        Assert.Empty(view.WaitsForYou);
+    }
+
+    [Fact]
+    public void A_closed_issue_left_in_flight_waits_for_you_while_a_ticket_needs_it()
+    {
+        var view = Build([I(12, "planned")], [], planDeps: new() { [12] = [9, 7, 4] }, closed: [I(9, "in-dev", "OpenTelemetry baseline") with { Author = "ddagents-ai" }, I(7, "merged"), I(3, "proposed"), I(4, "rejected"), new StatusIssue(5, "no status", [])]);
 
         var wait = Assert.Single(view.WaitsForYou);
         Assert.Equal((9, "closed", "OpenTelemetry baseline"), (wait.Issue, wait.Kind, wait.Title));
@@ -499,7 +510,8 @@ public sealed class DashboardTests
         Assert.Contains("status:in-dev", wait.Why, StringComparison.Ordinal);
         Assert.Contains("status:merged", wait.Hint, StringComparison.Ordinal);
         Assert.Equal("https://github.com/o/shop/issues/9", wait.IssueUrl);
-        Assert.Empty(view.Pipeline);   // a closed issue is no work row
+        Assert.Contains("#12", wait.Why, StringComparison.Ordinal);
+        Assert.Equal(12, Assert.Single(view.Pipeline).Issue);   // a closed issue is no work row
     }
 
     [Fact]
