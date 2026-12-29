@@ -495,6 +495,8 @@ public sealed class DevelopmentTests : IDisposable
     private static JsonObject Output() => new()
     {
         ["title"] = "Add the health endpoint",
+        ["about"] = "Tells whether the service is up.",
+        ["behavior"] = new JsonArray(new JsonObject { ["change"] = "new", ["text"] = "GET /health answers 200." }),
         ["summary"] = "Adds GET /health.",
         ["tests"] = new JsonArray(new JsonObject { ["criterion"] = "AC2", ["test"] = "tests/Api.Tests/HealthTests.cs | Answers_200" }),
         ["proposals"] = new JsonArray("Add a readiness probe"),
@@ -521,7 +523,8 @@ public sealed class DevelopmentTests : IDisposable
         Assert.Contains(git.Calls, c => c.Args.Contains("push"));
         var create = gh.Calls.Single(c => c.Args[1] == "create");
         Assert.Equal(["--base", "main", "--head", "factory/7-m1-t1-walking-skeleton", "--title", "Add the health endpoint"], create.Args.Skip(4).Take(6));
-        Assert.StartsWith("Closes #7", create.Stdin, StringComparison.Ordinal);
+        Assert.StartsWith(ChangeOverview.Start, create.Stdin, StringComparison.Ordinal);
+        Assert.Contains("\nCloses #7", create.Stdin, StringComparison.Ordinal);
         Assert.Contains(@"tests/Api.Tests/HealthTests.cs \| Answers_200", create.Stdin, StringComparison.Ordinal);   // a | can't break the table
         Assert.Contains("Add a readiness probe", create.Stdin, StringComparison.Ordinal);
         Assert.Contains(gh.Calls, c => c.Args[1] == "edit" && c.Args.Contains("status:in-review"));
@@ -579,7 +582,15 @@ public sealed class DevelopmentTests : IDisposable
         await Run(box, git, gh).FinishAsync(Request, new StageResult(StageOutcome.Done, output, 1, null, null, null), "in-dev", post: true, CancellationToken.None);
 
         var body = gh.Calls.Single(c => c.Args[1] == "create").Stdin!;
-        Assert.True(body.IndexOf("## What changed", StringComparison.Ordinal) < body.IndexOf("## Summary", StringComparison.Ordinal));
+        // what it is for, what the app does differently, and only then the technical part
+        var at = 0;
+        foreach (var part in new[] { "Tells whether the service is up.", "🟩 **New:** GET /health answers 200.", "## Under the hood", "Closes #7", "## Technical summary", "## Tests per", "## Checked by" })
+        {
+            var next = body.IndexOf(part, at, StringComparison.Ordinal);
+            Assert.True(next >= 0, part);
+            at = next;
+        }
+
         Assert.Contains("`payments`: new `paid`", body, StringComparison.Ordinal);
         Assert.Contains("new: `Npgsql`", body, StringComparison.Ordinal);
         Assert.Contains("Sees payments", body, StringComparison.Ordinal);

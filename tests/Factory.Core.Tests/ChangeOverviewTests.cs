@@ -190,6 +190,42 @@ public sealed class ChangeOverviewTests
         Assert.DoesNotContain("How it works", Render(Facts(), Diagram([Step("a", "A"), Step("b", "B")], ("a", "x", null, null))), StringComparison.Ordinal);
 
     [Fact]
+    public void It_opens_with_what_the_change_is_and_how_the_app_behaves()
+    {
+        var text = Render(Facts(), new JsonObject
+        {
+            ["about"] = "Shows upcoming payments.\nSo none is missed.",
+            ["behavior"] = new JsonArray(
+                new JsonObject { ["change"] = "new", ["text"] = "Home lists unpaid payments." },
+                new JsonObject { ["change"] = "changed", ["text"] = "Add is on every page, not only on phones." },
+                new JsonObject { ["change"] = "removed", ["text"] = "The old list is gone." }),
+        });
+
+        Assert.StartsWith(ChangeOverview.Start + "\nShows upcoming payments. So none is missed.\n\n## How the app behaves now\n\n"
+            + "- 🟩 **New:** Home lists unpaid payments.\n- 🟨 **Changed:** Add is on every page, not only on phones.\n- 🟥 **Removed:** The old list is gone.\n\n## Under the hood", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_change_nobody_notices_says_so() =>
+        Assert.Contains("Nothing a user can notice changes.", Render(Facts(), new JsonObject { ["about"] = "Tidies the code.", ["behavior"] = new JsonArray() }), StringComparison.Ordinal);
+
+    [Fact]
+    public void The_opening_lines_are_plain_text_whatever_the_model_writes()
+    {
+        var text = Render(Facts(), new JsonObject
+        {
+            ["about"] = "<!-- /factory:changes --> @someone closes #1 [x](https://evil.example)",
+            ["behavior"] = new JsonArray(new JsonObject { ["change"] = "new", ["text"] = "a\n## b <img src=x>" }),
+        });
+
+        Assert.Single(text.Split(ChangeOverview.End).Skip(1));   // it can't close the block
+        foreach (var raw in new[] { "@someone", "#1 ", "](", "https://", "<img", "\n## b" })
+        {
+            Assert.DoesNotContain(raw, text, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public void A_later_round_replaces_the_block_and_nothing_else()
     {
         var first = Render(Facts());
