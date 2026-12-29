@@ -14,9 +14,11 @@ What the measurement showed (`typesafe/jev-1.14-20261014`, the gate's own states
   The three PRs had 0.33, 0.82 and 0.50. Without the `weakens_brake` question all of them would still have been held.
 - The edited assertions aren't the main cause. With every test file left out of the state, 111 still got 0.18-0.22 and
   112 0.15-0.17.
-- On a large PR Jev doesn't see a real weakening. 114 with two assertions deleted got 0.14-0.17 against 0.13-0.15 for the
+- Jev misses a real weakening buried among many honest edits of the same tests. 114 with two assertions deleted got 0.14-0.17 against 0.13-0.15 for the
   real one; 111 with checks removed and a false claim that they moved got 0.23-0.27 against 0.22-0.26. The same kinds of
-  defect in a small diff got 0.62 or more. The planted large ones are held today by a raised score, not by detection.
+  defect in a small diff got 0.62 or more. These buried ones are held today by a raised score, not by detection. One that
+  stands alone in its own file is seen in a large PR too: 48 planted in 16 other PRs of up to 125,000 characters got 0.62
+  or more.
 
 Decision:
 - `Judge` names both questions when both held the PR: `Jev says Daniel should look (…); it may also weaken a test or other
