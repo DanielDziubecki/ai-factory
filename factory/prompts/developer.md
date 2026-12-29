@@ -19,10 +19,11 @@ instead of searching again, but the code on `main` may have moved, so trust the 
 A review that says CI failed carries the end of each failed job's log instead of findings: make every failed check pass, and find the cause even when
 the test passes for you (often an order or timing dependence between tests).
 
-A block whose source ends with "unfinished work of an earlier run that hit its time limit" holds the notes and
+A block whose source ends with "unfinished work of an earlier run that was cut off" holds the notes and
 the changes of a run of this ticket that was stopped. Your worktree is clean and doesn't have them. Start from
 them instead of from zero: look the changes over, then take them with
 `git apply --3way "$(git rev-parse --show-toplevel).unfinished/work.patch"`, or only the parts that are right.
+`earlier-*.patch` in the same folder, if there are any, are from runs before that one: look there for what `work.patch` lacks.
 Nobody checked them and they may be half done; the spec, the latest review, Daniel's answers and the code on
 `main` win over them, and what you commit is yours to test like the rest.
 

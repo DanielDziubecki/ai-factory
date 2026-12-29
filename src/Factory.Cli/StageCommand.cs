@@ -254,8 +254,15 @@ public static class StageCommand
             return 1;
         }
 
-        // ADR-149: what an earlier run left when it hit its time limit, read by the gate below like any untrusted input
+        // ADR-178: a run cut off without a word (the VPS went down, the stage crashed) left its work in the worktree, which
+        // this stage is about to clear
         var unfinished = new UnfinishedWork(new IncusSandbox());
+        if ((develops || readsMain) && await unfinished.RescueAsync(product.Sandbox, Workspace.For(product, issue, issueTitle), cancellationToken) is { } rescued)
+        {
+            Console.Error.WriteLine(rescued);
+        }
+
+        // ADR-149: what a run that was cut off left, read by the gate below like any untrusted input
         var resumes = false;
         if (develops && await unfinished.InputAsync(product.Sandbox, Workspace.For(product, issue, issueTitle), cancellationToken) is { } left)
         {
@@ -379,6 +386,11 @@ public static class StageCommand
             Console.Error.WriteLine($"worktree: {work.Worktree} at main {mainSha[..12]}, read-only");
         }
 
+        if (develops && await unfinished.BeginAsync(product.Sandbox, work!, startSha ?? baseSha!, cancellationToken) is { } unmarked)
+        {
+            Console.Error.WriteLine(unmarked);
+        }
+
         using var tracing = Telemetry.Start(Console.Error);
         var result = await new StageRunner(paths, models, budgets, schemas, runner, events, runFiles: new RunFiles(FactoryState.RunsPath()))
             .RunAsync(request, cancellationToken);
@@ -386,13 +398,14 @@ public static class StageCommand
 
         Console.Error.WriteLine(result.Summary(role, product.Name));
         Console.Error.WriteLine($"event: {events.Path}" + (result.TraceId is null ? "" : $", trace {result.TraceId}"));
-        if (develops && result.TimedOut)
+        // ADR-178: whatever stopped it (the time limit, the provider, a broken answer), its work goes to the next run
+        if (develops && result.Output is null && await unfinished.RescueAsync(product.Sandbox, work!, cancellationToken) is { } kept)
         {
-            Console.Error.WriteLine(await unfinished.SaveAsync(product.Sandbox, work!, startSha ?? baseSha!, cancellationToken));
+            Console.Error.WriteLine(kept);
         }
-        else if (develops && result.Outcome == StageOutcome.Done && o.ContainsKey("post"))
+        else if (develops && result.Outcome == StageOutcome.Escalate)
         {
-            await unfinished.DiscardAsync(product.Sandbox, work!, cancellationToken);
+            await unfinished.EndAsync(product.Sandbox, work!, cancellationToken);
         }
 
         if (result.Output is null)
@@ -438,7 +451,15 @@ public static class StageCommand
         {
             var mergeGate = AttentionConfig.Load(Path.Combine(paths.Config, "attention.yml")).AutoMerge.EnabledFor(product.Name);
             var development = new DevelopmentRun(TransitionRules.Load(paths), issueStage!, gh!, tokens!, workspace, work!, baseSha!, budgets.Timeout("check"), startSha, mergeGate, carried, camera);
-            return await FinishDevelopmentAsync(development, request, result, status!, o.ContainsKey("post"), notifier, model, cancellationToken);
+            var code = await FinishDevelopmentAsync(development, request, result, status!, o.ContainsKey("post"), notifier, model, cancellationToken);
+            // only now: a sandbox that stops during the checks throws above, and the finished commits are still to be saved (ADR-178)
+            await unfinished.EndAsync(product.Sandbox, work!, cancellationToken);
+            if (o.ContainsKey("post"))
+            {
+                await unfinished.DiscardAsync(product.Sandbox, work!, cancellationToken);
+            }
+
+            return code;
         }
 
         if (pr is not null)

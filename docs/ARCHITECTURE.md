@@ -202,8 +202,9 @@ Cap: `budgets.yml: proposals_per_day`.
   it from accounts with write access: the critic's verdict, the developer's own comments, the
   latest review and the `/answer`, `/pick` and `/approve` commands (ADR-031). No spec stops the
   run before the gate.
-* A run stopped at `timeouts_minutes.develop` leaves its changes and notes in `~/work/<repo>-<N>.unfinished/`
-  in the sandbox. The next run starts clean from `main` and gets them as an untrusted input the gate reads (ADR-149).
+* A run that was cut off (the time limit, the provider, a crash, a restart of the VPS) leaves its changes and notes in
+  `~/work/<repo>-<N>.unfinished/` in the sandbox, saved at its end or before the next stage clears the worktree. The next run
+  starts clean from `main` and gets them as an untrusted input the gate reads (ADR-149, ADR-178).
 * A run after a conflict with `main` starts with the approved PR merged into its worktree, uncommitted, and only resolves
   the conflicts; if the merge can't be made it builds from `main` (ADR-166). So does the run after an `/answer` to a PR the
   gate gave to Daniel over a conflict (ADR-170).
