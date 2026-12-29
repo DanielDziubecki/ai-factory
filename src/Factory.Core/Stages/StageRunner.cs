@@ -26,9 +26,6 @@ public sealed record StageResult(StageOutcome Outcome, JsonObject? Output, int A
     /// <summary>The author's provider judged the work, on the role's other model for it (ADR-137): the approval counts.</summary>
     public bool OnAuthorModel { get; init; }
 
-    /// <summary>The run was stopped at its time limit (budgets.yml timeouts_minutes).</summary>
-    public bool TimedOut { get; init; }
-
     public bool InjectionSuspected => Output?["injection_suspected"]?.GetValue<bool>() == true;
 
     /// <summary>The one-line summary for the terminal; Pi's model and tokens only when Pi ran.</summary>
@@ -178,9 +175,8 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
             {
                 record = record.Using(PiOutput.UsageOf(result.Stdout));
                 generation?.SetStatus(ActivityStatusCode.Error, "timeout");
-                var stopped = Finish(request, record, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId,
+                return Finish(request, record, provider, model, attempt, pi, StageOutcome.NeedsHuman, null, stage, traceId,
                     $"{TimedOutError}{timeout.TotalMinutes} min (budgets.yml timeouts_minutes.{role.Budget})");
-                return stopped with { TimedOut = true };
             }
 
             if (result.ExitCode != 0)
