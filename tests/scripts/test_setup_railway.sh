@@ -22,6 +22,15 @@ refuses "a product name with a slash is refused" sr valid_product ../etc
 t_token_key() { [ "$(sr token_key job-radar staging)" = "RAILWAY_TOKEN_JOB_RADAR_STAGING" ]; }
 check "the key names the product and the environment as the factory reads it" t_token_key
 
+t_environments() {
+    local f="$TMP/railway-deploy.yml"
+    printf 'environments:\n  staging:\n    railway_environment: production\n' > "$f"
+    [ "$(sr deploy_environments "$f")" = "staging" ] || return 1
+    printf '  production:\n    railway_environment: live\n' >> "$f"
+    [ "$(sr deploy_environments "$f" | tr '\n' ' ')" = "staging production " ]
+}
+check "a product without a production block is asked for one token" t_environments
+
 t_append_private() {
     local f="$TMP/railway/railway.env"
     printf 'RAILWAY_TOKEN_A_STAGING=%s\n' "$FAKE_TOKEN" | sr append_private "$f"

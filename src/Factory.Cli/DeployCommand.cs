@@ -82,7 +82,7 @@ public static class DeployCommand
 
         var tokens = FactoryState.GitHub()
             ?? throw new InvalidOperationException($"the deploy needs the factory's GitHub token in {FactoryState.GitHubEnvPath()} (bash scripts/setup-github.sh)");
-        var railwayTokens = RailwayTokens.Load(FactoryState.RailwayEnvPath(), product.Name);
+        var railwayTokens = RailwayTokens.Load(FactoryState.RailwayEnvPath(), product.Name, config.Production is not null);
         if (railwayTokens is null && apply)
         {
             throw new InvalidOperationException($"no Railway tokens in {FactoryState.RailwayEnvPath()} (bash scripts/setup-railway.sh {product.Name})");
@@ -105,7 +105,7 @@ public static class DeployCommand
     {
         var config = DeployConfig.Load(paths, product.Name)
             ?? throw new InvalidOperationException($"products/{product.Name}/{DeployConfig.FileName} doesn't exist");
-        var tokens = RailwayTokens.Load(FactoryState.RailwayEnvPath(), product.Name)
+        var tokens = RailwayTokens.Load(FactoryState.RailwayEnvPath(), product.Name, config.Production is not null)
             ?? throw new InvalidOperationException($"no {FactoryState.RailwayEnvPath()} (bash scripts/setup-railway.sh {product.Name})");
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
         var railway = new RailwayClient(http, tokens);

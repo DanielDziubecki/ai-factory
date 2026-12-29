@@ -85,8 +85,11 @@ public sealed partial class RailwayTokens
     public static string Key(string product, string environmentKey) =>
         $"RAILWAY_TOKEN_{product.ToUpperInvariant().Replace('-', '_')}_{environmentKey.ToUpperInvariant()}";
 
-    /// <summary>The product's two tokens, or null when the file doesn't exist; a file without them throws.</summary>
-    public static RailwayTokens? Load(string path, string product)
+    /// <summary>
+    /// A token for each environment deploy.yml has (production is optional, ADR-092), or null when the
+    /// file doesn't exist; a file without one of them throws.
+    /// </summary>
+    public static RailwayTokens? Load(string path, string product, bool hasProduction)
     {
         var values = SecretFile.Read(path);
         if (values is null)
@@ -95,7 +98,7 @@ public sealed partial class RailwayTokens
         }
 
         var tokens = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var env in new[] { "staging", "production" })
+        foreach (var env in hasProduction ? new[] { "staging", "production" } : ["staging"])
         {
             var key = Key(product, env);
             if (!values.TryGetValue(key, out var token) || !TokenShape().IsMatch(token))
@@ -107,7 +110,7 @@ public sealed partial class RailwayTokens
             tokens[env] = token;
         }
 
-        if (tokens["staging"] == tokens["production"])
+        if (hasProduction && tokens["staging"] == tokens["production"])
         {
             throw new InvalidOperationException($"{path}: staging and production need their own project tokens");
         }
