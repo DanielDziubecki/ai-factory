@@ -357,6 +357,7 @@ public static class UiCommand
                         Unclaimed = Scheduler.Unclaimed(repo, p.Issues, _plans.All(repo), events, factoryLogin),
                         // ADR-159: the ETA's dependencies are the same plan and text waits, read above: no new read
                         Dependencies = open.GroupBy(i => i.Number).ToDictionary(g => g.Key, g => (IReadOnlyList<int>)[.. g.SelectMany(i => i.PlanDependsOn.Concat(i.WaitsFor)).Distinct()]),
+                        PlanDependencies = open.GroupBy(i => i.Number).ToDictionary(g => g.Key, g => g.First().PlanDependsOn),
                         Prs = p.Prs,
                         Closed = p.Closed,
                         Events = events,
