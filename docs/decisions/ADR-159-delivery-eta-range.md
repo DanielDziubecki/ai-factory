@@ -1,6 +1,6 @@
 # ADR-159 A deterministic delivery ETA range for the open tickets
 
-Status: accepted (2026-12-23)
+Status: accepted (2026-12-23), amended by [ADR-180](ADR-180-time-left-is-wall-clock.md): wall-clock samples, drawn rounds, and what is counted
 
 Context: the panel showed backlog progress (ADR-111) and what a merged ticket took (ADR-114), but not how long the
 open tickets will take. Daniel had to combine statuses, budgets.yml's `wip_refining`, `wip_in_dev` and
