@@ -51,6 +51,8 @@ public sealed class SchedulerTests : IDisposable
         public HashSet<int> Human { get; init; } = [];
         /// <summary>Issues that carry priority:high (ADR-123).</summary>
         public HashSet<int> Priority { get; init; } = [];
+        /// <summary>Issue bodies, for their "Waits for: #N" lines (ADR-079).</summary>
+        public Dictionary<int, string> Bodies { get; init; } = [];
         public int FailEditOf { get; init; }
 
         public Task<AgentResult> RunAsync(string repo, IReadOnlyList<string> args, string? stdin, CancellationToken cancellationToken)
@@ -68,6 +70,8 @@ public sealed class SchedulerTests : IDisposable
                         ["number"] = number,
                         ["state"] = p.Length > 2 ? "CLOSED" : "OPEN",
                         ["labels"] = labels,
+                        ["title"] = "A ticket",
+                        ["body"] = Bodies.GetValueOrDefault(number, ""),
                     };
                     if (Priority.Contains(number))
                     {
@@ -118,6 +122,43 @@ public sealed class SchedulerTests : IDisposable
 
         Assert.Equal([(101, true), (100, false)], d.Select(x => (x.Issue, x.Picked)));
         Assert.Equal(["101"], gh.Edits.Select(e => e[2]));
+    }
+
+    [Theory]
+    [InlineData("planned", "7:in-dev", false)]        // a spec doesn't run ahead of an issue outside the plan
+    [InlineData("planned", "7:planned", false)]
+    [InlineData("ready", "7:in-review", false)]
+    [InlineData("planned", "7:merged", true)]
+    [InlineData("ready", "7:in-dev:closed", true)]
+    [InlineData("ready", "100:ready", true)]          // its own number never holds it
+    public async Task A_ticket_that_waits_for_an_issue_outside_its_plan_takes_no_slot(string from, string other, bool picked)
+    {
+        Approved(skip: ["M1-T2", "M1-T3"]);
+        var number = other.Split(':')[0];
+        var gh = new Gh([.. new[] { $"100:{from}", other }.Distinct()]) { Bodies = { [100] = $"Text.\r\n\r\nWaits for: #{number}\r\n" } };
+
+        var d = Assert.Single(await Run(gh, lane: from == "ready" ? SchedulerLane.Development : SchedulerLane.Spec));
+
+        Assert.Equal(picked, d.Picked);
+        Assert.Equal(picked ? 1 : 0, gh.Edits.Count);
+        if (!picked)
+        {
+            Assert.Equal("it waits for #7 to merge or close", d.Reason);
+        }
+    }
+
+    [Fact]
+    public async Task A_waiting_issue_leaves_the_last_slot_to_the_issue_it_waits_for()
+    {
+        var gh = new Gh("40:planned", "41:planned")
+        {
+            By = { [40] = ("factory-bot", true), [41] = ("factory-bot", true) },
+            Bodies = { [40] = "Waits for: #41" },
+        };
+
+        var d = await Run(gh, wip: 1, login: "factory-bot");
+
+        Assert.Equal([(40, false), (41, true)], d.Select(x => (x.Issue, x.Picked)));
     }
 
     [Fact]

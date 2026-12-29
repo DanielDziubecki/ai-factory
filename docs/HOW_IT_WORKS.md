@@ -256,7 +256,8 @@ For each product, a round does five things, in this order:
 2. The **scheduler** moves tickets forward: from planned into the spec loop, and from ready into
    development (or into design, for a ticket that changes a screen). It respects the
    work-in-progress limits, 3 tickets in the spec loop and 3 in development and review, and it
-   only picks a ticket whose dependencies are far enough along.
+   only picks a ticket whose dependencies are far enough along. A ticket that waits for an issue
+   outside its plan ("Waits for: #N") stays where it is until that issue is merged or closed.
 3. The **merge gate** runs, for a product with auto-merge on.
 4. A **deployment** starts, or a running one is checked. One deployment runs at a time per product,
    beside the stages.

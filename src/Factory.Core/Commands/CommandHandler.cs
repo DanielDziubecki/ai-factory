@@ -213,9 +213,16 @@ public sealed class CommandHandler(TransitionRules rules, IReadOnlySet<string> h
             return new(CommandStatus.Accepted, command.Name, from, null, $"creates {what} from the plan, then closes it");
         }
 
+        // ADR-175: before anything is created; an approval that continues was checked when it started
+        var approval = new PlanApproval(gh, plans!);
+        if (!record.Built && await approval.WaitProblemAsync(record, plan, cancellationToken) is { } problem)
+        {
+            return await RejectAsync(request, command, from, problem, apply, cancellationToken);
+        }
+
         try
         {
-            await new PlanApproval(gh, plans!).ApplyAsync(record, plan, cancellationToken);
+            await approval.ApplyAsync(record, plan, cancellationToken);
         }
         catch (PlanApprovalException ex)
         {
