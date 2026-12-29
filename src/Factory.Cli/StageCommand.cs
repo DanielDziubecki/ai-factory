@@ -337,6 +337,17 @@ public static class StageCommand
                 : $"carried: nothing, the developer builds from main: {failure}");
         }
 
+        // ADR-173: a ticket with an approved design changes a screen, so its developer gets the camera. "Before" is main, so
+        // pictures from the round that saw it stay when this worktree already holds the change
+        AppCamera? camera = null;
+        if (startSha is not null)
+        {
+            var made = new AppCamera(new IncusSandbox(), new LocalGit(), Path.Combine(paths.Root, "factory", "design"), FactoryState.ReposPath());
+            var problem = await made.PrepareAsync(product.Sandbox, work!, carried || resumes, cancellationToken);
+            camera = problem is null ? made : null;
+            Console.Error.WriteLine(problem is null ? "camera: ready, for the PR's screens before and after" : $"camera: none, the PR gets no pictures: {problem}");
+        }
+
         // ADR-063: the designer's worktree on factory/N-design from main, its pinned tools and its MCP config
         DesignTools? designTools = null;
         if (designs)
@@ -426,7 +437,7 @@ public static class StageCommand
         if (develops && workspace is not null && result.Outcome == StageOutcome.Done)
         {
             var mergeGate = AttentionConfig.Load(Path.Combine(paths.Config, "attention.yml")).AutoMerge.EnabledFor(product.Name);
-            var development = new DevelopmentRun(TransitionRules.Load(paths), issueStage!, gh!, tokens!, workspace, work!, baseSha!, budgets.Timeout("check"), startSha, mergeGate, carried);
+            var development = new DevelopmentRun(TransitionRules.Load(paths), issueStage!, gh!, tokens!, workspace, work!, baseSha!, budgets.Timeout("check"), startSha, mergeGate, carried, camera);
             return await FinishDevelopmentAsync(development, request, result, status!, o.ContainsKey("post"), notifier, model, cancellationToken);
         }
 
