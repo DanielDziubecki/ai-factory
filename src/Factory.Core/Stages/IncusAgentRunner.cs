@@ -23,7 +23,21 @@ public sealed class IncusAgentRunner : IAgentRunner
     {
         var seconds = ((int)request.Timeout.TotalSeconds).ToString(CultureInfo.InvariantCulture);
         var (command, prompt) = PiCommand(seconds, request.PiArguments);
-        return await ExecAsAgentAsync(request.Sandbox, command, request.Timeout + TimeSpan.FromMinutes(1), cancellationToken, prompt, request.WorkingDirectory, request.StreamTo, request.OnLine);
+        // a chat turn may share a running stage's worktree, so only a stage marks what it starts (ADR-184)
+        if (request is not { IsStage: true, WorkingDirectory: { } worktree })
+        {
+            return await ExecAsAgentAsync(request.Sandbox, command, request.Timeout + TimeSpan.FromMinutes(1), cancellationToken, prompt, request.WorkingDirectory, request.StreamTo, request.OnLine);
+        }
+
+        await StageLeftovers.StopAsync(new IncusSandbox(), request.Sandbox, worktree, Console.Error);
+        try
+        {
+            return await ExecAsAgentAsync(request.Sandbox, command, request.Timeout + TimeSpan.FromMinutes(1), cancellationToken, prompt, worktree, request.StreamTo, request.OnLine, StageLeftovers.Marker(worktree));
+        }
+        finally
+        {
+            await StageLeftovers.StopAsync(new IncusSandbox(), request.Sandbox, worktree, Console.Error);
+        }
     }
 
     /// <summary>
@@ -69,7 +83,7 @@ public sealed class IncusAgentRunner : IAgentRunner
 
     /// <summary>Runs a command as the agent with its login environment, in its home unless another directory is given; stdin is optional text.</summary>
     public static async Task<AgentResult> ExecAsAgentAsync(string sandbox, IReadOnlyList<string> command, TimeSpan timeout, CancellationToken cancellationToken, string? stdin = null, string? workingDirectory = null,
-        string? streamTo = null, Action<string>? onLine = null)
+        string? streamTo = null, Action<string>? onLine = null, string? marker = null)
     {
         var id = await Run("incus", ["exec", sandbox, "--", "id", "-u", AgentUser], TimeSpan.FromSeconds(30), cancellationToken);
         if (NoAgent(sandbox, id) is { } problem)
@@ -77,7 +91,7 @@ public sealed class IncusAgentRunner : IAgentRunner
             throw new InvalidOperationException(problem);
         }
 
-        return await Run("incus", AgentArguments(sandbox, command, workingDirectory), timeout, cancellationToken, stdin, streamTo: streamTo, onLine: onLine);
+        return await Run("incus", AgentArguments(sandbox, command, workingDirectory, marker), timeout, cancellationToken, stdin, streamTo: streamTo, onLine: onLine);
     }
 
     /// <summary>
@@ -107,15 +121,19 @@ public sealed class IncusAgentRunner : IAgentRunner
     /// `incus exec` as the agent: `runuser` switches to it with all its groups (`docker` among them,
     /// for Testcontainers); `incus exec --user --group` would set only the primary group (ADR-026).
     /// </summary>
-    public static IReadOnlyList<string> AgentArguments(string sandbox, IReadOnlyList<string> command, string? workingDirectory = null)
+    public static IReadOnlyList<string> AgentArguments(string sandbox, IReadOnlyList<string> command, string? workingDirectory = null, string? marker = null)
     {
         var args = new List<string>
         {
             "exec", sandbox, "--cwd", workingDirectory ?? AgentHome,
-            "--env", $"HOME={AgentHome}", "--env", $"USER={AgentUser}", "--",
-            "runuser", "-u", AgentUser, "--",
-            "bash", "-c", Login, "bash",
+            "--env", $"HOME={AgentHome}", "--env", $"USER={AgentUser}",
         };
+        if (marker is not null)
+        {
+            args.AddRange(["--env", marker]);
+        }
+
+        args.AddRange(["--", "runuser", "-u", AgentUser, "--", "bash", "-c", Login, "bash"]);
         args.AddRange(command);
         return args;
     }
