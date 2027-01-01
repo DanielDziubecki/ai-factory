@@ -5,9 +5,10 @@ namespace Factory.Core.Stages;
 /// the sandbox Pi starts in (Pi works in its current directory; the agent's home when null).
 /// StreamTo, when set, is a file that gets Pi's stdout line by line as it comes (<see cref="RunFiles"/>); OnLine, when set,
 /// gets each line too, as it comes (`factory ui`'s issue chat streams the reply to the page, ADR-054).
+/// IsStage: a stage's run, whose leftover processes are stopped when it ends (ADR-184).
 /// </summary>
 public sealed record AgentCall(string Sandbox, IReadOnlyList<string> PiArguments, TimeSpan Timeout, string? WorkingDirectory = null, string? StreamTo = null,
-    Action<string>? OnLine = null);
+    Action<string>? OnLine = null, bool IsStage = false);
 
 public sealed record AgentResult(int ExitCode, string Stdout, string Stderr, bool TimedOut, TimeSpan Duration);
 

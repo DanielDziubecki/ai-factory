@@ -150,7 +150,7 @@ public sealed class StageRunner(FactoryPaths paths, ModelsConfig models, Budgets
         for (var attempt = 1; attempt <= attempts; attempt++)
         {
             var call = new AgentCall(request.Product.Sandbox, PiArguments.For(models.Harness, provider, model, tools, prompt, models.McpToolsOf(role), role.Thinking), timeout, request.WorkingDirectory,
-                StartStream(request, record, model, attempt, traceId));
+                StartStream(request, record, model, attempt, traceId), IsStage: true);
             using var generation = Source.StartActivity("model", ActivityKind.Client);
             generation?.SetTag("langfuse.observation.type", "generation");
             generation?.SetTag("gen_ai.request.model", model);
