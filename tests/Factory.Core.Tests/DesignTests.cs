@@ -788,9 +788,149 @@ public sealed class DesignTests : IDisposable
         await Assert.ThrowsAsync<ArgumentException>(() => Space(box, new Git()).ApplyDesignAsync(Product, Workspace.For(Product, 7, "x"), 7, "HEAD", CancellationToken.None));
     }
 
-    private DesignRun Run(Sandbox box, Git git) =>
+    // --- a redesign starts from the designer's own earlier files (ADR-185) ---
+
+    private static string Listed(string path, string mode = "100644", string type = "blob", string size = "1200") => $"{mode} {type} {Head} {size,7}\t{path}\0";
+
+    private static readonly string EarlierFiles = Listed("design/issue-7/brief.md") + Listed("design/issue-7/mockup/digest.html") + Listed("design/issue-7/mockup/styles.css")
+        + Listed("design/issue-7/screens/digest-desktop.png", size: "900000") + Listed("design/issue-7/tokens.css") + Listed("design/issue-7/tokens.json");
+
+    /// <summary>A sandbox whose clone finds the design branch at <see cref="Design"/> with these files.</summary>
+    private static Sandbox Branch(string listing)
+    {
+        var box = new Sandbox();
+        box.Rules["git -C /home/agent/src/shop rev-parse refs/remotes/origin/factory/7-design"] = Ok(Design + "\n");
+        box.Rules["git -C /home/agent/src/shop ls-tree"] = Ok(listing);
+        return box;
+    }
+
+    private Task<EarlierDesign> Restore(Sandbox box) => Space(box, new Git()).RestoreDesignAsync(Product, DesignFiles.Work(Product, 7), 7, CancellationToken.None);
+
+    private static bool Wrote(Sandbox box) => box.Lines.Any(l => l.Contains(" restore ", StringComparison.Ordinal));
+
+    [Fact]
+    public async Task A_redesign_gets_the_issue_s_earlier_files_and_nothing_else_of_the_branch()
+    {
+        var box = Branch(EarlierFiles);
+
+        var earlier = await Restore(box);
+
+        Assert.Equal(Design, earlier.Commit);
+        var lines = box.Lines.ToList();
+        Assert.Contains("git -C /home/agent/src/shop fetch -q --no-tags origin +refs/heads/factory/7-design:refs/remotes/origin/factory/7-design", lines);
+        Assert.Contains($"git -C /home/agent/src/shop ls-tree -r -l -z --full-tree {Design} -- design/issue-7/", lines);
+        // the worktree only, never the index or HEAD: the designer's checks accept only untracked files
+        Assert.Equal($"git -C /home/agent/work/shop-7 restore --source={Design} --worktree -- design/issue-7", lines[^1]);
+    }
+
+    [Fact]
+    public async Task A_first_design_has_no_branch_and_starts_from_main()
+    {
+        var box = new Sandbox();
+        box.Rules["git -C /home/agent/src/shop fetch"] = Exit(128, "fatal: couldn't find remote ref refs/heads/factory/7-design");
+
+        var earlier = await Restore(box);
+
+        Assert.Null(earlier.Commit);
+        Assert.Contains("couldn't find remote ref", earlier.Reason, StringComparison.Ordinal);
+        Assert.False(Wrote(box));
+    }
+
+    [Fact]
+    public async Task An_earlier_branch_that_can_t_be_read_leaves_the_worktree_at_main()
+    {
+        var noCommit = Branch(EarlierFiles);
+        noCommit.Rules["git -C /home/agent/src/shop rev-parse refs/remotes/origin/factory/7-design"] = Ok("garbage\n");
+        Assert.Null((await Restore(noCommit)).Commit);
+        Assert.False(Wrote(noCommit));
+
+        var noTree = Branch(EarlierFiles);
+        noTree.Rules["git -C /home/agent/src/shop ls-tree"] = Exit(128, "fatal: not a tree object");
+        Assert.Contains("not a tree object", (await Restore(noTree)).Reason, StringComparison.Ordinal);
+        Assert.False(Wrote(noTree));
+
+        // half a restore is cleared, and when even that fails no model runs
+        var half = Branch(EarlierFiles);
+        half.Rules["git -C /home/agent/work/shop-7 restore"] = Exit(1, "error: unable to write file");
+        Assert.Null((await Restore(half)).Commit);
+        Assert.Equal("rm -rf -- /home/agent/work/shop-7/design/issue-7", half.Lines.Last());
+        half.Rules["rm -rf"] = Exit(1, "busy");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Restore(half));
+    }
+
+    [Fact]
+    public async Task A_design_already_on_main_is_left_as_it_is()
+    {
+        var box = Branch(EarlierFiles);
+        box.Rules["git -C /home/agent/work/shop-7 ls-files"] = Ok("design/issue-7/brief.md\n");
+
+        var earlier = await Restore(box);
+
+        Assert.Null(earlier.Commit);
+        Assert.Contains("main already holds", earlier.Reason, StringComparison.Ordinal);
+        Assert.False(Wrote(box));
+    }
+
+    public static TheoryData<string, string> NotADesign => new()
+    {
+        { "", "no mockup" },
+        { Listed("design/issue-7/brief.md"), "no mockup" },
+        { Listed("design/issue-7/mockup/digest.html", mode: "120000"), "isn't a plain file" },
+        { Listed("design/issue-7/tokens.css", mode: "120000"), "isn't a plain file" },
+        { Listed("design/issue-7/mockup", mode: "160000", type: "commit", size: "-"), "isn't a plain file" },
+        { Listed("design/issue-7/mockup/app.js"), "isn't a design's file" },
+        { Listed("design/issue-7/mockup/deep/digest.html"), "isn't a design's file" },
+        { Listed("design/issue-7/screens/run.sh"), "isn't a design's file" },
+        { Listed("design/issue-7/AGENTS.md"), "isn't a design's file" },
+        { Listed("design/issue-70/mockup/digest.html"), "isn't a design's file" },
+        { Listed("src/Api/Program.cs"), "isn't a design's file" },
+        { Listed("design/issue-7/mockup/digest.html", size: "200001"), "larger than 200 kB" },
+        { string.Concat(Enumerable.Range(0, 13).Select(i => Listed($"design/issue-7/mockup/p{i}.html"))), "more than 12 files" },
+        { "nonsense\0", "can't read" },
+    };
+
+    [Theory]
+    [MemberData(nameof(NotADesign))]
+    public async Task A_branch_that_holds_anything_but_a_design_is_not_put_back(string listing, string why)
+    {
+        var box = Branch(listing);
+
+        var earlier = await Restore(box);
+
+        Assert.Null(earlier.Commit);
+        Assert.Contains(why, earlier.Reason, StringComparison.Ordinal);
+        Assert.False(Wrote(box));
+    }
+
+    [Fact]
+    public async Task A_redesign_clears_what_the_executor_writes_and_the_dropped_pages_before_the_check()
+    {
+        var (box, git) = Committed("design/issue-7/mockup/digest.html", "design/issue-7/tokens.css");
+        box.Rules["git status --porcelain=v1"] = Ok(Status("?? design/issue-7/mockup/digest.html"));
+        var done = new StageResult(StageOutcome.Done, Output(), 1, null, null, "t");
+
+        var outcome = await Run(box, git, redesign: true).FinishAsync(Request, done, "design", post: false, CancellationToken.None);
+
+        Assert.True(outcome.Check.Passed, outcome.Check.Reason);
+        const string Root = "/home/agent/work/shop-7/design/issue-7";
+        var lines = box.Lines.ToList();
+        var own = lines.IndexOf($"rm -rf -- {Root}/brief.md {Root}/tokens.json {Root}/tokens.css {Root}/screens");
+        var pages = box.Calls.FindIndex(c => c.Contains("drop-pages"));
+        Assert.True(own >= 0 && pages > own && lines.FindIndex(l => l.StartsWith("git status --porcelain=v1", StringComparison.Ordinal)) > pages);
+        Assert.Equal(["drop-pages", Root, "digest.html"], box.Calls[pages].Skip(3));
+
+        box.Rules["rm -rf"] = Exit(1, "busy");
+        Assert.False((await Run(box, git, redesign: true).FinishAsync(Request, done, "design", post: false, CancellationToken.None)).Check.Passed);
+
+        var (first, git2) = Committed("design/issue-7/mockup/digest.html");
+        first.Rules["git status --porcelain=v1"] = Ok(Status("?? design/issue-7/mockup/digest.html"));
+        await Run(first, git2).FinishAsync(Request, done, "design", post: false, CancellationToken.None);
+        Assert.DoesNotContain(first.Calls, c => c[0] == "rm" || c.Contains("drop-pages"));   // a first design works as before
+    }
+
+    private DesignRun Run(Sandbox box, Git git, bool redesign = false) =>
         new(Rules, new IssueStage(Rules, IssueStageTests.Loops, new PostedCommentTests.Gh(), new EventLog(EventsPath)), box, null,
-            Space(box, git), new DesignTools(box, Path.Combine(Paths.Root, "factory", "design")), DesignFiles.Work(Product, 7), Base);
+            Space(box, git), new DesignTools(box, Path.Combine(Paths.Root, "factory", "design")), DesignFiles.Work(Product, 7), Base, redesign);
 
     private static StageRequest Request => new("ux_designer", Product, 7, [], Title: "Digest page");
 
