@@ -227,6 +227,12 @@ public sealed class DesignTools(ISandbox sandbox, string designFolder)
     private static string Tail(string text) => text.Length <= 500 ? text.Trim() : text[^500..].Trim();
 }
 
+/// <summary>The issue's earlier design in the designer's worktree (ADR-185): its commit, or null with why there is none.</summary>
+public sealed record EarlierDesign(string? Commit, string Reason)
+{
+    public static EarlierDesign None(string reason) => new(null, reason);
+}
+
 /// <summary>What a designer run ended in: the executor's check, the move, the comment, and the design's commit when pushed.</summary>
 public sealed record DesignOutcome(WorkCheck Check, IssueDecision Decision, string Comment, bool Posted);
 
@@ -238,9 +244,11 @@ public sealed record DesignOutcome(WorkCheck Check, IssueDecision Decision, stri
 /// Daniel: the comment shows the screenshots, and the move to needs-human records the design's
 /// commit, which is what `/approve` approves and the developer later builds on. A failed check
 /// moves the issue to needs-human by system on <c>checks_failed</c> and pushes nothing.
+/// In a redesign the worktree began with the earlier design (ADR-185): what the executor writes itself
+/// is cleared before the check, and so are the pages the output no longer names.
 /// </summary>
 public sealed class DesignRun(TransitionRules rules, IssueStage stage, ISandbox sandbox, IGitHubTokenSource? tokens,
-    DevelopmentWorkspace workspace, DesignTools tools, Workspace work, string baseSha)
+    DevelopmentWorkspace workspace, DesignTools tools, Workspace work, string baseSha, bool redesign = false)
 {
     public const string ChecksFailed = DevelopmentRun.ChecksFailed;
 
@@ -314,6 +322,12 @@ public sealed class DesignRun(TransitionRules rules, IssueStage stage, ISandbox 
     {
         var box = request.Product.Sandbox;
         var dir = DesignFiles.Dir(request.Issue);
+        var screens = DesignMarkdown.Screens(output);
+        if (redesign && await ClearEarlierAsync(box, $"{work.Worktree}/{dir}", screens, cancellationToken) is { } stuck)
+        {
+            return stuck;
+        }
+
         var status = await sandbox.ExecAsync(box, ["git", "status", "--porcelain=v1", "-z", "--untracked-files=all"], work.Worktree, GitTimeout, cancellationToken);
         if (status.ExitCode != 0)
         {
@@ -321,7 +335,6 @@ public sealed class DesignRun(TransitionRules rules, IssueStage stage, ISandbox 
         }
 
         var sizes = await sandbox.ExecAsync(box, ["sh", "-c", "[ -d \"$1\" ] && find \"$1\" -type f -printf '%s %P\\n' || true", "sizes", $"{work.Worktree}/{dir}/{DesignFiles.Mockup}"], work.Worktree, GitTimeout, cancellationToken);
-        var screens = DesignMarkdown.Screens(output);
         if (DesignCheck.Changes(status.Stdout, sizes.Stdout, dir, screens) is { } wrong)
         {
             return Fail(wrong, status.Stdout.Replace('\0', '\n'));
@@ -357,6 +370,35 @@ public sealed class DesignRun(TransitionRules rules, IssueStage stage, ISandbox 
         return commit.ExitCode == 0
             ? new WorkCheck(true, "the design is committed", null, [])
             : Fail("git add or commit failed in the worktree", commit.Stderr);
+    }
+
+    // the folder and the page names are arguments, never spliced into the script
+    private const string DropPagesScript =
+        """
+        cd -- "$1/mockup" 2>/dev/null || exit 0
+        shift
+        for page in *.html; do
+          [ -e "$page" ] || continue
+          keep=
+          for name in "$@"; do if [ "$page" = "$name" ]; then keep=1; fi; done
+          [ -n "$keep" ] || rm -f -- "$page" || exit 1
+        done
+        """;
+
+    /// <summary>
+    /// The earlier design's files that aren't the designer's to keep (ADR-185): the executor's own, which it writes again
+    /// from this output, and the pages the output doesn't name, which the designer has no tool to delete.
+    /// </summary>
+    private async Task<WorkCheck?> ClearEarlierAsync(string box, string root, IReadOnlyList<string> screens, CancellationToken cancellationToken)
+    {
+        string[] own = [DesignFiles.Brief, DesignFiles.TokensJson, DesignFiles.TokensCss, DesignFiles.Screens];
+        var cleared = await sandbox.ExecAsync(box, ["rm", "-rf", "--", .. own.Select(f => $"{root}/{f}")], work.Worktree, GitTimeout, cancellationToken);
+        if (cleared.ExitCode == 0)
+        {
+            cleared = await sandbox.ExecAsync(box, ["sh", "-c", DropPagesScript.ReplaceLineEndings("\n"), "drop-pages", root, .. screens], work.Worktree, GitTimeout, cancellationToken);
+        }
+
+        return cleared.ExitCode == 0 ? null : Fail("clearing the earlier design's files failed in the worktree", cleared.Stderr);
     }
 
     /// <summary>
@@ -413,6 +455,60 @@ public static partial class DesignCheck
 
     [System.Text.RegularExpressions.GeneratedRegex(@"^design/issue-([0-9]{1,9})/tokens\.json$")]
     private static partial System.Text.RegularExpressions.Regex TokensPath();
+
+    /// <summary>
+    /// Why an earlier design can't be put back (ADR-185), or null when it can: <paramref name="listing"/> is
+    /// `git ls-tree -r -l -z` of its folder, which must hold only plain files (no link, no submodule) where a design has
+    /// them, with the mockup inside the limits of <see cref="Changes"/>.
+    /// </summary>
+    public static string? Earlier(string listing, string dir)
+    {
+        ArgumentNullException.ThrowIfNull(listing);
+        var mockup = 0;
+        foreach (var entry in listing.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            // <mode> SP <type> SP <object> SP <size, padded> TAB <path>
+            var tab = entry.IndexOf('\t', StringComparison.Ordinal);
+            string[] fields = tab < 0 ? [] : entry[..tab].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (fields.Length != 4)
+            {
+                return "git ls-tree printed something the factory can't read";
+            }
+
+            var path = entry[(tab + 1)..];
+            if (fields[0] is not ("100644" or "100755") || fields[1] != "blob" || !long.TryParse(fields[3], NumberStyles.None, CultureInfo.InvariantCulture, out var bytes))
+            {
+                return $"{Shown(path)} isn't a plain file";
+            }
+
+            var name = path.StartsWith(dir + "/", StringComparison.Ordinal) ? path[(dir.Length + 1)..] : "";
+            var parts = name.Split('/');
+            if (name is DesignFiles.Brief or DesignFiles.TokensJson or DesignFiles.TokensCss
+                || (parts is [DesignFiles.Screens, var shot] && Path.GetExtension(shot) == ".png"))
+            {
+                continue;
+            }
+
+            if (parts is not [DesignFiles.Mockup, var page] || !DesignFiles.MockupExtensions.Contains(Path.GetExtension(page)))
+            {
+                return $"{Shown(path)} isn't a design's file";
+            }
+
+            if (bytes > DesignFiles.MaxMockupBytes)
+            {
+                return $"{Shown(path)} is larger than {(DesignFiles.MaxMockupBytes / 1000).ToString(CultureInfo.InvariantCulture)} kB";
+            }
+
+            mockup++;
+        }
+
+        return mockup switch
+        {
+            0 => "it has no mockup",
+            > DesignFiles.MaxMockupFiles => $"its mockup has more than {DesignFiles.MaxMockupFiles.ToString(CultureInfo.InvariantCulture)} files",
+            _ => null,
+        };
+    }
 
     /// <summary>
     /// Why the worktree's changes aren't a mockup, or null when they are: `git status -z` shows only new

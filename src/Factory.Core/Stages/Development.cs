@@ -146,6 +146,65 @@ public sealed class DevelopmentWorkspace(ISandbox sandbox, IGit git, WorkspaceCo
     }
 
     /// <summary>
+    /// The issue's own earlier design from `factory/N-design` in the designer's worktree (ADR-185), so a redesign edits it
+    /// instead of drawing it again. Only `design/issue-N/`, only the files a design has, as untracked files on today's main:
+    /// every check of the designer's work sees them as its own. Nothing is taken when main already holds the folder, or when
+    /// the branch is missing, unreadable or holds anything else; then the designer starts from main, as for a first design.
+    /// </summary>
+    public Task<EarlierDesign> RestoreDesignAsync(ProductRegistration product, Workspace w, int issue, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(product);
+        ArgumentNullException.ThrowIfNull(w);
+        return SandboxGit.SerialAsync(async () =>
+        {
+            var box = product.Sandbox;
+            var dir = DesignFiles.Dir(issue);
+            var branch = DesignFiles.Branch(issue);
+            var remote = $"refs/remotes/origin/{branch}";
+            string commit;
+            try
+            {
+                var onMain = await RequireAsync(box, ["git", "-C", w.Worktree, "ls-files", "--", dir], "git ls-files of the design", cancellationToken);
+                if (onMain.Stdout.Trim().Length > 0)
+                {
+                    return EarlierDesign.None($"main already holds {dir}/");
+                }
+
+                await RequireAsync(box, ["git", "-C", w.RepoDir, "fetch", "-q", "--no-tags", "origin", $"+refs/heads/{branch}:{remote}"], "git fetch of the design branch", cancellationToken);
+                var tip = Sha((await RequireAsync(box, ["git", "-C", w.RepoDir, "rev-parse", remote], "git rev-parse of the design branch", cancellationToken)).Stdout);
+                if (tip is null)
+                {
+                    return EarlierDesign.None($"{branch} has no readable commit");
+                }
+
+                commit = tip;
+                var listing = await RequireAsync(box, ["git", "-C", w.RepoDir, "ls-tree", "-r", "-l", "-z", "--full-tree", commit, "--", dir + "/"], "git ls-tree of the design branch", cancellationToken);
+                if (DesignCheck.Earlier(listing.Stdout, dir) is { } wrong)
+                {
+                    return EarlierDesign.None($"{branch} at {commit[..12]}: {wrong}");
+                }
+            }
+            catch (InvalidOperationException ex)
+            {
+                return EarlierDesign.None(ex.Message);
+            }
+
+            try
+            {
+                // --worktree alone leaves the index at main, so the files stay untracked
+                await RequireAsync(box, ["git", "-C", w.Worktree, "restore", $"--source={commit}", "--worktree", "--", dir], "git restore of the earlier design", cancellationToken);
+                return new EarlierDesign(commit, $"the files of {branch} at {commit[..12]} are in {dir}/");
+            }
+            catch (InvalidOperationException ex)
+            {
+                // main has no such folder, so all of it is half a restore; no model runs on that
+                await RequireAsync(box, ["rm", "-rf", "--", $"{w.Worktree}/{dir}"], "clearing a half-restored design", cancellationToken);
+                return EarlierDesign.None(ex.Message);
+            }
+        }, cancellationToken);
+    }
+
+    /// <summary>
     /// The PR the review approved, brought onto today's main after a merge conflict (ADR-166): its commit, recorded
     /// by the merge gate when it sent the issue back, merged into the prepared worktree without a commit. What git
     /// can merge is staged; the rest holds conflict markers for the developer. Returns null when it is there, or why

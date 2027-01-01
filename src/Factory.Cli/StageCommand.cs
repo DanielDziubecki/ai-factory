@@ -173,7 +173,7 @@ public static class StageCommand
             var skills = SkillLibrary.For(paths.Skills, roleConfig, issueLabels);
             var prompt = PromptBuilder.Build(common, rolePrompt, roleConfig.Schema is null ? null : schemas.Text(roleConfig.Schema), inputs, skills: skills);
             var args = PiArguments.For(models.Harness, provider, model, roleConfig.Tools is { } set ? models.Tools[set] : null, "<prompt>", models.McpToolsOf(roleConfig), roleConfig.Thinking);
-            var where = designs ? $"\nworktree: {DesignFiles.Work(product, issue).Worktree} on {DesignFiles.Work(product, issue).Branch}, from main; the design in {DesignFiles.Dir(issue)}/"
+            var where = designs ? $"\nworktree: {DesignFiles.Work(product, issue).Worktree} on {DesignFiles.Work(product, issue).Branch}, from main; the design in {DesignFiles.Dir(issue)}/, where an earlier one from that branch is put back first"
                 : develops ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} on {Workspace.For(product, issue, issueTitle).Branch}"
                 : pr is not null ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} at {pr.Url} head {pr.HeadSha}"
                 : readsMain ? $"\nworktree: {Workspace.For(product, issue, issueTitle).Worktree} at origin/main, read-only" : "";
@@ -357,11 +357,15 @@ public static class StageCommand
 
         // ADR-063: the designer's worktree on factory/N-design from main, its pinned tools and its MCP config
         DesignTools? designTools = null;
+        EarlierDesign? earlier = null;
         if (designs)
         {
             workspace = new DevelopmentWorkspace(new IncusSandbox(), new LocalGit(), models.Workspace.Required(), FactoryState.ReposPath());
             work = DesignFiles.Work(product, issue);
             baseSha = await workspace.PrepareAsync(product, work, tokens!.Login, cancellationToken);
+            // ADR-185: after /answer the designer edits its earlier design instead of drawing it again
+            earlier = await workspace.RestoreDesignAsync(product, work, issue, cancellationToken);
+            Console.Error.WriteLine(earlier.Commit is null ? $"design: no earlier one to edit: {earlier.Reason}" : $"design: a redesign, {earlier.Reason}");
             designTools = new DesignTools(new IncusSandbox(), Path.Combine(paths.Root, "factory", "design"));
             await designTools.PrepareAsync(product.Sandbox, models, roleConfig, cancellationToken);
             request = request with { WorkingDirectory = work.Worktree };
@@ -453,7 +457,7 @@ public static class StageCommand
         var body = OutputMarkdown.Render(role, result.Output, result.TraceId);
         if (designTools is not null && result.Outcome == StageOutcome.Done)
         {
-            var designRun = new DesignRun(TransitionRules.Load(paths), issueStage!, new IncusSandbox(), tokens, workspace!, designTools, work!, baseSha!);
+            var designRun = new DesignRun(TransitionRules.Load(paths), issueStage!, new IncusSandbox(), tokens, workspace!, designTools, work!, baseSha!, redesign: earlier?.Commit is not null);
             return await FinishDesignAsync(designRun, request, result, status!, o.ContainsKey("post"), notifier, model, cancellationToken);
         }
 

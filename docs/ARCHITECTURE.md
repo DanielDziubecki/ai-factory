@@ -231,7 +231,8 @@ Cap: `budgets.yml: proposals_per_day`.
   `ready` ticket with that label goes to `design` (by `system` on `picked_for_design`) until Daniel
   approves its design; `design` counts in `wip_in_dev`.
 * `factory stage ux_designer --issue N [--post]` works on an issue in `design`, in a worktree on
-  `factory/N-design` from main. It is the only role with an MCP server: Awwwards' lookup tools
+  `factory/N-design` from main. After `/answer` the issue's earlier `design/issue-N/` from that branch is
+  put back in it first, so the designer edits its own files (ADR-185). It is the only role with an MCP server: Awwwards' lookup tools
   (`models.yml mcp_servers`), pinned in `factory/design` and installed with `npm ci` before each run.
   Its own tools only read and write files. It returns a brief, the references, the tokens and the
   screens, and writes a flat HTML/CSS mockup under `design/issue-N/mockup/`.
